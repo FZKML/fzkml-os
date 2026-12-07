@@ -1,0 +1,38 @@
+# KOS-008: a PR that changes unsafe-inventory.txt or the unsafe allow-list
+# needs the `unsafe-review` label and approvals of its head commit from people
+# other than its author. Runs again when labels or reviews change, so the
+# latest result reflects the PR's current state. See docs/UNSAFE-POLICY.md.
+name: unsafe-review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled, edited]
+  pull_request_review:
+    types: [submitted, edited, dismissed]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: unsafe-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  unsafe-review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Require unsafe review when unsafe code changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: tools/ci/unsafe-review-gate.sh

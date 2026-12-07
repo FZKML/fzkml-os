@@ -77,10 +77,20 @@ record does and does not show is set out in
 
 ## Unsafe code
 
-The workspace forbids `unsafe` by default. Only crates on the allow-list in
-the unsafe policy (KOS-008) may use it, and each use must carry a `SAFETY:`
-justification. Today these are `fzkml-kernel` and the test stub
-`fzkml-test-stub-efi`.
+The workspace forbids `unsafe` by default. Only the crates in
+`governance/unsafe-allowlist.toml` may use it: today `fzkml-kernel` and the
+test stub `fzkml-test-stub-efi`. Each use needs a `SAFETY:` justification.
+Every unsafe site is listed in `unsafe-inventory.txt`, and a PR that changes
+that list needs the `unsafe-review` label and an approval from someone other
+than its author. Rust's memory safety is not evidence of kernel security,
+side-channel resistance or cryptographic correctness. See
+`docs/UNSAFE-POLICY.md`.
+
+```bash
+cargo run -p fzkml-unsafe-audit -- check   # policy and inventory
+cargo run -p fzkml-unsafe-audit -- write   # regenerate the inventory
+tools/ci/unsafe-negative.sh                # prove violations are rejected
+```
 
 ## Licence
 
