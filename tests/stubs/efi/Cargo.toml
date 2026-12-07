@@ -1,0 +1,25 @@
+[package]
+name = "fzkml-test-stub-efi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "UEFI test stub for the QEMU harness: prints to COM1 and exits through isa-debug-exit"
+
+[[bin]]
+name = "fzkml-test-stub-efi"
+path = "src/main.rs"
+test = false
+bench = false
+
+# On the unsafe allow-list (KOS-008): port I/O needs inline assembly.
+[lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+missing_safety_doc = "deny"

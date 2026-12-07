@@ -9,8 +9,9 @@ own microkernel.
 > evidence retained in this repository shows it. A QEMU result is never
 > reported as a hardware result.
 
-**Status:** workspace skeleton (KOS-004). The kernel links for
-`x86_64-unknown-none` and does nothing else yet. Nothing boots.
+**Status:** workspace skeleton (KOS-004), build CI (KOS-010) and QEMU
+harness (KOS-011). The kernel links for `x86_64-unknown-none` and does
+nothing else yet. Only test stubs boot.
 
 ## Relationship to FZKML/fzkml
 
@@ -60,11 +61,26 @@ kernel builds. It also writes SHA-256 sums and toolchain versions to
 for linting it on its real target. The kernel is freestanding, so a plain host
 `cargo build --workspace` fails at link time. Build it with `--target`.
 
+## Running under QEMU
+
+`tools/ci/os-qemu.sh` runs the harness cases that the `os-qemu` workflow
+runs. It needs the QEMU, OVMF and SeaBIOS versions pinned in
+`tools/qemu/pins.json`. On Ubuntu 24.04, install them with:
+
+```bash
+sudo apt-get install --no-install-recommends $(cargo run -q -p fzkml-qemu -- apt-packages)
+```
+
+Every run writes an evidence record (`schemas/evidence-v1.json`). What a
+record does and does not show is set out in
+`docs/adr/0005-testing-and-evidence.md`.
+
 ## Unsafe code
 
 The workspace forbids `unsafe` by default. Only crates on the allow-list in
 the unsafe policy (KOS-008) may use it, and each use must carry a `SAFETY:`
-justification. Today the only such crate is `fzkml-kernel`.
+justification. Today these are `fzkml-kernel` and the test stub
+`fzkml-test-stub-efi`.
 
 ## Licence
 

@@ -1,0 +1,18 @@
+[package]
+name = "fzkml-qemu"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "QEMU harness: boots an image, captures serial and writes an evidence record (KOS-011)"
+
+[dependencies]
+jsonschema = { version = "=0.65.0", default-features = false }
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.145"
+sha2 = "=0.10.9"
+
+[lints]
+workspace = true
