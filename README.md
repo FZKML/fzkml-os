@@ -51,6 +51,11 @@ cargo test --workspace
 cargo build -p fzkml-kernel --target x86_64-unknown-none --locked
 ```
 
+`tools/ci/os-build.sh` runs everything the `os-build` workflow runs: these
+checks, plus linting the kernel on its real target and dev and release
+kernel builds. It also writes SHA-256 sums and toolchain versions to
+`target/os-build/`.
+
 `cargo kernel` and `cargo kernel-clippy` are aliases for the kernel build and
 for linting it on its real target. The kernel is freestanding, so a plain host
 `cargo build --workspace` fails at link time. Build it with `--target`.
