@@ -1,0 +1,109 @@
+{
+  "artifacts": [
+    {
+      "bytes": 3072,
+      "path": "target/x86_64-unknown-uefi/debug/fzkml-test-stub-efi.efi",
+      "role": "efi-app",
+      "sha256": "5c5e97476d7ceb7ced0c16939cd5fa27651328ee03de819746d94e8d3d4cde36",
+      "version": null
+    }
+  ],
+  "command": [
+    "qemu-system-x86_64",
+    "-nodefaults",
+    "-machine",
+    "q35",
+    "-accel",
+    "tcg",
+    "-m",
+    "256M",
+    "-smp",
+    "1",
+    "-display",
+    "none",
+    "-monitor",
+    "none",
+    "-no-reboot",
+    "-serial",
+    "file:/home/user/fzkml-os/target/os-qemu/ovmf-efi-stub-pass/serial.log",
+    "-debugcon",
+    "file:/home/user/fzkml-os/target/os-qemu/ovmf-efi-stub-pass/firmware.log",
+    "-global",
+    "isa-debugcon.iobase=0x402",
+    "-device",
+    "isa-debug-exit,iobase=0xf4,iosize=0x04",
+    "-drive",
+    "format=raw,if=ide,snapshot=on,file=fat:/home/user/fzkml-os/target/os-qemu/ovmf-efi-stub-pass/esp",
+    "-drive",
+    "if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd",
+    "-drive",
+    "if=pflash,format=raw,unit=1,file=/home/user/fzkml-os/target/os-qemu/ovmf-efi-stub-pass/ovmf-vars.fd"
+  ],
+  "created_utc": "2026-12-07T21:24:24Z",
+  "environment": {
+    "harness": "fzkml-qemu",
+    "harness_version": "0.1.0",
+    "host_os": "Ubuntu 24.04.5 LTS",
+    "runner_image": null
+  },
+  "exit": {
+    "debug_exit_value": 16,
+    "duration_ms": 2206,
+    "process_exit_code": 33,
+    "timed_out": false
+  },
+  "expected_outcome": "pass",
+  "firmware": {
+    "files": [
+      {
+        "path": "/usr/share/OVMF/OVMF_CODE_4M.fd",
+        "role": "code",
+        "sha256": "ad23261d43116abc3747d59a7837fbf578c9586a8993f4eeba064cd07eccb083"
+      },
+      {
+        "path": "/usr/share/OVMF/OVMF_VARS_4M.fd",
+        "role": "vars",
+        "sha256": "5d2ac383371b408398accee7ec27c8c09ea5b74a0de0ceea6513388b15be5d1e"
+      }
+    ],
+    "name": "ovmf",
+    "pinned": true,
+    "version": "2024.02-2ubuntu0.10"
+  },
+  "machine": {
+    "accel": "tcg",
+    "cpus": 1,
+    "devices": [
+      "isa-debug-exit,iobase=0xf4,iosize=0x04",
+      "isa-debugcon,iobase=0x402",
+      "com1",
+      "ahci:vvfat-esp"
+    ],
+    "emulator": "qemu",
+    "emulator_version": "QEMU emulator version 8.2.2 (Debian 1:8.2.2+ds-0ubuntu1.20)",
+    "machine_type": "q35",
+    "memory_mib": 256
+  },
+  "name": "ovmf-efi-stub-pass",
+  "outcome": "pass",
+  "panic": {
+    "detected": false,
+    "message": null
+  },
+  "payload": "test-stub",
+  "record_kind": "emulator",
+  "schema_version": "1.0.0",
+  "serial": {
+    "bytes": 329,
+    "path": "serial.log",
+    "sha256": "b7540750e9d61699b18664d4a061e24bef2c61357cc045cf8d55009bac87cd20"
+  },
+  "source_revision": "6cf876ffaa9c3f080b65c324de7bb84cd3097fe8",
+  "source_tree_clean": true,
+  "tests": [
+    {
+      "name": "efi-app-serial",
+      "outcome": "pass"
+    }
+  ]
+}
