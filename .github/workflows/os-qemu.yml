@@ -1,0 +1,60 @@
+# KOS-011: boot test payloads under pinned QEMU and firmware, write and
+# validate evidence records. The steps live in tools/ci/os-qemu.sh.
+# KOS-109 extends this workflow to dual-boot the kernel.
+name: os-qemu
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: os-qemu-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  os-qemu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+
+      - name: Install the pinned QEMU and firmware
+        run: |
+          cargo build -p fzkml-qemu --locked
+          packages="$(target/debug/fzkml-qemu apt-packages)"
+          echo "Installing: $packages"
+          sudo apt-get update -q
+          # shellcheck disable=SC2086 # word list of package=version specs
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends $packages
+
+      - name: Run harness cases
+        run: tools/ci/os-qemu.sh "$RUNNER_TEMP/os-qemu"
+
+      # CI output is untrusted, whatever the trigger. It becomes retained
+      # evidence only when committed under evidence/ (docs/adr/0005).
+      - name: Upload untrusted records and logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: untrusted-os-qemu-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/os-qemu
+            !${{ runner.temp }}/os-qemu/**/esp
+            !${{ runner.temp }}/os-qemu/**/ovmf-vars.fd
+          if-no-files-found: error
+          retention-days: 14

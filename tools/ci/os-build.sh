@@ -13,10 +13,11 @@ out="${1:-target/os-build}"
 summary="${GITHUB_STEP_SUMMARY:-/dev/null}"
 
 # Freestanding and firmware builds: "package target profile".
-# x86_64-unknown-uefi gains an entry when the UEFI loader lands (KOS-104).
+# The UEFI loader joins the x86_64-unknown-uefi entries in KOS-104.
 builds=(
   "fzkml-kernel x86_64-unknown-none dev"
   "fzkml-kernel x86_64-unknown-none release"
+  "fzkml-test-stub-efi x86_64-unknown-uefi dev"
 )
 required_targets=(x86_64-unknown-none x86_64-unknown-uefi)
 
@@ -65,7 +66,10 @@ for b in "${builds[@]}"; do
   cargo build -p "$pkg" --target "$target" --profile "$profile" --locked
   dir="$profile"
   [[ "$profile" == dev ]] && dir=debug
-  cp "target/$target/$dir/$pkg" "$out/$pkg-$target-$profile"
+  bin="target/$target/$dir/$pkg"
+  ext=""
+  [[ "$target" == *-uefi ]] && ext=".efi"
+  cp "$bin$ext" "$out/$pkg-$target-$profile$ext"
 done
 
 # --- Record -----------------------------------------------------------------
