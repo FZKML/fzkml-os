@@ -1,0 +1,7 @@
+# OS workspace toolchain. Chosen in KOS-004; see docs/TOOLCHAIN.md.
+# FZKML/fzkml keeps its own, independent 1.85.1 pin.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["rustfmt", "clippy"]
+targets = ["x86_64-unknown-none", "x86_64-unknown-uefi"]
