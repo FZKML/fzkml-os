@@ -9,8 +9,8 @@ own microkernel.
 > evidence retained in this repository shows it. A QEMU result is never
 > reported as a hardware result.
 
-**Status:** workspace skeleton (KOS-004), build CI (KOS-010) and QEMU
-harness (KOS-011). The kernel links for `x86_64-unknown-none` and does
+**Status:** workspace skeleton (KOS-004), build CI (KOS-010), QEMU
+harness (KOS-011), unsafe policy (KOS-008) and dependency ledger (KOS-009). The kernel links for `x86_64-unknown-none` and does
 nothing else yet. Only test stubs boot.
 
 ## Relationship to FZKML/fzkml
@@ -39,6 +39,8 @@ The plan, gates and dependency graph are in
 | `tools/` | Host tools: QEMU harness, image builder |
 | `tests/` | Whole-system tests |
 | `docs/` | ADRs, toolchain record, policies |
+| `compliance/` | Dependency ledger and its generated report |
+| `governance/` | Unsafe-code allow-list |
 
 ## Building
 
@@ -90,6 +92,25 @@ side-channel resistance or cryptographic correctness. See
 cargo run -p fzkml-unsafe-audit -- check   # policy and inventory
 cargo run -p fzkml-unsafe-audit -- write   # regenerate the inventory
 tools/ci/unsafe-negative.sh                # prove violations are rejected
+```
+
+## Dependencies
+
+Every third-party input is in the ledger, `compliance/dependencies.toml`. That
+covers crates, the Rust toolchain, the QEMU and firmware packages used for
+tests, GitHub Actions and CI tools. Crates are pinned with exact `=x.y.z`
+requirements, and a PR that adds a dependency adds its ledger entry in the
+same PR. `compliance/dependencies.md` is generated from the ledger. It lists
+every crate in `Cargo.lock` with its licence and its class: linked into a
+guest image, a host tool, build-host only, or not built at all. `cargo-deny`
+(`deny.toml`) checks advisories, licences, duplicate versions and sources.
+See `docs/DEPENDENCY-POLICY.md`.
+
+```bash
+cargo deny --locked check                    # advisories, licences, bans, sources
+cargo run -p fzkml-deps-ledger -- check      # ledger matches the repository
+cargo run -p fzkml-deps-ledger -- write      # regenerate compliance/dependencies.md
+tools/ci/os-deps.sh                          # all of the above, plus negative cases
 ```
 
 ## Licence

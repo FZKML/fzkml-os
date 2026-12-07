@@ -141,8 +141,9 @@ until they expand.
 
 - **Dependencies.** Third-party crates may contain unsafe code, and their
   macros may expand to it without the `unsafe_code` lint firing in our crate.
-  They are controlled through the dependency ledger and review (KOS-009), not
-  through this inventory.
+  They are controlled through the dependency ledger and review
+  ([docs/DEPENDENCY-POLICY.md](DEPENDENCY-POLICY.md), KOS-009), not through
+  this inventory.
 - **Firmware, microcode and device behaviour.** These are part of the trusted
   computing base (ADR 0002, KOS-005).
 - **Hardware isolation.** DMA-capable devices can bypass memory protection
