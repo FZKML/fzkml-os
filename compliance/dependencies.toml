@@ -1,0 +1,173 @@
+# Dependency ledger (KOS-009). Every third-party input to the OS workspace's
+# build, boot and test paths is listed here. `fzkml-deps-ledger check` fails
+# when the repository uses something this file does not list, or lists
+# something the repository no longer uses. compliance/dependencies.md is
+# generated from this file plus Cargo.lock; see docs/DEPENDENCY-POLICY.md.
+#
+# The PR that adds or changes an entry is its review record: the maintainer
+# approving that PR has read the entry and the dependency it describes.
+
+# ---------------------------------------------------------------------------
+# Workspace crates: what each one is and which platform it is built for. The
+# role decides the class of everything it pulls in (see the policy).
+# ---------------------------------------------------------------------------
+
+[[workspace]]
+name = "fzkml-kernel"
+role = "guest"
+target = "x86_64-unknown-none"
+
+[[workspace]]
+name = "fzkml-test-stub-efi"
+role = "guest-test"
+target = "x86_64-unknown-uefi"
+
+[[workspace]]
+name = "fzkml-qemu"
+role = "host-tool"
+target = "x86_64-unknown-linux-gnu"
+
+[[workspace]]
+name = "fzkml-unsafe-audit"
+role = "host-tool"
+target = "x86_64-unknown-linux-gnu"
+
+[[workspace]]
+name = "fzkml-deps-ledger"
+role = "host-tool"
+target = "x86_64-unknown-linux-gnu"
+
+# ---------------------------------------------------------------------------
+# Direct crate dependencies. Each is pinned with an exact `=x.y.z`
+# requirement. `used-by` must name exactly the workspace crates that depend
+# on it. Transitive crates are not listed here; they appear, with licence and
+# class, in the generated compliance/dependencies.md.
+# ---------------------------------------------------------------------------
+
+[[crate]]
+name = "jsonschema"
+version = "0.65.0"
+used-by = ["fzkml-qemu"]
+purpose = "Validate QEMU evidence records against schemas/evidence-v1.json. Built with default-features = false (no network resolver)."
+admitted = "KOS-011 (#12)"
+
+[[crate]]
+name = "proc-macro2"
+version = "1.0.107"
+used-by = ["fzkml-unsafe-audit"]
+purpose = "Token spans (span-locations) for locating unsafe sites."
+admitted = "KOS-008 (#9)"
+
+[[crate]]
+name = "quote"
+version = "1.0.47"
+used-by = ["fzkml-unsafe-audit"]
+purpose = "Turn syntax back into tokens to digest unsafe sites."
+admitted = "KOS-008 (#9)"
+
+[[crate]]
+name = "serde"
+version = "1.0.228"
+used-by = ["fzkml-qemu"]
+purpose = "Derive serialisation for evidence records."
+admitted = "KOS-011 (#12)"
+
+[[crate]]
+name = "serde_json"
+version = "1.0.157"
+used-by = ["fzkml-deps-ledger", "fzkml-qemu", "fzkml-unsafe-audit"]
+purpose = "Read `cargo metadata` and pins.json; write evidence records."
+admitted = "KOS-011 (#12); raised from 1.0.145 in KOS-009 (#10) for RUSTSEC-2026-0649 and RUSTSEC-2026-0650"
+
+[[crate]]
+name = "sha2"
+version = "0.10.9"
+used-by = ["fzkml-qemu", "fzkml-unsafe-audit"]
+purpose = "SHA-256 of boot images and firmware; digests of unsafe sites."
+admitted = "KOS-011 (#12)"
+
+[[crate]]
+name = "syn"
+version = "2.0.119"
+used-by = ["fzkml-unsafe-audit"]
+purpose = "Parse workspace Rust source to inventory unsafe sites."
+admitted = "KOS-008 (#9)"
+
+[[crate]]
+name = "toml"
+version = "1.2.3"
+used-by = ["fzkml-deps-ledger", "fzkml-unsafe-audit"]
+purpose = "Read Cargo.toml manifests, the unsafe allow-list and this ledger."
+admitted = "KOS-008 (#9)"
+
+# ---------------------------------------------------------------------------
+# Toolchain. Must match rust-toolchain.toml.
+# ---------------------------------------------------------------------------
+
+[toolchain]
+channel = "1.100.1"
+components = ["clippy", "rustfmt"]
+targets = ["x86_64-unknown-none", "x86_64-unknown-uefi"]
+source = "rustup, static.rust-lang.org"
+admitted = "KOS-004 (#5); see docs/TOOLCHAIN.md"
+
+# ---------------------------------------------------------------------------
+# Emulator and firmware, from Ubuntu 24.04 packages. Must match
+# tools/qemu/pins.json, which also records the SHA-256 of each firmware file.
+# Test-only: none of these ships in, or is linked into, an FZKML OS image.
+# ---------------------------------------------------------------------------
+
+[[package]]
+name = "qemu-system-x86"
+version = "1:8.2.2+ds-0ubuntu1.20"
+kind = "emulator"
+scope = "test-only"
+purpose = "Runs boot tests (os-qemu)."
+admitted = "KOS-011 (#12)"
+
+[[package]]
+name = "ovmf"
+version = "2024.02-2ubuntu0.10"
+kind = "firmware"
+scope = "test-only"
+purpose = "UEFI firmware (EDK II) for UEFI boot tests."
+admitted = "KOS-011 (#12)"
+
+[[package]]
+name = "seabios"
+version = "1.16.3-2"
+kind = "firmware"
+scope = "test-only"
+purpose = "Legacy BIOS firmware for BIOS boot tests."
+admitted = "KOS-011 (#12)"
+
+# ---------------------------------------------------------------------------
+# GitHub Actions. Every `uses:` in .github/workflows must be pinned to a
+# full commit SHA listed here.
+# ---------------------------------------------------------------------------
+
+[[action]]
+name = "actions/checkout"
+commit = "3d3c42e5aac5ba805825da76410c181273ba90b1"
+version = "v7.0.1"
+admitted = "KOS-010 (#11)"
+
+[[action]]
+name = "actions/upload-artifact"
+commit = "cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+version = "v7.0.2"
+admitted = "KOS-010 (#11)"
+
+# ---------------------------------------------------------------------------
+# Tools CI installs. tools/ci/os-deps.sh reads the version from here.
+# ---------------------------------------------------------------------------
+
+[[tool]]
+name = "cargo-deny"
+version = "0.22.3"
+install = "cargo install --locked"
+purpose = "Advisory, licence, duplicate-version and source checks (deny.toml)."
+admitted = "KOS-009 (#10)"
+
+# Model assets: none yet. They join this ledger when the first one is used
+# (KOS-600 series), with source, licence and SHA-256.
