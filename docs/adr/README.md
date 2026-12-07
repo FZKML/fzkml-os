@@ -1,0 +1,11 @@
+# Architecture decision records
+
+Numbered from 0001 in this repository. They do not continue FZKML/fzkml's ADR-001…ADR-003.
+
+| ADR | Subject | Issue |
+|---|---|---|
+| 0001 | Scope, independence and claims | KOS-002 |
+| 0002 | Microkernel and trusted computing base | KOS-005 |
+| 0003 | Boot protocol and BootInfo v1 | KOS-006 |
+| 0004 | UEFI and BIOS boot strategy | KOS-007 |
+| 0005 | Testing and evidence | KOS-011 |

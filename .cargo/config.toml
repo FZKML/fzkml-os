@@ -1,0 +1,5 @@
+# The kernel is freestanding and only links for x86_64-unknown-none.
+# Host-side `cargo build --workspace` is not supported for it; use these.
+[alias]
+kernel = "build -p fzkml-kernel --target x86_64-unknown-none --locked"
+kernel-clippy = "clippy -p fzkml-kernel --target x86_64-unknown-none --locked -- -D warnings"

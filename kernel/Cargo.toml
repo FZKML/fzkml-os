@@ -1,0 +1,28 @@
+[package]
+name = "fzkml-kernel"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "FZKML OS microkernel (skeleton)"
+
+[[bin]]
+name = "fzkml-kernel"
+path = "src/main.rs"
+# Freestanding binary: never built as a host test or bench harness.
+test = false
+bench = false
+
+# The kernel is on the unsafe allow-list (KOS-008). It may not inherit the
+# workspace `forbid`, so it repeats the workspace lints with
+# `unsafe_code = "deny"`, which individual items may allow with a SAFETY note.
+[lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+missing_safety_doc = "deny"
