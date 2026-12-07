@@ -8,4 +8,4 @@ Numbered from 0001 in this repository. They do not continue FZKML/fzkml's ADR-00
 | 0002 | Microkernel and trusted computing base | KOS-005 |
 | 0003 | Boot protocol and BootInfo v1 | KOS-006 |
 | 0004 | UEFI and BIOS boot strategy | KOS-007 |
-| 0005 | Testing and evidence | KOS-011 |
+| [0005](0005-testing-and-evidence.md) | Testing and evidence | KOS-011 |
