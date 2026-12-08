@@ -1,0 +1,29 @@
+{
+  "schema_version": "1.0.0",
+  "keys": [
+    {
+      "key_id": "e187f719f7f2592a48b9c4b1f17fa213c14179ab7dabf2b3411b2afdebb68e84",
+      "parameters_id": "d22dbd4df2e87e6d561aeab465cb5054f1686539f09214bcc1561e19ee81db71",
+      "relation_id": "215c455bd9a1fa20c6873698a4edcbcc48fe747879bff5d158f026265a4dd83f",
+      "key_epoch": 3,
+      "status": "active",
+      "backend": "groth16-bn254-arkworks-0.5",
+      "verifying_key": "verifying-e3-e187f719f7f2592a.key",
+      "proving_key": null,
+      "setup_record": "setup-e3-e187f719f7f2592a.json",
+      "setup_record_sha256": "8794af8ecd824a82354aa84ff3bc739e82f943875e45c0aa4b9f3def8f19eb17"
+    },
+    {
+      "key_id": "8f5125b6aac38462166bdaace2f83750eb0872bf3c4599b7502213e5b16bf244",
+      "parameters_id": "a2c822d8dd324d9e9c861fb7905caff16b04e10ebd4230f6a496d1c821283815",
+      "relation_id": "215c455bd9a1fa20c6873698a4edcbcc48fe747879bff5d158f026265a4dd83f",
+      "key_epoch": 4,
+      "status": "active",
+      "backend": "groth16-bn254-arkworks-0.5",
+      "verifying_key": "verifying-e4-8f5125b6aac38462.key",
+      "proving_key": null,
+      "setup_record": "setup-e4-8f5125b6aac38462.json",
+      "setup_record_sha256": "b869cd75b62761aa146a9ea1bc761797a0a3f43cb02ac9ee1b8872c3706ae09e"
+    }
+  ]
+}
