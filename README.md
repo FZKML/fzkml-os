@@ -22,6 +22,10 @@ drivers, the isolated services and the bootable images. Dependencies run one way
 repository consumes portable code and fixtures from FZKML/fzkml at a pinned
 revision, and FZKML/fzkml never depends on this repository.
 
+What "independent" means, which repository owns what, and what may be
+claimed are set out in
+[ADR 0001](docs/adr/0001-scope-and-independence.md).
+
 The plan, gates and dependency graph are in
 [issue #1](https://github.com/FZKML/fzkml-os/issues/1). Issue IDs use the
 `KOS-` prefix so they do not collide with FZKML/fzkml's `OS-` plan.
