@@ -130,7 +130,12 @@ if [[ -r /sys/class/tpm/tpm0/tpm_version_major ]]; then
 fi
 
 mgmt="$(pci_class 'MEI|HECI|Management Engine|ASPEED|Platform Security|PSP|IPMI')"
-ls /dev/ipmi* >/dev/null 2>&1 && mgmt="${mgmt:+$mgmt; }IPMI device present"
+if ls /dev/ipmi* >/dev/null 2>&1; then
+  case "$mgmt" in
+    "none found" | pending) mgmt="IPMI device present" ;;
+    *) mgmt="$mgmt; IPMI device present" ;;
+  esac
+fi
 
 uarts="$({ grep -E 'uart:' "$raw/serial.txt" 2>/dev/null || true; } | { grep -v 'uart:unknown' || true; } |
   sed -E 's/^([0-9]+): uart:([^ ]+) port:([0-9A-F]+) irq:([0-9]+).*/ttyS\1 \2 port 0x\3 irq \4/' |
