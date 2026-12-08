@@ -40,7 +40,12 @@ allow = [
     "Zlib",
 ]
 confidence-threshold = 0.93
-exceptions = []
+exceptions = [
+    # libfuzzer-sys bundles LLVM's libFuzzer (NCSA). It appears only in the
+    # fuzz workspaces (crates/*/fuzz), which tools/ci/os-fuzz.sh checks with
+    # this file; it is never linked into an image or a shipped tool (KOS-102).
+    { crate = "libfuzzer-sys", allow = ["NCSA"] },
+]
 
 [licenses.private]
 # Workspace crates are `publish = false`; their licence is the workspace's.

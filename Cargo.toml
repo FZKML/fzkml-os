@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/fzkml-boot-info", "kernel", "tests/stubs/efi", "tools/deps-ledger", "tools/qemu", "tools/unsafe-audit"]
+members = ["crates/fzkml-boot-info", "crates/fzkml-elf", "kernel", "tests/stubs/efi", "tools/deps-ledger", "tools/qemu", "tools/unsafe-audit"]
 
 [workspace.package]
 version = "0.0.0"

@@ -11,9 +11,11 @@ Host-side tools.
   policy and writes `unsafe-inventory.txt` (`docs/UNSAFE-POLICY.md`).
 - `fixtures/`: `boot_info_vectors.py` writes and checks the BootInfo v1
   golden fixtures in `crates/fzkml-boot-info/tests/vectors/` (KOS-101), by
-  hand from ADR 0003's offsets.
+  hand from ADR 0003's offsets. `elf_corpus.py` does the same for the
+  `fzkml-elf` corpus in `crates/fzkml-elf/tests/corpus/` (KOS-102).
 - `ci/`: the scripts the CI workflows run: `os-build.sh` (KOS-010),
-  `os-qemu.sh` (KOS-011), and `unsafe-negative.sh` and `unsafe-review-gate.sh`
-  (KOS-008). All but the review gate run the same way locally.
+  `os-qemu.sh` (KOS-011), `unsafe-negative.sh` and `unsafe-review-gate.sh`
+  (KOS-008), and `os-fuzz.sh` (KOS-102). All but the review gate run the same
+  way locally.
 
 Planned: image builder (KOS-105).

@@ -34,9 +34,10 @@ rules that its table does not name sit in the order.
 
 ## Fuzzing
 
-`fuzz/` is a `cargo-fuzz` target in its own workspace (it needs nightly and is
-outside the dependency ledger; see docs/DEPENDENCY-POLICY.md). It checks the
-same properties as `tests/fuzz_smoke.rs`, from `src/fuzz.rs`.
+`fuzz/` is a `cargo-fuzz` target in its own workspace (nightly; see the
+exceptions in docs/DEPENDENCY-POLICY.md). It checks the same properties as
+`tests/fuzz_smoke.rs`, from `src/fuzz.rs`. The `os-fuzz` workflow
+(`tools/ci/os-fuzz.sh`, KOS-102) runs it for a fixed budget on every PR.
 
 ```bash
 cd crates/fzkml-boot-info

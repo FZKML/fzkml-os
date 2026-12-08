@@ -1,9 +1,9 @@
 # cargo-fuzz target for the BootInfo validator (KOS-101).
 #
-# A separate workspace, outside the OS workspace's lockfile and ledger: it is
-# built only with a nightly toolchain by `cargo fuzz`, never by CI's stable
-# build, and links nothing into any image. docs/DEPENDENCY-POLICY.md records
-# the exception. Run from crates/fzkml-boot-info:
+# A separate workspace with its own committed Cargo.lock, built with the
+# pinned nightly by tools/ci/os-fuzz.sh (os-fuzz workflow) and linked into
+# nothing else. docs/DEPENDENCY-POLICY.md records the exception. Run from
+# crates/fzkml-boot-info:
 #
 #   cargo +nightly fuzz run validate fuzz/corpus/validate ../tests/vectors
 [package]
