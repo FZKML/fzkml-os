@@ -23,3 +23,10 @@ path = "tests/stubs/efi"
 owner = "Session D (CI, evidence, drivers and hardware lab)"
 scope = "UEFI entry symbol and COM1 / isa-debug-exit port I/O for the QEMU harness test stub. Test-only; never part of an image."
 admitted = "KOS-008"
+
+[[crate]]
+name = "fzkml-test-stub-boot"
+path = "tests/stubs/kernel-boot"
+owner = "Session B (kernel core)"
+scope = "UEFI boot-services calls, firmware table reads, control registers, page-table switch and the jump to the kernel, for the QEMU harness stub that boots the kernel skeleton. Test-only; never part of an image. Superseded by the UEFI loader (KOS-104)."
+admitted = "KOS-103"

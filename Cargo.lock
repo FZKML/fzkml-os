@@ -191,6 +191,9 @@ version = "0.0.0"
 [[package]]
 name = "fzkml-kernel"
 version = "0.0.0"
+dependencies = [
+ "fzkml-boot-info",
+]
 
 [[package]]
 name = "fzkml-mkimage"
@@ -208,6 +211,15 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "fzkml-test-stub-boot"
+version = "0.0.0"
+dependencies = [
+ "fzkml-boot-info",
+ "fzkml-elf",
+ "zerocopy",
 ]
 
 [[package]]

@@ -18,6 +18,7 @@ builds=(
   "fzkml-kernel x86_64-unknown-none dev"
   "fzkml-kernel x86_64-unknown-none release"
   "fzkml-test-stub-efi x86_64-unknown-uefi dev"
+  "fzkml-test-stub-boot x86_64-unknown-uefi dev"
 )
 required_targets=(x86_64-unknown-none x86_64-unknown-uefi)
 
@@ -53,6 +54,10 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 
 step "cargo clippy (fzkml-kernel on x86_64-unknown-none)"
 cargo clippy -p fzkml-kernel --target x86_64-unknown-none --locked -- -D warnings
+cargo clippy -p fzkml-kernel --target x86_64-unknown-none --features qemu-test --locked -- -D warnings
+
+step "cargo clippy (UEFI test stubs on x86_64-unknown-uefi)"
+cargo clippy -p fzkml-test-stub-efi -p fzkml-test-stub-boot --target x86_64-unknown-uefi --locked -- -D warnings
 
 # Libraries the kernel and loaders link (KOS-101 onward): lint and build
 # them for the bare-metal target too. They produce no artifact.
