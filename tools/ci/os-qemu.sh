@@ -41,40 +41,65 @@ target/debug/fzkml-mkimage --loader-efi "$efi_stub" \
   --kernel target/x86_64-unknown-none/debug/fzkml-kernel \
   --out "$disk_dir/stub-disk.img" --manifest "$out/inputs/stub-disk-manifest.json"
 
-step "build the kernel and the kernel-boot stub (KOS-103)"
-# The kernel-boot stub embeds the kernel and its command line at build time,
-# so it is built once per case. The kernel is built with `qemu-test`, which
-# lets `fzkml.test=` end the run through isa-debug-exit. The stubs stay out
+step "build the kernel and the kernel-boot stubs (KOS-103, KOS-107)"
+# The kernel-boot stub embeds the kernel, command line, initramfs and an
+# optional BootInfo fault at build time, so it is built once per variant.
+# The kernel is built with `qemu-test`, which lets `fzkml.test=` and every
+# controlled failure end the run through isa-debug-exit. The stubs stay out
 # of OUT_DIR with the disk image.
 FZKML_SOURCE_REV="$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)"
 export FZKML_SOURCE_REV
 cargo build -p fzkml-kernel --target x86_64-unknown-none --features qemu-test --locked
 cp target/x86_64-unknown-none/debug/fzkml-kernel "$disk_dir/kernel-qemu-test.elf"
-for t in banner panic; do
-  FZKML_STUB_KERNEL="$disk_dir/kernel-qemu-test.elf" FZKML_STUB_CMDLINE="fzkml.test=$t" \
+# Until the initramfs format exists (KOS-3xx), the kernel only checks that
+# one was handed over.
+printf 'fzkml test initramfs\n' > "$disk_dir/initrd.img"
+# variant | command line | initramfs | BootInfo fault
+variants=(
+  "banner|fzkml.test=banner|$disk_dir/initrd.img|"
+  "panic|fzkml.test=panic|$disk_dir/initrd.img|"
+  "reject-magic|fzkml.test=banner|$disk_dir/initrd.img|magic"
+  "reject-version|fzkml.test=banner|$disk_dir/initrd.img|version"
+  "reject-overlap|fzkml.test=banner|$disk_dir/initrd.img|overlap"
+  "no-initramfs|fzkml.test=banner||"
+)
+for v in "${variants[@]}"; do
+  IFS='|' read -r variant cmdline initrd fault <<<"$v"
+  FZKML_STUB_KERNEL="$disk_dir/kernel-qemu-test.elf" FZKML_STUB_CMDLINE="$cmdline" \
+    FZKML_STUB_INITRD="$initrd" FZKML_STUB_CORRUPT="$fault" \
     cargo build -p fzkml-test-stub-boot --target x86_64-unknown-uefi --locked
-  cp target/x86_64-unknown-uefi/debug/fzkml-test-stub-boot.efi "$disk_dir/kernel-boot-$t.efi"
+  cp target/x86_64-unknown-uefi/debug/fzkml-test-stub-boot.efi "$disk_dir/kernel-boot-$variant.efi"
 done
+kb() { echo "--payload kernel --firmware ovmf --efi-app $disk_dir/kernel-boot-$1.efi"; }
 
-# name | expected outcome | harness arguments
+# name | expected outcome | line the serial log must contain (or empty) | harness arguments
 cases=(
-  "ovmf-efi-stub-pass|pass|--payload test-stub --firmware ovmf --efi-app $efi_stub"
-  "ovmf-mkimage-disk-stub-pass|pass|--payload test-stub --firmware ovmf --disk $disk_dir/stub-disk.img"
-  "ovmf-kernel-banner|pass|--payload kernel --firmware ovmf --efi-app $disk_dir/kernel-boot-banner.efi"
-  "ovmf-kernel-panic|fail|--payload kernel --firmware ovmf --efi-app $disk_dir/kernel-boot-panic.efi"
-  "seabios-boot-sector-pass|pass|--payload test-stub --firmware seabios --disk $out/inputs/bios-pass.img"
-  "seabios-boot-sector-fail|fail|--payload test-stub --firmware seabios --disk $out/inputs/bios-fail.img"
-  "seabios-boot-sector-timeout|timeout|--payload test-stub --firmware seabios --disk $out/inputs/bios-hang.img --timeout-secs 10"
+  "ovmf-efi-stub-pass|pass|fzkml-test: efi-app-serial pass|--payload test-stub --firmware ovmf --efi-app $efi_stub"
+  "ovmf-mkimage-disk-stub-pass|pass|fzkml-test: efi-app-serial pass|--payload test-stub --firmware ovmf --disk $disk_dir/stub-disk.img"
+  "ovmf-kernel-banner|pass|fzkml-test: kernel-banner pass|$(kb banner)"
+  "ovmf-kernel-panic|fail|fzkml-panic: forced by fzkml.test=panic|$(kb panic)"
+  "ovmf-kernel-reject-magic|fail|BOOTINFO-REJECT 2 BadMagic|$(kb reject-magic)"
+  "ovmf-kernel-reject-version|fail|BOOTINFO-REJECT 3 UnsupportedVersion|$(kb reject-version)"
+  "ovmf-kernel-reject-overlap|fail|BOOTINFO-REJECT 13 MemoryMapOverlap|$(kb reject-overlap)"
+  "ovmf-kernel-no-initramfs|fail|FZKML-KERNEL-ERROR no-initramfs|$(kb no-initramfs)"
+  "seabios-boot-sector-pass|pass|fzkml-test: boot-sector-serial pass|--payload test-stub --firmware seabios --disk $out/inputs/bios-pass.img"
+  "seabios-boot-sector-fail|fail||--payload test-stub --firmware seabios --disk $out/inputs/bios-fail.img"
+  "seabios-boot-sector-timeout|timeout||--payload test-stub --firmware seabios --disk $out/inputs/bios-hang.img --timeout-secs 10"
 )
 
 failed=0
 records=()
 for c in "${cases[@]}"; do
-  IFS='|' read -r name expect args <<<"$c"
+  IFS='|' read -r name expect diagnostic args <<<"$c"
   step "run $name (expect $expect)"
   # shellcheck disable=SC2086 # args is a word list on purpose
   if ! "$harness" run --name "$name" --expect "$expect" \
       --out "$out/$name" $args; then
+    failed=1
+  fi
+  # The outcome alone does not say why a run failed: check the diagnostic.
+  if [[ -n "$diagnostic" ]] && ! grep -qF -- "$diagnostic" "$out/$name/serial.log"; then
+    echo "$name: serial log lacks: $diagnostic" >&2
     failed=1
   fi
   records+=("$out/$name/record.json")

@@ -13,8 +13,13 @@
 //! identity map and the physmap of the RAM set, the kernel at its ELF
 //! addresses); encode BootInfo; switch to the new tables and GDT and jump.
 //!
-//! Build: `FZKML_STUB_KERNEL=<kernel.elf> FZKML_STUB_CMDLINE=<text> cargo
-//! build -p fzkml-test-stub-boot --target x86_64-unknown-uefi`.
+//! Build: `FZKML_STUB_KERNEL=<kernel.elf> FZKML_STUB_CMDLINE=<text>
+//! [FZKML_STUB_INITRD=<file>] [FZKML_STUB_CORRUPT=magic|version|overlap]
+//! cargo build -p fzkml-test-stub-boot --target x86_64-unknown-uefi`.
+//!
+//! `FZKML_STUB_CORRUPT` damages the BootInfo after the encoder has
+//! validated it, so that the kernel's rejection path can be tested
+//! (KOS-107). The stub announces the fault on serial before the jump.
 
 #![no_std]
 #![no_main]
@@ -29,8 +34,8 @@ use core::fmt::{self, Write};
 use core::panic::PanicInfo;
 
 use fzkml_boot_info::{
-    BOOT_SOURCE_UEFI, BootInfoParts, BootInfoV1, FLAG_SMBIOS, MIN_STACK_SIZE, MemoryKind,
-    MemoryMapEntry, PAGE_SIZE, PHYSMAP_VIRT_BASE,
+    BOOT_SOURCE_UEFI, BootInfoParts, BootInfoV1, FLAG_INITRAMFS, FLAG_SMBIOS, MIN_STACK_SIZE,
+    MemoryKind, MemoryMapEntry, PAGE_SIZE, PHYSMAP_VIRT_BASE,
 };
 use fzkml_elf::{Limits, parse};
 use zerocopy::{FromBytes, FromZeros};
@@ -39,6 +44,9 @@ use paging::{NO_EXECUTE, Tables, WRITABLE};
 
 static KERNEL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/kernel.elf"));
 static CMDLINE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/cmdline.txt"));
+static INITRD: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/initrd.img"));
+/// A fault to inject after encoding (see `build.rs`); empty for none.
+static CORRUPT: &str = include_str!(concat!(env!("OUT_DIR"), "/corrupt.txt"));
 
 const LOADER_NAME: &str = concat!("fzkml-test-stub-boot ", env!("CARGO_PKG_VERSION"));
 const STACK_PAGES: usize = (MIN_STACK_SIZE / PAGE_SIZE) as usize;
@@ -206,6 +214,14 @@ fn boot(
         let at = (seg.header.p_vaddr - virt_start) as usize;
         kernel_mem[at..at + seg.data.len()].copy_from_slice(seg.data);
     }
+    let initrd = if INITRD.is_empty() {
+        None
+    } else {
+        let size = INITRD.len() as u64;
+        let (phys, mem) = fw.allocate(size.div_ceil(PAGE_SIZE) as usize)?;
+        mem[..INITRD.len()].copy_from_slice(INITRD);
+        Some((phys, size))
+    };
     let (stack_phys, stack_mem) = fw.allocate(STACK_PAGES)?;
     let (bootinfo_phys, bootinfo_mem) = fw.allocate(BOOTINFO_PAGES)?;
     let (pool_phys, pool) = fw.allocate(POOL_PAGES)?;
@@ -245,7 +261,7 @@ fn boot(
             MemoryMapEntry::new(d.phys_start, d.pages * PAGE_SIZE, memmap::translate(d.kind));
         n += 1;
     }
-    let overrides = [
+    let mut overrides = [
         (kernel_phys, span, MemoryKind::KernelImage),
         (stack_phys, MIN_STACK_SIZE, MemoryKind::BootStack),
         (
@@ -258,8 +274,18 @@ fn boot(
             POOL_PAGES as u64 * PAGE_SIZE,
             MemoryKind::BootStructures,
         ),
+        (0, 0, MemoryKind::Initramfs),
     ];
-    let count = memmap::canonical(&input[..n], &overrides, work, map)?;
+    let mut n_overrides = overrides.len() - 1;
+    if let Some((phys, size)) = initrd {
+        overrides[n_overrides] = (
+            phys,
+            size.next_multiple_of(PAGE_SIZE),
+            MemoryKind::Initramfs,
+        );
+        n_overrides += 1;
+    }
+    let count = memmap::canonical(&input[..n], &overrides[..n_overrides], work, map)?;
     let map = &map[..count];
 
     // GDT on page 0 of the pool; the tables after it.
@@ -305,6 +331,11 @@ fn boot(
     header.kernel_entry_virt.set(elf.entry());
     header.stack_phys.set(stack_phys);
     header.stack_size.set(MIN_STACK_SIZE);
+    if let Some((phys, size)) = initrd {
+        header.flags.set(header.flags.get() | FLAG_INITRAMFS);
+        header.initramfs_phys.set(phys);
+        header.initramfs_size.set(size);
+    }
     let parts = BootInfoParts {
         header,
         memory_map: map,
@@ -315,6 +346,10 @@ fn boot(
     if let Err(e) = parts.encode(bootinfo_mem) {
         let _ = writeln!(Serial, "FZKML-LOADER-ERROR bootinfo: {e:?}");
         exit_qemu(EXIT_FAIL);
+    }
+    if !CORRUPT.is_empty() {
+        corrupt(bootinfo_mem, CORRUPT)?;
+        let _ = writeln!(Serial, "fzkml-stub: injected BootInfo fault: {CORRUPT}");
     }
     // The null return address at the top of the stack (already zero).
     let top = stack_mem.len() - 8;
@@ -332,6 +367,36 @@ fn boot(
         rdi: PHYSMAP_VIRT_BASE + bootinfo_phys,
         entry: elf.entry(),
     })
+}
+
+/// Inject a fault into an encoded BootInfo, after the encoder validated it,
+/// so the kernel's own validation is what catches it (KOS-107).
+fn corrupt(bytes: &mut [u8], fault: &str) -> Result<(), &'static str> {
+    let header = BootInfoV1::mut_from_prefix(bytes)
+        .map_err(|_| "corrupt: short buffer")?
+        .0;
+    match fault {
+        // Code 2 BadMagic.
+        "magic" => header.magic[0] ^= 0xFF,
+        // Code 3 UnsupportedVersion.
+        "version" => header.version.set(2),
+        // Code 13 MemoryMapOverlap: the first entry grows one page into
+        // the second. The map stays sorted, so the overlap is the first
+        // check that fails.
+        "overlap" => {
+            let off = header.memory_map_off.get() as usize;
+            let count = header.memory_map_count.get() as usize;
+            let map = <[MemoryMapEntry]>::mut_from_bytes(&mut bytes[off..off + count * 24])
+                .map_err(|_| "corrupt: map layout")?;
+            let [first, second, ..] = map else {
+                return Err("corrupt: fewer than two map entries");
+            };
+            let len = second.phys_start.get() - first.phys_start.get() + PAGE_SIZE;
+            first.length.set(len);
+        }
+        _ => return Err("corrupt: unknown fault"),
+    }
+    Ok(())
 }
 
 /// GetMemoryMap then ExitBootServices, retried if the map key goes stale.
