@@ -14,7 +14,7 @@ approvals = 1
 name = "fzkml-kernel"
 path = "kernel"
 owner = "Session B (kernel core)"
-scope = "Kernel entry symbol now; later the x86-64 architecture layer: CPU tables, paging, interrupts, context switch, port and MMIO access."
+scope = "Kernel entry symbol, COM1 and PIT port I/O, and the framebuffer window (page-table edit, TLB flush, uncached MMIO writes) now; later the x86-64 architecture layer: CPU tables, paging, interrupts, context switch, port and MMIO access."
 admitted = "KOS-008"
 
 [[crate]]

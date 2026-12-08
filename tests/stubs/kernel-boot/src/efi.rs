@@ -47,10 +47,12 @@ pub(crate) type AllocatePages = unsafe extern "efiapi" fn(u32, u32, usize, *mut 
 pub(crate) type GetMemoryMap =
     unsafe extern "efiapi" fn(*mut usize, *mut u8, *mut usize, *mut usize, *mut u32) -> Status;
 pub(crate) type ExitBootServices = unsafe extern "efiapi" fn(*mut c_void, usize) -> Status;
+pub(crate) type LocateProtocol =
+    unsafe extern "efiapi" fn(*const [u8; 16], *mut c_void, *mut *mut c_void) -> Status;
 pub(crate) type SetWatchdogTimer =
     unsafe extern "efiapi" fn(usize, u64, usize, *const u16) -> Status;
 
-/// EFI_BOOT_SERVICES up to SetWatchdogTimer.
+/// EFI_BOOT_SERVICES up to LocateProtocol.
 #[repr(C)]
 #[derive(Debug)]
 pub(crate) struct BootServices {
@@ -64,12 +66,16 @@ pub(crate) struct BootServices {
     pub(crate) exit_boot_services: ExitBootServices,
     _monotonic_count_and_stall: [usize; 2],
     pub(crate) set_watchdog_timer: SetWatchdogTimer,
+    /// ConnectController through LocateHandleBuffer: 7 entries.
+    _connect_to_locate_handle_buffer: [usize; 7],
+    pub(crate) locate_protocol: LocateProtocol,
 }
 
 const _: () = assert!(core::mem::offset_of!(BootServices, allocate_pages) == 40);
 const _: () = assert!(core::mem::offset_of!(BootServices, get_memory_map) == 56);
 const _: () = assert!(core::mem::offset_of!(BootServices, exit_boot_services) == 232);
 const _: () = assert!(core::mem::offset_of!(BootServices, set_watchdog_timer) == 256);
+const _: () = assert!(core::mem::offset_of!(BootServices, locate_protocol) == 320);
 const _: () = assert!(core::mem::offset_of!(SystemTable, boot_services) == 96);
 const _: () = assert!(core::mem::offset_of!(SystemTable, configuration_table) == 112);
 
@@ -127,3 +133,47 @@ impl Descriptor {
         }
     }
 }
+
+pub(crate) const GRAPHICS_OUTPUT_PROTOCOL: [u8; 16] = guid(
+    0x9042_A9DE,
+    0x23DC,
+    0x4A38,
+    [0x96, 0xFB, 0x7A, 0xDE, 0xD0, 0x80, 0x51, 0x6A],
+);
+
+/// EFI_GRAPHICS_OUTPUT_PROTOCOL: three functions, then the mode pointer.
+#[repr(C)]
+#[derive(Debug)]
+pub(crate) struct GraphicsOutput {
+    _query_set_blt: [usize; 3],
+    pub(crate) mode: *const GraphicsMode,
+}
+
+/// EFI_GRAPHICS_OUTPUT_PROTOCOL_MODE.
+#[repr(C)]
+#[derive(Debug)]
+pub(crate) struct GraphicsMode {
+    pub(crate) max_mode: u32,
+    pub(crate) mode: u32,
+    pub(crate) info: *const GraphicsModeInfo,
+    pub(crate) size_of_info: usize,
+    pub(crate) frame_buffer_base: u64,
+    pub(crate) frame_buffer_size: usize,
+}
+
+/// EFI_GRAPHICS_OUTPUT_MODE_INFORMATION.
+#[repr(C)]
+#[derive(Debug)]
+pub(crate) struct GraphicsModeInfo {
+    pub(crate) version: u32,
+    pub(crate) horizontal_resolution: u32,
+    pub(crate) vertical_resolution: u32,
+    /// 0: RGBX 8 bits per colour; 1: BGRX; 2: bit mask; 3: Blt only.
+    pub(crate) pixel_format: u32,
+    pub(crate) pixel_information: [u32; 4],
+    pub(crate) pixels_per_scan_line: u32,
+}
+
+const _: () = assert!(core::mem::offset_of!(GraphicsOutput, mode) == 24);
+const _: () = assert!(core::mem::offset_of!(GraphicsMode, frame_buffer_base) == 24);
+const _: () = assert!(core::mem::offset_of!(GraphicsModeInfo, pixels_per_scan_line) == 32);

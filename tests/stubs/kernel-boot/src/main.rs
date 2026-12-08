@@ -34,8 +34,9 @@ use core::fmt::{self, Write};
 use core::panic::PanicInfo;
 
 use fzkml_boot_info::{
-    BOOT_SOURCE_UEFI, BootInfoParts, BootInfoV1, FLAG_INITRAMFS, FLAG_SMBIOS, MIN_STACK_SIZE,
-    MemoryKind, MemoryMapEntry, PAGE_SIZE, PHYSMAP_VIRT_BASE,
+    BOOT_SOURCE_UEFI, BootInfoParts, BootInfoV1, FB_FORMAT_BGRX, FB_FORMAT_RGBX, FLAG_FRAMEBUFFER,
+    FLAG_INITRAMFS, FLAG_SMBIOS, MIN_STACK_SIZE, MemoryKind, MemoryMapEntry, PAGE_SIZE,
+    PHYSMAP_VIRT_BASE,
 };
 use fzkml_elf::{Limits, parse};
 use zerocopy::{FromBytes, FromZeros};
@@ -164,6 +165,52 @@ impl Firmware {
     }
 }
 
+/// The GOP framebuffer, if the current mode is 32-bit BGRX or RGBX
+/// (ADR 0003: other formats are reported as no framebuffer).
+#[allow(unsafe_code)]
+fn read_framebuffer(fw: &Firmware, header: &mut BootInfoV1) {
+    let mut gop: *mut c_void = core::ptr::null_mut();
+    // SAFETY: LocateProtocol with a valid GUID and out pointer, before
+    // ExitBootServices.
+    let status = unsafe {
+        (fw.bs.locate_protocol)(
+            &efi::GRAPHICS_OUTPUT_PROTOCOL,
+            core::ptr::null_mut(),
+            &mut gop,
+        )
+    };
+    if status != efi::SUCCESS || gop.is_null() {
+        return;
+    }
+    // SAFETY: LocateProtocol returned a GOP instance, valid until
+    // ExitBootServices; the stub reads it before then.
+    let mode = unsafe { (*gop.cast::<efi::GraphicsOutput>()).mode };
+    if mode.is_null() {
+        return;
+    }
+    // SAFETY: as above, for the mode structure the GOP points at.
+    let mode = unsafe { &*mode };
+    if mode.info.is_null() {
+        return;
+    }
+    // SAFETY: as above, for the current mode's information.
+    let info = unsafe { &*mode.info };
+    let format = match info.pixel_format {
+        0 => FB_FORMAT_RGBX,
+        1 => FB_FORMAT_BGRX,
+        _ => return,
+    };
+    header.flags.set(header.flags.get() | FLAG_FRAMEBUFFER);
+    header.fb_phys.set(mode.frame_buffer_base);
+    header.fb_size.set(mode.frame_buffer_size as u64);
+    header.fb_width.set(info.horizontal_resolution);
+    header.fb_height.set(info.vertical_resolution);
+    header
+        .fb_stride
+        .set(info.pixels_per_scan_line.saturating_mul(4));
+    header.fb_format.set(format);
+}
+
 /// The RSDP: its address and its first 20 or 36 bytes.
 #[allow(unsafe_code)]
 fn read_rsdp(fw: &Firmware, header: &mut BootInfoV1) -> Result<(), &'static str> {
@@ -244,6 +291,7 @@ fn boot(
         header.flags.set(header.flags.get() | FLAG_SMBIOS);
         header.smbios_phys.set(smbios as u64);
     }
+    read_framebuffer(&fw, &mut header);
     let mut vendor_buf = [0u8; 256];
     let vendor = fw.vendor(&mut vendor_buf);
 
