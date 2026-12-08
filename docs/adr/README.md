@@ -9,6 +9,6 @@ independence, the repository boundary and what may be claimed.
 |---|---|---|
 | [0001](0001-scope-and-independence.md) | Scope, independence and claims | KOS-002 |
 | [0002](0002-microkernel-and-tcb.md) | Microkernel and trusted computing base | KOS-005 |
-| 0003 | Boot protocol and BootInfo v1 | KOS-006 |
+| [0003](0003-boot-protocol.md) | Boot protocol and BootInfo v1 | KOS-006 |
 | 0004 | UEFI and BIOS boot strategy | KOS-007 |
 | [0005](0005-testing-and-evidence.md) | Testing and evidence | KOS-011 |
