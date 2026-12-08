@@ -9,6 +9,9 @@ Host-side tools.
   digests.
 - `unsafe-audit/`: `fzkml-unsafe-audit` (KOS-008). It checks the unsafe-code
   policy and writes `unsafe-inventory.txt` (`docs/UNSAFE-POLICY.md`).
+- `fixtures/`: `boot_info_vectors.py` writes and checks the BootInfo v1
+  golden fixtures in `crates/fzkml-boot-info/tests/vectors/` (KOS-101), by
+  hand from ADR 0003's offsets.
 - `ci/`: the scripts the CI workflows run: `os-build.sh` (KOS-010),
   `os-qemu.sh` (KOS-011), and `unsafe-negative.sh` and `unsafe-review-gate.sh`
   (KOS-008). All but the review gate run the same way locally.

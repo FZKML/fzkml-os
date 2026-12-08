@@ -66,9 +66,9 @@ the class `build-host` from there on. Each workspace crate's `target` must be
 one of the platforms in `deny.toml` `[graph] targets`, so cargo-deny checks
 the same graph the report describes.
 
-Today every guest crate (`fzkml-kernel`, `fzkml-test-stub-efi`) has no
-dependencies at all. The first crate that changes that is the first entry in
-the `guest` class, and it should be visible as such in review.
+The first crate in the `guest` class is `zerocopy`, admitted in KOS-101
+for `fzkml-boot-info` (ADR 0003). `fzkml-kernel` and `fzkml-test-stub-efi`
+still have no dependencies.
 
 ## Checks
 
@@ -107,6 +107,7 @@ rejection:
 | Where | Exception | Why |
 |---|---|---|
 | `deny.toml` `[bans] skip` | `syn` 2.0.119 alongside 3.0.10 | `fzkml-unsafe-audit` uses syn 2; syn 3 comes in through `ref-cast-impl`, a proc macro under `jsonschema`. Both are `build-host`/`host-tool` only. Remove when the audit tool moves to syn 3. |
+| `crates/fzkml-boot-info/fuzz/` | A separate Cargo workspace with its own `Cargo.lock`, outside this ledger: `libfuzzer-sys` 0.4.13 and what it pulls in | Built only by `cargo +nightly fuzz` on a developer machine, never by CI or into an image. Its pins are exact and its lockfile is committed. Bring it under the ledger if CI starts running it |
 
 `serde_json` was raised from 1.0.145 to 1.0.157 in this change, because
 cargo-deny's first run reported RUSTSEC-2026-0649 and RUSTSEC-2026-0650

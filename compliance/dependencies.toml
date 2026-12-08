@@ -13,6 +13,11 @@
 # ---------------------------------------------------------------------------
 
 [[workspace]]
+name = "fzkml-boot-info"
+role = "guest"
+target = "x86_64-unknown-none"
+
+[[workspace]]
 name = "fzkml-kernel"
 role = "guest"
 target = "x86_64-unknown-none"
@@ -99,6 +104,13 @@ version = "1.2.3"
 used-by = ["fzkml-deps-ledger", "fzkml-unsafe-audit"]
 purpose = "Read Cargo.toml manifests, the unsafe allow-list and this ledger."
 admitted = "KOS-008 (#9)"
+
+[[crate]]
+name = "zerocopy"
+version = "0.8.66"
+used-by = ["fzkml-boot-info"]
+purpose = "BootInfo v1 layout types read from bytes at any address without unsafe code (ADR 0003). Feature `derive` only; default features off. First crate in the guest class. zerocopy itself contains unsafe code, and its derives generate the trait impls that our crate would otherwise need unsafe code for; that is the trust being admitted."
+admitted = "KOS-101 (#18)"
 
 # ---------------------------------------------------------------------------
 # Toolchain. Must match rust-toolchain.toml.
