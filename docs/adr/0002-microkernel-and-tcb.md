@@ -3,10 +3,12 @@
 Status: proposed (KOS-005, [#6](https://github.com/FZKML/fzkml-os/issues/6)).
 Decision owner: maintainer. Approval: pending.
 
-Depends on ADR 0001, scope and independence (KOS-002,
-[#3](https://github.com/FZKML/fzkml-os/issues/3)), which is not yet written.
-If ADR 0001 changes the scope (for example, by rejecting the separate
-repository), this ADR is revisited.
+Scope and claims: [ADR 0001](0001-scope-and-independence.md) (KOS-002,
+[#3](https://github.com/FZKML/fzkml-os/issues/3)), proposed in
+[#116](https://github.com/FZKML/fzkml-os/pull/116). Every claim this ADR
+allows (isolation, TCB) is read against ADR 0001 D4. If ADR 0001 changes the
+scope (for example, by rejecting the separate repository), this ADR is
+revisited.
 
 Review: maintainer approval. No independent reviewer has been appointed for
 this repository. This ADR has been reviewed only by its author and the
