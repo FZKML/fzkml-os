@@ -2,6 +2,9 @@
 
 Status: proposed (KOS-011). Decision owner: maintainer.
 
+Scope and claims: [ADR 0001](0001-scope-and-independence.md). This ADR
+says how evidence is kept; ADR 0001 D4 says which claims need which evidence.
+
 ## Question
 
 When does work in this repository count as done, and what has to be kept to
