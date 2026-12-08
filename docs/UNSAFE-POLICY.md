@@ -37,13 +37,13 @@ assembly is covered by the same rule.
 |---|---|---|
 | `fzkml-kernel` | `kernel/` | Kernel entry symbol, port I/O, framebuffer window mapping; later the x86-64 architecture layer |
 | `fzkml-test-stub-efi` | `tests/stubs/efi/` | UEFI entry symbol and port I/O for the QEMU harness stub; test-only |
+| `fzkml-boot-uefi` | `boot/uefi/` | UEFI loader: firmware calls, control registers, page-table switch and the jump to the kernel |
 | `fzkml-test-stub-boot` | `tests/stubs/kernel-boot/` | UEFI calls, control registers, page-table switch and the jump to the kernel, for the QEMU stub that boots the kernel skeleton; test-only, superseded by the loader (KOS-104) |
 
 ### Expected to join, each by its own reviewed PR
 
 | Crate (planned) | Issue | Unsafe it needs |
 |---|---|---|
-| UEFI loader | KOS-104 | UEFI entry, page-table setup, jump to the kernel |
 | BIOS loader | KOS-106 | Real/protected/long-mode assembly, jump to the kernel |
 | `fzkml-memory`, `fzkml-allocator` | KOS-203, KOS-207 | Frame and heap allocation over raw memory |
 | `fzkml-sync` | KOS-208 | Lock primitives, interrupt masking |

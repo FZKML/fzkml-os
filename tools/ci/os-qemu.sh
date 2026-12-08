@@ -73,6 +73,29 @@ for v in "${variants[@]}"; do
 done
 kb() { echo "--payload kernel --firmware ovmf --efi-app $disk_dir/kernel-boot-$1.efi"; }
 
+step "build the UEFI loader and its disk images (KOS-104)"
+# The loader is built with `qemu-test`, so a loader failure ends the run
+# with the failure code instead of halting until the timeout.
+cargo build -p fzkml-boot-uefi --target x86_64-unknown-uefi --features qemu-test --locked
+loader="$disk_dir/fzkml-boot-uefi.efi"
+cp target/x86_64-unknown-uefi/debug/fzkml-boot-uefi.efi "$loader"
+kernel_sha256="$(sha256sum "$disk_dir/kernel-qemu-test.elf" | cut -d' ' -f1)"
+# image name | kernel | command line
+images=(
+  "loader-banner|$disk_dir/kernel-qemu-test.elf|fzkml.test=banner"
+  "loader-framebuffer|$disk_dir/kernel-qemu-test.elf|fzkml.test=framebuffer"
+  # An ELF that fzkml-elf rejects (code 18, W^X); mkimage only checks the magic.
+  "loader-invalid-elf|crates/fzkml-elf/tests/corpus/bad-18-rwx.elf|"
+)
+for i in "${images[@]}"; do
+  IFS='|' read -r image kernel cmdline <<<"$i"
+  printf '%s\n' "$cmdline" > "$disk_dir/$image-cmdline.txt"
+  target/debug/fzkml-mkimage --loader-efi "$loader" --kernel "$kernel" \
+    --initrd "$disk_dir/initrd.img" --cmdline "$disk_dir/$image-cmdline.txt" \
+    --out "$disk_dir/$image.img" --manifest "$out/inputs/$image-manifest.json"
+done
+ld() { echo "--payload kernel --firmware ovmf --disk $disk_dir/$1.img"; }
+
 # name | expected outcome | line the serial log must contain (or empty) | harness arguments
 cases=(
   "ovmf-efi-stub-pass|pass|fzkml-test: efi-app-serial pass|--payload test-stub --firmware ovmf --efi-app $efi_stub"
@@ -84,6 +107,11 @@ cases=(
   "ovmf-kernel-reject-version|fail|BOOTINFO-REJECT 3 UnsupportedVersion|$(kb reject-version)"
   "ovmf-kernel-reject-overlap|fail|BOOTINFO-REJECT 13 MemoryMapOverlap|$(kb reject-overlap)"
   "ovmf-kernel-no-initramfs|fail|FZKML-KERNEL-ERROR no-initramfs|$(kb no-initramfs)"
+  "ovmf-uefi-loader-banner|pass|kernel-sha256 $kernel_sha256|$(ld loader-banner)"
+  "ovmf-uefi-loader-framebuffer|pass|fzkml-test: kernel-framebuffer pass|$(ld loader-framebuffer) --display std-vga --screenshot-on fzkml-fb:"
+  "ovmf-uefi-loader-invalid-elf|fail|FZKML-LOADER-ERROR invalid-elf|$(ld loader-invalid-elf)"
+  # The firmware's own ESP holds only the loader: no \FZKML\KERNEL.ELF.
+  "ovmf-uefi-loader-missing-kernel|fail|FZKML-LOADER-ERROR missing-kernel|--payload kernel --firmware ovmf --efi-app $loader"
   "seabios-boot-sector-pass|pass|fzkml-test: boot-sector-serial pass|--payload test-stub --firmware seabios --disk $out/inputs/bios-pass.img"
   "seabios-boot-sector-fail|fail||--payload test-stub --firmware seabios --disk $out/inputs/bios-fail.img"
   "seabios-boot-sector-timeout|timeout||--payload test-stub --firmware seabios --disk $out/inputs/bios-hang.img --timeout-secs 10"

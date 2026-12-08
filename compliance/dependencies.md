@@ -8,16 +8,16 @@ this file is out of date. The rules are in
 
 ## Summary
 
-90 third-party crates in `Cargo.lock`, 9 of them direct dependencies.
+99 third-party crates in `Cargo.lock`, 10 of them direct dependencies.
 
 | Class | Crates | Meaning |
 |---|---|---|
-| `guest` | 1 | Linked into code that runs on the target machine (kernel, loaders) |
+| `guest` | 17 | Linked into code that runs on the target machine (kernel, loaders) |
 | `guest-test` | 1 | Linked into test images that boot under QEMU; never shipped |
 | `host-tool` | 67 | Linked into a host tool (CI, harness, audits); never in a guest image |
-| `build-host` | 12 | Runs on the build host only: a proc macro, a build script, or their dependencies |
+| `build-host` | 14 | Runs on the build host only: a proc macro, a build script, or their dependencies |
 | `dev` | 0 | Used only by host-side tests |
-| `not built` | 15 | In `Cargo.lock` for other platforms only (e.g. wasm, Windows); never compiled here |
+| `not built` | 14 | In `Cargo.lock` for other platforms only (e.g. wasm, Windows); never compiled here |
 
 A crate in more than one class is counted once per class.
 
@@ -28,6 +28,7 @@ A crate in more than one class is counted once per class.
 | `fzkml-boot-info` | `guest` | `x86_64-unknown-none` |
 | `fzkml-elf` | `guest` | `x86_64-unknown-none` |
 | `fzkml-kernel` | `guest` | `x86_64-unknown-none` |
+| `fzkml-boot-uefi` | `guest` | `x86_64-unknown-uefi` |
 | `fzkml-test-stub-efi` | `guest-test` | `x86_64-unknown-uefi` |
 | `fzkml-test-stub-boot` | `guest-test` | `x86_64-unknown-uefi` |
 | `fzkml-qemu` | `host-tool` | `x86_64-unknown-linux-gnu` |
@@ -47,10 +48,11 @@ that added its ledger entry.
 | `quote` | 1.0.47 | `fzkml-unsafe-audit` | Turn syntax back into tokens to digest unsafe sites. | KOS-008 (#9) |
 | `serde` | 1.0.228 | `fzkml-qemu` | Derive serialisation for evidence records. | KOS-011 (#12) |
 | `serde_json` | 1.0.157 | `fzkml-deps-ledger`, `fzkml-mkimage`, `fzkml-qemu`, `fzkml-unsafe-audit` | Read `cargo metadata` and pins.json; write evidence records. | KOS-011 (#12); raised from 1.0.145 in KOS-009 (#10) for RUSTSEC-2026-0649 and RUSTSEC-2026-0650 |
-| `sha2` | 0.10.9 | `fzkml-mkimage`, `fzkml-qemu`, `fzkml-unsafe-audit` | SHA-256 of boot images and firmware; digests of unsafe sites; the image manifest and boot map. | KOS-011 (#12) |
+| `sha2` | 0.10.9 | `fzkml-boot-uefi`, `fzkml-mkimage`, `fzkml-qemu`, `fzkml-unsafe-audit` | SHA-256 of boot images and firmware; digests of unsafe sites; the image manifest and boot map. In the UEFI loader (guest class, ADR 0004): the `kernel-sha256` line, with default features off and `force-soft`, because the soft-float UEFI target cannot use its SIMD backends. | KOS-011 (#12); guest use KOS-104 (#21) |
 | `syn` | 2.0.119 | `fzkml-unsafe-audit` | Parse workspace Rust source to inventory unsafe sites. | KOS-008 (#9) |
 | `toml` | 1.2.3 | `fzkml-deps-ledger`, `fzkml-unsafe-audit` | Read Cargo.toml manifests, the unsafe allow-list and this ledger. | KOS-008 (#9) |
-| `zerocopy` | 0.8.66 | `fzkml-boot-info`, `fzkml-test-stub-boot` | BootInfo v1 layout types read from bytes at any address without unsafe code (ADR 0003). Feature `derive` only; default features off. First crate in the guest class. zerocopy itself contains unsafe code, and its derives generate the trait impls that our crate would otherwise need unsafe code for; that is the trust being admitted. The kernel-boot test stub (KOS-103) uses it, default features off, only to cast its scratch pages to memory-map entries. | KOS-101 (#18) |
+| `uefi` | 0.42.0 | `fzkml-boot-uefi` | UEFI loader (ADR 0004, step 1): entry point, boot-services wrappers for allocation, the simple file system, GOP, EFI_RNG_PROTOCOL and the configuration table. Default features off (no alloc, logger or panic handler). Brings uefi-raw, uefi-macros, ucs2, uguid, ptr_meta, bit_field, log and bitflags. Not used for ExitBootServices: its wrapper resets the machine through runtime services on failure, which ADR 0004 forbids. ADR 0004 asks for its unsafe code to be read on admission; see the KOS-104 PR for what was read. | KOS-104 (#21) |
+| `zerocopy` | 0.8.66 | `fzkml-boot-info`, `fzkml-boot-uefi`, `fzkml-test-stub-boot` | BootInfo v1 layout types read from bytes at any address without unsafe code (ADR 0003). Feature `derive` only; default features off. First crate in the guest class. zerocopy itself contains unsafe code, and its derives generate the trait impls that our crate would otherwise need unsafe code for; that is the trust being admitted. The kernel-boot test stub (KOS-103) uses it, default features off, only to cast its scratch pages to memory-map entries. | KOS-101 (#18) |
 
 ## Every third-party crate
 
@@ -62,22 +64,23 @@ that added its ledger entry.
 | `autocfg` | 1.5.1 | Apache-2.0 OR MIT | `build-host` |  |
 | `bit-set` | 0.8.0 | Apache-2.0 OR MIT | `host-tool` |  |
 | `bit-vec` | 0.8.0 | Apache-2.0 OR MIT | `host-tool` |  |
-| `bitflags` | 2.13.2 | MIT OR Apache-2.0 | `not built` |  |
-| `block-buffer` | 0.10.4 | MIT OR Apache-2.0 | `host-tool` |  |
+| `bit_field` | 0.10.4 | MIT OR Apache-2.0 | `guest` |  |
+| `bitflags` | 2.13.2 | MIT OR Apache-2.0 | `guest` |  |
+| `block-buffer` | 0.10.4 | MIT OR Apache-2.0 | `guest`, `host-tool` |  |
 | `borrow-or-share` | 0.2.4 | MIT-0 | `host-tool` |  |
 | `bumpalo` | 3.20.4 | MIT OR Apache-2.0 | `not built` |  |
 | `bytecount` | 0.6.9 | Apache-2.0/MIT | `host-tool` |  |
-| `cfg-if` | 1.0.5 | MIT OR Apache-2.0 | `host-tool` |  |
-| `cpufeatures` | 0.2.17 | MIT OR Apache-2.0 | `host-tool` |  |
-| `crypto-common` | 0.1.7 | MIT OR Apache-2.0 | `host-tool` |  |
+| `cfg-if` | 1.0.5 | MIT OR Apache-2.0 | `guest`, `host-tool` |  |
+| `cpufeatures` | 0.2.17 | MIT OR Apache-2.0 | `guest`, `host-tool` |  |
+| `crypto-common` | 0.1.7 | MIT OR Apache-2.0 | `guest`, `host-tool` |  |
 | `data-encoding` | 2.11.1 | MIT | `host-tool` |  |
-| `digest` | 0.10.7 | MIT OR Apache-2.0 | `host-tool` |  |
+| `digest` | 0.10.7 | MIT OR Apache-2.0 | `guest`, `host-tool` |  |
 | `email_address` | 0.2.10 | MIT OR Apache-2.0 | `host-tool` |  |
 | `equivalent` | 1.0.3 | Apache-2.0 OR MIT | `host-tool` |  |
 | `fancy-regex` | 0.20.2 | MIT | `host-tool` |  |
 | `fluent-uri` | 0.4.1 | MIT | `host-tool` |  |
 | `foldhash` | 0.2.0 | Zlib | `host-tool` |  |
-| `generic-array` | 0.14.7 | MIT | `host-tool` |  |
+| `generic-array` | 0.14.7 | MIT | `guest`, `host-tool` |  |
 | `getrandom` | 0.3.4 | MIT OR Apache-2.0 | `not built` |  |
 | `getrandom` | 0.4.4 | MIT OR Apache-2.0 | `host-tool` |  |
 | `hashbrown` | 0.17.2 | MIT OR Apache-2.0 | `host-tool` |  |
@@ -91,6 +94,7 @@ that added its ledger entry.
 | `jsonschema-value` | 0.65.0 | MIT | `host-tool` |  |
 | `libc` | 0.2.191 | MIT OR Apache-2.0 | `host-tool` |  |
 | `lock_api` | 0.4.14 | MIT OR Apache-2.0 | `host-tool` |  |
+| `log` | 0.4.35 | MIT OR Apache-2.0 | `guest` |  |
 | `memchr` | 2.8.4 | Unlicense OR MIT | `host-tool` |  |
 | `micromap` | 0.3.0 | MIT | `host-tool` |  |
 | `num-bigint` | 0.4.8 | MIT OR Apache-2.0 | `host-tool` |  |
@@ -102,6 +106,8 @@ that added its ledger entry.
 | `parking_lot_core` | 0.9.12 | MIT OR Apache-2.0 | `host-tool` |  |
 | `percent-encoding` | 2.3.2 | MIT OR Apache-2.0 | `host-tool` |  |
 | `proc-macro2` | 1.0.107 | MIT OR Apache-2.0 | `build-host`, `host-tool` | yes |
+| `ptr_meta` | 0.3.2 | MIT | `guest` |  |
+| `ptr_meta_derive` | 0.3.2 | MIT | `build-host` |  |
 | `quote` | 1.0.47 | MIT OR Apache-2.0 | `build-host`, `host-tool` | yes |
 | `r-efi` | 5.3.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | `not built` |  |
 | `r-efi` | 7.2.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | `not built` |  |
@@ -119,7 +125,7 @@ that added its ledger entry.
 | `serde_derive` | 1.0.228 | MIT OR Apache-2.0 | `build-host` |  |
 | `serde_json` | 1.0.157 | MIT OR Apache-2.0 | `host-tool` | yes |
 | `serde_spanned` | 1.1.3 | MIT OR Apache-2.0 | `host-tool` |  |
-| `sha2` | 0.10.9 | MIT OR Apache-2.0 | `host-tool` | yes |
+| `sha2` | 0.10.9 | MIT OR Apache-2.0 | `guest`, `host-tool` | yes |
 | `smallvec` | 1.16.6 | MIT OR Apache-2.0 | `host-tool` |  |
 | `strum` | 0.28.0 | MIT | `host-tool` |  |
 | `strum_macros` | 0.28.0 | MIT | `build-host` |  |
@@ -129,7 +135,12 @@ that added its ledger entry.
 | `toml_datetime` | 1.1.3+spec-1.1.0 | MIT OR Apache-2.0 | `host-tool` |  |
 | `toml_parser` | 1.1.7+spec-1.1.0 | MIT OR Apache-2.0 | `host-tool` |  |
 | `toml_writer` | 1.2.0+spec-1.1.0 | MIT OR Apache-2.0 | `host-tool` |  |
-| `typenum` | 1.20.1 | MIT OR Apache-2.0 | `host-tool` |  |
+| `typenum` | 1.20.1 | MIT OR Apache-2.0 | `guest`, `host-tool` |  |
+| `ucs2` | 0.3.3 | MPL-2.0 | `guest` |  |
+| `uefi` | 0.42.0 | MIT OR Apache-2.0 | `guest` | yes |
+| `uefi-macros` | 0.20.0 | MIT OR Apache-2.0 | `build-host` |  |
+| `uefi-raw` | 0.18.0 | MIT OR Apache-2.0 | `guest` |  |
+| `uguid` | 2.2.1 | MIT OR Apache-2.0 | `guest` |  |
 | `unicode-general-category` | 1.1.0 | Apache-2.0 | `host-tool` |  |
 | `unicode-ident` | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | `build-host`, `host-tool` |  |
 | `uuid-simd` | 0.8.0 | MIT | `host-tool` |  |

@@ -30,3 +30,10 @@ path = "tests/stubs/kernel-boot"
 owner = "Session B (kernel core)"
 scope = "UEFI boot-services calls, firmware table reads, control registers, page-table switch and the jump to the kernel, for the QEMU harness stub that boots the kernel skeleton. Test-only; never part of an image. Superseded by the UEFI loader (KOS-104)."
 admitted = "KOS-103"
+
+[[crate]]
+name = "fzkml-boot-uefi"
+path = "boot/uefi"
+owner = "Session A (boot and platform)"
+scope = "UEFI loader (ADR 0004): firmware calls the uefi crate leaves unsafe (page allocations as slices, GOP and RNG protocol access, the raw GetMemoryMap/ExitBootServices path), RSDP reads, CPUID, COM1 and isa-debug-exit port I/O, control registers, the page-table switch and the jump to the kernel."
+admitted = "KOS-104"

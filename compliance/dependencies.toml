@@ -28,6 +28,11 @@ role = "guest"
 target = "x86_64-unknown-none"
 
 [[workspace]]
+name = "fzkml-boot-uefi"
+role = "guest"
+target = "x86_64-unknown-uefi"
+
+[[workspace]]
 name = "fzkml-test-stub-efi"
 role = "guest-test"
 target = "x86_64-unknown-uefi"
@@ -102,9 +107,9 @@ admitted = "KOS-011 (#12); raised from 1.0.145 in KOS-009 (#10) for RUSTSEC-2026
 [[crate]]
 name = "sha2"
 version = "0.10.9"
-used-by = ["fzkml-mkimage", "fzkml-qemu", "fzkml-unsafe-audit"]
-purpose = "SHA-256 of boot images and firmware; digests of unsafe sites; the image manifest and boot map."
-admitted = "KOS-011 (#12)"
+used-by = ["fzkml-boot-uefi", "fzkml-mkimage", "fzkml-qemu", "fzkml-unsafe-audit"]
+purpose = "SHA-256 of boot images and firmware; digests of unsafe sites; the image manifest and boot map. In the UEFI loader (guest class, ADR 0004): the `kernel-sha256` line, with default features off and `force-soft`, because the soft-float UEFI target cannot use its SIMD backends."
+admitted = "KOS-011 (#12); guest use KOS-104 (#21)"
 
 [[crate]]
 name = "syn"
@@ -121,9 +126,16 @@ purpose = "Read Cargo.toml manifests, the unsafe allow-list and this ledger."
 admitted = "KOS-008 (#9)"
 
 [[crate]]
+name = "uefi"
+version = "0.42.0"
+used-by = ["fzkml-boot-uefi"]
+purpose = "UEFI loader (ADR 0004, step 1): entry point, boot-services wrappers for allocation, the simple file system, GOP, EFI_RNG_PROTOCOL and the configuration table. Default features off (no alloc, logger or panic handler). Brings uefi-raw, uefi-macros, ucs2, uguid, ptr_meta, bit_field, log and bitflags. Not used for ExitBootServices: its wrapper resets the machine through runtime services on failure, which ADR 0004 forbids. ADR 0004 asks for its unsafe code to be read on admission; see the KOS-104 PR for what was read."
+admitted = "KOS-104 (#21)"
+
+[[crate]]
 name = "zerocopy"
 version = "0.8.66"
-used-by = ["fzkml-boot-info", "fzkml-test-stub-boot"]
+used-by = ["fzkml-boot-info", "fzkml-boot-uefi", "fzkml-test-stub-boot"]
 purpose = "BootInfo v1 layout types read from bytes at any address without unsafe code (ADR 0003). Feature `derive` only; default features off. First crate in the guest class. zerocopy itself contains unsafe code, and its derives generate the trait impls that our crate would otherwise need unsafe code for; that is the trust being admitted. The kernel-boot test stub (KOS-103) uses it, default features off, only to cast its scratch pages to memory-map entries."
 admitted = "KOS-101 (#18)"
 

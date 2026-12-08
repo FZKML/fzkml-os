@@ -109,6 +109,7 @@ rejection:
 | `deny.toml` `[bans] skip` | `syn` 2.0.119 alongside 3.0.10 | `fzkml-unsafe-audit` uses syn 2; syn 3 comes in through `ref-cast-impl`, a proc macro under `jsonschema`. Both are `build-host`/`host-tool` only. Remove when the audit tool moves to syn 3. |
 | `crates/*/fuzz/` | Separate Cargo workspaces with their own committed `Cargo.lock`, outside `fzkml-deps-ledger`'s graph: `libfuzzer-sys` 0.4.13 and what it pulls in | Fuzzing only; never linked into an image or a shipped tool. `tools/ci/os-fuzz.sh` runs cargo-deny on each one with this repository's `deny.toml`, builds them with the `rust-nightly` and `cargo-fuzz` versions in `[[tool]]`, and pins are exact |
 | `deny.toml` `[licenses] exceptions` | `NCSA` for `libfuzzer-sys` only | libfuzzer-sys bundles LLVM's libFuzzer, which is NCSA-licensed. It is reached only from the fuzz workspaces |
+| `deny.toml` `[licenses] exceptions` | `MPL-2.0` for `ucs2` only | Required by `uefi` (ADR 0004 names it for the UEFI loader), so it is linked into `BOOTX64.EFI`. File-level copyleft: used unmodified, it only requires its source to stay available; a change to its files would have to be published under MPL-2.0 (KOS-104) |
 
 `serde_json` was raised from 1.0.145 to 1.0.157 in this change, because
 cargo-deny's first run reported RUSTSEC-2026-0649 and RUSTSEC-2026-0650
