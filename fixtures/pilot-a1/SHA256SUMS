@@ -1,0 +1,16 @@
+4f54a094d5e26f5c90b74b290941939b8b93741e7f45c798000253b3f21b7b1f  upstream/specs/contribution-envelope-v1.json
+3204cee752f4de901687e5b85531ca68e133dc0baffea3b9761875dd877931f0  upstream/specs/rejection-codes-v1.json
+fa3bd12642c9eff010bb7277aa73f7baa4e78ac814fcd1aa7bd1c9b62c8a1200  upstream/specs/vectors/pilot-a1/keys/registry.json
+8794af8ecd824a82354aa84ff3bc739e82f943875e45c0aa4b9f3def8f19eb17  upstream/specs/vectors/pilot-a1/keys/setup-e3-e187f719f7f2592a.json
+b869cd75b62761aa146a9ea1bc761797a0a3f43cb02ac9ee1b8872c3706ae09e  upstream/specs/vectors/pilot-a1/keys/setup-e4-8f5125b6aac38462.json
+2e5a7d5d81246ece402832b325f5cfd6ff68a613a917718597a2d9edcc597f37  upstream/specs/vectors/pilot-a1/keys/verifying-e3-e187f719f7f2592a.key
+3e14648fb5772b89a9cfec91e8df466bb1053dc16daa0fb6f39ce2103ecd1b30  upstream/specs/vectors/pilot-a1/keys/verifying-e4-8f5125b6aac38462.key
+ef1189cf075202ba0f928aa25e261dae7b57ed3cb57f309fc7ee4fe476ebfa8f  upstream/specs/vectors/pilot-a1/manifest.json
+0a08154114cb1652d8d1f58ece5f9cc5be8894e0bd9eaeb7e6f95c1abbaaa217  upstream/specs/vectors/pilot-a1/positive-001/envelope.json
+6d1a703de21c025e5bd6c72510896006d4cc8b35225003ab7888aa81f033c8a0  upstream/specs/vectors/pilot-a1/round.json
+e7fc813a56e80cb12de6b7334f22cf872b1a9d39d22e4056048972ac855ce734  upstream/specs/vectors/pilot-a1/trailing-bytes-001/envelope.json
+df99f18ecd253dfedb5f80ae2044afc0d0f968eb6d2992da8bea34ba0ca2805a  upstream/specs/vectors/pilot-a1/unknown-version-001/envelope.json
+c366079f4b8fd9bc353708235563e824891f41123a7f11713f8ef5527bf9023b  upstream/specs/vectors/pilot-a1/wrong-key-001/envelope.json
+b04811b707a0555622ebcdc8448560c5d7e1b3d9e9e92d0214ac1a2fb2778a61  upstream/specs/vectors/pilot-a1/wrong-key-002/envelope.json
+a7405a0862e6a863e9a30e31b4c034d2a5445ca3dca9e84ac3774642f2f5aba2  upstream/specs/vectors/pilot-a1/wrong-parent-001/envelope.json
+cc0a291311b9e6a6b5417f033a4a67e76cde025bc74cca724a542441d01eecf5  upstream/specs/vectors/pilot-a1/wrong-profile-001/envelope.json
