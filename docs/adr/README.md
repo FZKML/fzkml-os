@@ -5,7 +5,7 @@ Numbered from 0001 in this repository. They do not continue FZKML/fzkml's ADR-00
 | ADR | Subject | Issue |
 |---|---|---|
 | 0001 | Scope, independence and claims | KOS-002 |
-| 0002 | Microkernel and trusted computing base | KOS-005 |
+| [0002](0002-microkernel-and-tcb.md) | Microkernel and trusted computing base | KOS-005 |
 | 0003 | Boot protocol and BootInfo v1 | KOS-006 |
 | 0004 | UEFI and BIOS boot strategy | KOS-007 |
 | [0005](0005-testing-and-evidence.md) | Testing and evidence | KOS-011 |
