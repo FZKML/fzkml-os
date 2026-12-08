@@ -30,6 +30,7 @@ A crate in more than one class is counted once per class.
 | `fzkml-kernel` | `guest` | `x86_64-unknown-none` |
 | `fzkml-test-stub-efi` | `guest-test` | `x86_64-unknown-uefi` |
 | `fzkml-qemu` | `host-tool` | `x86_64-unknown-linux-gnu` |
+| `fzkml-mkimage` | `host-tool` | `x86_64-unknown-linux-gnu` |
 | `fzkml-unsafe-audit` | `host-tool` | `x86_64-unknown-linux-gnu` |
 | `fzkml-deps-ledger` | `host-tool` | `x86_64-unknown-linux-gnu` |
 
@@ -44,8 +45,8 @@ that added its ledger entry.
 | `proc-macro2` | 1.0.107 | `fzkml-unsafe-audit` | Token spans (span-locations) for locating unsafe sites. | KOS-008 (#9) |
 | `quote` | 1.0.47 | `fzkml-unsafe-audit` | Turn syntax back into tokens to digest unsafe sites. | KOS-008 (#9) |
 | `serde` | 1.0.228 | `fzkml-qemu` | Derive serialisation for evidence records. | KOS-011 (#12) |
-| `serde_json` | 1.0.157 | `fzkml-deps-ledger`, `fzkml-qemu`, `fzkml-unsafe-audit` | Read `cargo metadata` and pins.json; write evidence records. | KOS-011 (#12); raised from 1.0.145 in KOS-009 (#10) for RUSTSEC-2026-0649 and RUSTSEC-2026-0650 |
-| `sha2` | 0.10.9 | `fzkml-qemu`, `fzkml-unsafe-audit` | SHA-256 of boot images and firmware; digests of unsafe sites. | KOS-011 (#12) |
+| `serde_json` | 1.0.157 | `fzkml-deps-ledger`, `fzkml-mkimage`, `fzkml-qemu`, `fzkml-unsafe-audit` | Read `cargo metadata` and pins.json; write evidence records. | KOS-011 (#12); raised from 1.0.145 in KOS-009 (#10) for RUSTSEC-2026-0649 and RUSTSEC-2026-0650 |
+| `sha2` | 0.10.9 | `fzkml-mkimage`, `fzkml-qemu`, `fzkml-unsafe-audit` | SHA-256 of boot images and firmware; digests of unsafe sites; the image manifest and boot map. | KOS-011 (#12) |
 | `syn` | 2.0.119 | `fzkml-unsafe-audit` | Parse workspace Rust source to inventory unsafe sites. | KOS-008 (#9) |
 | `toml` | 1.2.3 | `fzkml-deps-ledger`, `fzkml-unsafe-audit` | Read Cargo.toml manifests, the unsafe allow-list and this ledger. | KOS-008 (#9) |
 | `zerocopy` | 0.8.66 | `fzkml-boot-info` | BootInfo v1 layout types read from bytes at any address without unsafe code (ADR 0003). Feature `derive` only; default features off. First crate in the guest class. zerocopy itself contains unsafe code, and its derives generate the trait impls that our crate would otherwise need unsafe code for; that is the trust being admitted. | KOS-101 (#18) |

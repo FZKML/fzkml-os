@@ -9,13 +9,15 @@ Host-side tools.
   digests.
 - `unsafe-audit/`: `fzkml-unsafe-audit` (KOS-008). It checks the unsafe-code
   policy and writes `unsafe-inventory.txt` (`docs/UNSAFE-POLICY.md`).
+- `mkimage/`: `fzkml-mkimage` (KOS-105). It writes the GPT disk image with
+  the FAT32 ESP and BIOS boot partition that both boot paths use
+  (ADR 0004), deterministically, with a manifest.
 - `fixtures/`: `boot_info_vectors.py` writes and checks the BootInfo v1
   golden fixtures in `crates/fzkml-boot-info/tests/vectors/` (KOS-101), by
   hand from ADR 0003's offsets. `elf_corpus.py` does the same for the
   `fzkml-elf` corpus in `crates/fzkml-elf/tests/corpus/` (KOS-102).
 - `ci/`: the scripts the CI workflows run: `os-build.sh` (KOS-010),
   `os-qemu.sh` (KOS-011), `unsafe-negative.sh` and `unsafe-review-gate.sh`
-  (KOS-008), and `os-fuzz.sh` (KOS-102). All but the review gate run the same
-  way locally.
+  (KOS-008), `os-fuzz.sh` (KOS-102) and `os-image.sh` (KOS-105). All but the
+  review gate run the same way locally.
 
-Planned: image builder (KOS-105).
