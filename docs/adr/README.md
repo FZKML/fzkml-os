@@ -14,3 +14,4 @@ independence, the repository boundary and what may be claimed.
 | [0005](0005-testing-and-evidence.md) | Testing and evidence | KOS-011 |
 | [0006](0006-memory.md) | Memory management | KOS-201 |
 | [0007](0007-capabilities.md) | Capability security model | KOS-301 |
+| [0008](0008-process-and-ipc-abi.md) | Process, syscall and IPC ABI v0 | KOS-302 |
