@@ -17,7 +17,9 @@
 //!   `fzkml-fb: banner on screen`, wait 3 s for the harness's screenshot,
 //!   then print `fzkml-test: kernel-framebuffer pass` and exit 0x10;
 //! - `fzkml.test=panic`: panic on purpose, which prints `fzkml-panic: ...`
-//!   and exits 0x11.
+//!   and exits 0x11;
+//! - `fzkml.test=ktest` and `fzkml.ktest=<name>`: the in-kernel tests
+//!   (KOS-202, see `ktest`).
 
 #![no_std]
 #![no_main]
@@ -25,6 +27,8 @@
 mod arch;
 mod fb;
 mod font;
+#[cfg(feature = "qemu-test")]
+mod ktest;
 mod serial;
 
 use core::panic::PanicInfo;
@@ -128,6 +132,8 @@ pub extern "sysv64" fn _start(boot_info: *const u8) -> ! {
         kprintln!("fzkml-test: kernel-banner pass");
         arch::exit_qemu(EXIT_PASS);
     }
+    #[cfg(feature = "qemu-test")]
+    ktest::run_selected(&info);
     kprintln!("kernel: nothing more to do; halting");
     arch::halt()
 }
@@ -236,6 +242,9 @@ fn report(info: &BootInfo<'_>) {
 
 #[panic_handler]
 fn panic(info: &PanicInfo<'_>) -> ! {
+    // A test that was expected to panic passes here, without the marker.
+    #[cfg(feature = "qemu-test")]
+    ktest::on_panic(&info.message());
     match info.location() {
         Some(l) => kprintln!(
             "fzkml-panic: {} at {}:{}:{}",

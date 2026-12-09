@@ -189,7 +189,7 @@ in, or is linked into, an FZKML OS image. File hashes are checked by
 | Tool | Version | Installed with | Purpose | Admitted |
 |---|---|---|---|---|
 | `cargo-deny` | 0.22.3 | `cargo install --locked` | Advisory, licence, duplicate-version and source checks (deny.toml). | KOS-009 (#10) |
-| `rust-nightly` | nightly-2026-12-07 | `rustup toolchain install --profile minimal` | Builds the cargo-fuzz targets (crates/*/fuzz) in tools/ci/os-fuzz.sh. Fuzzing only; nothing it builds is shipped or tested as a guest. | KOS-102 (#19) |
+| `rust-nightly` | nightly-2026-12-07 | `rustup toolchain install --profile minimal` | Builds the cargo-fuzz targets (crates/*/fuzz) in tools/ci/os-fuzz.sh, and runs Miri (components miri, rust-src) on the host-testable crates in tools/ci/os-kernel.sh. Fuzzing and Miri only; nothing it builds is shipped or tested as a guest. | KOS-102 (#19); Miri KOS-202 (#33) |
 | `cargo-fuzz` | 0.13.2 | `cargo install --locked` | Runs the libFuzzer targets for a fixed budget in tools/ci/os-fuzz.sh. | KOS-102 (#19) |
 
 ## Model assets

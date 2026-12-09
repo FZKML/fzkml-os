@@ -217,8 +217,8 @@ admitted = "KOS-009 (#10)"
 name = "rust-nightly"
 version = "nightly-2026-12-07"
 install = "rustup toolchain install --profile minimal"
-purpose = "Builds the cargo-fuzz targets (crates/*/fuzz) in tools/ci/os-fuzz.sh. Fuzzing only; nothing it builds is shipped or tested as a guest."
-admitted = "KOS-102 (#19)"
+purpose = "Builds the cargo-fuzz targets (crates/*/fuzz) in tools/ci/os-fuzz.sh, and runs Miri (components miri, rust-src) on the host-testable crates in tools/ci/os-kernel.sh. Fuzzing and Miri only; nothing it builds is shipped or tested as a guest."
+admitted = "KOS-102 (#19); Miri KOS-202 (#33)"
 
 [[tool]]
 name = "cargo-fuzz"
