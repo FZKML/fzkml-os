@@ -62,13 +62,17 @@ target that crate is built for:
 
 The class of a workspace crate's dependencies starts from its `role` in the
 ledger. Crossing a build-dependency edge, or reaching a proc macro, makes
-the class `build-host` from there on. Each workspace crate's `target` must be
+the class `build-host` from there on. Crossing an edge gated on a test-only
+cfg (today only `cfg(loom)`, used by `fzkml-sync`'s Loom models) makes it
+`dev`. cargo-deny does not evaluate custom cfgs and drops such dependencies
+from its graph, so a crate that uses one also declares the same pin as a
+dev-dependency, which cargo-deny does check. Each workspace crate's `target` must be
 one of the platforms in `deny.toml` `[graph] targets`, so cargo-deny checks
 the same graph the report describes.
 
 The first crate in the `guest` class is `zerocopy`, admitted in KOS-101
-for `fzkml-boot-info` (ADR 0003). `fzkml-kernel` and `fzkml-test-stub-efi`
-still have no dependencies.
+for `fzkml-boot-info` (ADR 0003). `spin` (through `fzkml-sync`, KOS-208)
+followed.
 
 ## Checks
 

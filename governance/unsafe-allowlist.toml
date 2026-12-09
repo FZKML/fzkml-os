@@ -44,3 +44,10 @@ path = "boot/bios"
 owner = "Session A (boot and platform)"
 scope = "BIOS loader (ADR 0004): stage 1 and stage 2 real-mode assembly (BIOS INT 13h/15h/10h calls, A20, unreal-mode copies, temporary page tables, the switch to long mode), physical memory at fixed addresses (boot map, handoff block, files, its own allocations, EBDA and BIOS ROM scans), CPUID, COM1 and isa-debug-exit port I/O, control registers, the page-table switch and the jump to the kernel."
 admitted = "KOS-106"
+
+[[crate]]
+name = "fzkml-sync"
+path = "crates/fzkml-sync"
+owner = "Session B (kernel core)"
+scope = "Lock primitives: Send/Sync impls and UnsafeCell access for IrqSpinLock and OnceCell; x86_64 inline assembly reading RFLAGS and executing cli/sti (kernel builds only)."
+admitted = "KOS-208"

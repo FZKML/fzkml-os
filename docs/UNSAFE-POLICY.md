@@ -40,13 +40,13 @@ assembly is covered by the same rule.
 | `fzkml-boot-uefi` | `boot/uefi/` | UEFI loader: firmware calls, control registers, page-table switch and the jump to the kernel |
 | `fzkml-boot-bios` | `boot/bios/` | BIOS loader: real-mode and long-mode assembly, physical memory at fixed addresses, control registers, page-table switch and the jump to the kernel |
 | `fzkml-test-stub-boot` | `tests/stubs/kernel-boot/` | UEFI calls, control registers, page-table switch and the jump to the kernel, for the QEMU stub that boots the kernel skeleton; test-only, superseded by the loader (KOS-104) |
+| `fzkml-sync` | `crates/fzkml-sync/` | Lock primitives (`Send`/`Sync` impls, `UnsafeCell` access) and interrupt masking (`pushfq`, `cli`, `sti`); admitted in KOS-208 |
 
 ### Expected to join, each by its own reviewed PR
 
 | Crate (planned) | Issue | Unsafe it needs |
 |---|---|---|
 | `fzkml-memory`, `fzkml-allocator` | KOS-203, KOS-207 | Frame and heap allocation over raw memory |
-| `fzkml-sync` | KOS-208 | Lock primitives, interrupt masking |
 | `fzkml-hal` and driver MMIO shims | KOS-401…404 | Volatile MMIO, DMA buffers |
 
 Everything else stays unsafe-free. That includes services, the protocol and

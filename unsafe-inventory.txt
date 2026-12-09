@@ -107,6 +107,23 @@ fzkml-kernel	kernel/src/paging.rs	unmap_4k	asm	f02d879e876a
 fzkml-kernel	kernel/src/paging.rs	unmap_4k	unsafe-block	c43413755a9f
 fzkml-kernel	kernel/src/paging.rs	unmap_4k	unsafe-block	dbba24acc0af
 fzkml-kernel	kernel/src/platform.rs	<impl PhysMemory for Firmware<'_>>::read	unsafe-block	0a359fd3bb01
+fzkml-sync	crates/fzkml-sync/src/interrupts.rs	arch::disable	asm	29c2f8dac96f
+fzkml-sync	crates/fzkml-sync/src/interrupts.rs	arch::disable	unsafe-block	8be129a32f69
+fzkml-sync	crates/fzkml-sync/src/interrupts.rs	arch::enable	asm	9f80e66c06db
+fzkml-sync	crates/fzkml-sync/src/interrupts.rs	arch::enable	unsafe-block	547e84ec94c3
+fzkml-sync	crates/fzkml-sync/src/interrupts.rs	arch::enabled	asm	e48e7adbefe4
+fzkml-sync	crates/fzkml-sync/src/interrupts.rs	arch::enabled	unsafe-block	140db2c92495
+fzkml-sync	crates/fzkml-sync/src/irq_lock.rs	<impl Deref for IrqSpinLockGuard<'_,T>>::deref	unsafe-block	f92f579d767f
+fzkml-sync	crates/fzkml-sync/src/irq_lock.rs	<impl DerefMut for IrqSpinLockGuard<'_,T>>::deref_mut	unsafe-block	7fcecc7a25a4
+fzkml-sync	crates/fzkml-sync/src/irq_lock.rs	<impl Send for IrqSpinLock<T>>	unsafe-impl	ff5229926252
+fzkml-sync	crates/fzkml-sync/src/irq_lock.rs	<impl Sync for IrqSpinLock<T>>	unsafe-impl	77a573d0948a
+fzkml-sync	crates/fzkml-sync/src/once.rs	<impl Drop for OnceCell<T>>::drop	unsafe-block	7fcecc7a25a4
+fzkml-sync	crates/fzkml-sync/src/once.rs	<impl Drop for OnceCell<T>>::drop	unsafe-block	b6bd920ec34e
+fzkml-sync	crates/fzkml-sync/src/once.rs	<impl OnceCell<T>>::ready_ref	unsafe-block	4c1dcd674425
+fzkml-sync	crates/fzkml-sync/src/once.rs	<impl OnceCell<T>>::ready_ref	unsafe-block	f92f579d767f
+fzkml-sync	crates/fzkml-sync/src/once.rs	<impl OnceCell<T>>::write	unsafe-block	d084c956b0d6
+fzkml-sync	crates/fzkml-sync/src/once.rs	<impl Send for OnceCell<T>>	unsafe-impl	3a6c03d21ae6
+fzkml-sync	crates/fzkml-sync/src/once.rs	<impl Sync for OnceCell<T>>	unsafe-impl	ffe5f2c28262
 fzkml-test-stub-boot	tests/stubs/kernel-boot/src/main.rs	<impl Firmware>::allocate	unsafe-block	4cafc5d5dfbe
 fzkml-test-stub-boot	tests/stubs/kernel-boot/src/main.rs	<impl Firmware>::allocate	unsafe-block	7262c9c084ed
 fzkml-test-stub-boot	tests/stubs/kernel-boot/src/main.rs	<impl Firmware>::config_table	unsafe-block	6a9d8347ac33
