@@ -44,7 +44,7 @@ MIRIFLAGS="-Zmiri-disable-isolation" cargo "+$nightly" miri test --locked \
 step "build the kernel, both loaders and the test images"
 FZKML_SOURCE_REV="$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)"
 export FZKML_SOURCE_REV
-cargo build -p fzkml-qemu -p fzkml-mkimage --locked
+cargo build -p fzkml-qemu -p fzkml-mkimage -p fzkml-symbolize --locked
 cargo build -p fzkml-kernel --target x86_64-unknown-none --features qemu-test --locked
 cargo build -p fzkml-boot-uefi --target x86_64-unknown-uefi --features qemu-test --locked
 cargo build -p fzkml-boot-bios --target x86_64-unknown-none --features qemu-test --locked
@@ -62,6 +62,7 @@ images=(
   "should-panic|fzkml.ktest=selftest.should-panic"
   "double-fault|fzkml.ktest=cpu.stack-overflow-double-fault"
   "read-only|fzkml.ktest=cpu.write-read-only-faults"
+  "backtrace|fzkml.ktest=diag.nested-fault-backtrace"
   "selftest-fail|fzkml.ktest=selftest.fail"
 )
 for i in "${images[@]}"; do
@@ -82,6 +83,7 @@ for fw in ovmf seabios; do
     "$fw-ktest-should-panic|pass|fzkml-test: ktest.selftest.should-panic pass|should-panic"
     "$fw-ktest-double-fault|pass|fzkml-test: ktest.cpu.stack-overflow-double-fault pass|double-fault"
     "$fw-ktest-read-only|pass|fzkml-test: ktest.cpu.write-read-only-faults pass|read-only"
+    "$fw-ktest-backtrace|pass|fzkml-test: ktest.diag.nested-fault-backtrace pass|backtrace"
     "$fw-ktest-selftest-fail|fail|fzkml-test: ktest.selftest.fail fail|selftest-fail"
   )
 done
@@ -112,6 +114,26 @@ done
 
 step "validate records"
 "$harness" validate "${records[@]}" || failed=1
+
+step "symbolise the nested-fault backtraces (KOS-210)"
+# The fault three calls deep must symbolise, against the ELF that was
+# booted (the build IDs must match), to the three test functions, innermost
+# first.
+for fw in ovmf seabios; do
+  log="$out/$fw-ktest-backtrace/serial.log"
+  sym="$out/$fw-ktest-backtrace/backtrace.txt"
+  if ! target/debug/fzkml-symbolize --elf "$kernel" "$log" > "$sym"; then
+    echo "$fw: symbolising the backtrace failed" >&2
+    failed=1
+    continue
+  fi
+  cat "$sym"
+  order="$(grep -oE 'ktest::diag_(inner|middle|outer)' "$sym" | tr '\n' ' ')"
+  if [[ "$order" != "ktest::diag_inner ktest::diag_middle ktest::diag_outer " ]]; then
+    echo "$fw: backtrace does not name diag_inner, diag_middle, diag_outer in order: $order" >&2
+    failed=1
+  fi
+done
 
 {
   echo "## os-kernel"

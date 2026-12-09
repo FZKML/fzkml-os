@@ -64,6 +64,11 @@ fzkml-kernel	kernel/src/cpu.rs	read_efer	asm	6c9372ab2695
 fzkml-kernel	kernel/src/cpu.rs	read_efer	unsafe-block	b3f628ef52fd
 fzkml-kernel	kernel/src/cpu.rs	write_cr4	asm	204e52828f53
 fzkml-kernel	kernel/src/cpu.rs	write_cr4	unsafe-block	772a24f85fe3
+fzkml-kernel	kernel/src/diag.rs	<extern>	extern-block	24094c640101
+fzkml-kernel	kernel/src/diag.rs	build_id	unsafe-block	364896eb65df
+fzkml-kernel	kernel/src/diag.rs	current_rbp	asm	002e0f44bb50
+fzkml-kernel	kernel/src/diag.rs	current_rbp	unsafe-block	74f3e981c6e6
+fzkml-kernel	kernel/src/diag.rs	read_u64	unsafe-block	93b26623b619
 fzkml-kernel	kernel/src/exceptions.rs	<extern>	extern-block	3b6e3acbd20b
 fzkml-kernel	kernel/src/exceptions.rs	handlers	unsafe-block	631071b49940
 fzkml-kernel	kernel/src/exceptions.rs	stubs	global_asm	da85e67d208f
@@ -73,6 +78,7 @@ fzkml-kernel	kernel/src/fb.rs	map_window	unsafe-block	163438ec4a29
 fzkml-kernel	kernel/src/fb.rs	map_window	unsafe-block	5619e135683a
 fzkml-kernel	kernel/src/ktest.rs	breakpoint_returns	asm	6ecfff9a5576
 fzkml-kernel	kernel/src/ktest.rs	breakpoint_returns	unsafe-block	8d2741128cfc
+fzkml-kernel	kernel/src/ktest.rs	diag_inner	unsafe-block	c6b2bab3d930
 fzkml-kernel	kernel/src/ktest.rs	stack_overflow_double_fault	asm	95b42f390cd5
 fzkml-kernel	kernel/src/ktest.rs	stack_overflow_double_fault	unsafe-block	6860e4d4e2e8
 fzkml-kernel	kernel/src/ktest.rs	write_read_only_faults	unsafe-block	131572c2106d

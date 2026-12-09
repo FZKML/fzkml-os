@@ -28,6 +28,11 @@ SECTIONS
     . = ALIGN(4K);
     .rodata :
     {
+        /* KOS-210: the GNU build-ID note, read by the kernel (diag.rs) and
+         * by tools/symbolize to match a backtrace to this ELF. */
+        __build_id_start = .;
+        KEEP(*(.note.gnu.build-id))
+        __build_id_end = .;
         *(.rodata .rodata.*)
     } :rodata
 

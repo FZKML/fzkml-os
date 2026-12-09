@@ -8,13 +8,13 @@ this file is out of date. The rules are in
 
 ## Summary
 
-99 third-party crates in `Cargo.lock`, 10 of them direct dependencies.
+100 third-party crates in `Cargo.lock`, 11 of them direct dependencies.
 
 | Class | Crates | Meaning |
 |---|---|---|
 | `guest` | 17 | Linked into code that runs on the target machine (kernel, loaders) |
 | `guest-test` | 1 | Linked into test images that boot under QEMU; never shipped |
-| `host-tool` | 67 | Linked into a host tool (CI, harness, audits); never in a guest image |
+| `host-tool` | 68 | Linked into a host tool (CI, harness, audits); never in a guest image |
 | `build-host` | 14 | Runs on the build host only: a proc macro, a build script, or their dependencies |
 | `dev` | 0 | Used only by host-side tests |
 | `not built` | 14 | In `Cargo.lock` for other platforms only (e.g. wasm, Windows); never compiled here |
@@ -34,6 +34,7 @@ A crate in more than one class is counted once per class.
 | `fzkml-test-stub-boot` | `guest-test` | `x86_64-unknown-uefi` |
 | `fzkml-qemu` | `host-tool` | `x86_64-unknown-linux-gnu` |
 | `fzkml-mkimage` | `host-tool` | `x86_64-unknown-linux-gnu` |
+| `fzkml-symbolize` | `host-tool` | `x86_64-unknown-linux-gnu` |
 | `fzkml-unsafe-audit` | `host-tool` | `x86_64-unknown-linux-gnu` |
 | `fzkml-deps-ledger` | `host-tool` | `x86_64-unknown-linux-gnu` |
 
@@ -48,6 +49,7 @@ that added its ledger entry.
 | `proc-macro2` | 1.0.107 | `fzkml-unsafe-audit` | Token spans (span-locations) for locating unsafe sites. | KOS-008 (#9) |
 | `quote` | 1.0.47 | `fzkml-unsafe-audit` | Turn syntax back into tokens to digest unsafe sites. | KOS-008 (#9) |
 | `serde` | 1.0.228 | `fzkml-qemu` | Derive serialisation for evidence records. | KOS-011 (#12) |
+| `rustc-demangle` | 0.1.28 | `fzkml-symbolize` | Demangle the kernel's v0 symbol names when symbolising a panic backtrace (KOS-210). Host tool only; no dependencies of its own. | KOS-210 (#41) |
 | `serde_json` | 1.0.157 | `fzkml-deps-ledger`, `fzkml-mkimage`, `fzkml-qemu`, `fzkml-unsafe-audit` | Read `cargo metadata` and pins.json; write evidence records. | KOS-011 (#12); raised from 1.0.145 in KOS-009 (#10) for RUSTSEC-2026-0649 and RUSTSEC-2026-0650 |
 | `sha2` | 0.10.9 | `fzkml-boot-bios`, `fzkml-boot-uefi`, `fzkml-mkimage`, `fzkml-qemu`, `fzkml-unsafe-audit` | SHA-256 of boot images and firmware; digests of unsafe sites; the image manifest and boot map. In the loaders (guest class, ADR 0004): the `kernel-sha256` line, and in the BIOS loader the boot-map check (`stale-boot-map`), with default features off and `force-soft`, because the soft-float UEFI target cannot use its SIMD backends. | KOS-011 (#12); guest use KOS-104 (#21) and KOS-106 (#23) |
 | `syn` | 2.0.119 | `fzkml-unsafe-audit` | Parse workspace Rust source to inventory unsafe sites. | KOS-008 (#9) |
@@ -119,6 +121,7 @@ that added its ledger entry.
 | `regex` | 1.13.2 | MIT OR Apache-2.0 | `host-tool` |  |
 | `regex-automata` | 0.4.19 | MIT OR Apache-2.0 | `host-tool` |  |
 | `regex-syntax` | 0.8.12 | MIT OR Apache-2.0 | `host-tool` |  |
+| `rustc-demangle` | 0.1.28 | MIT/Apache-2.0 | `host-tool` | yes |
 | `rustversion` | 1.0.23 | MIT OR Apache-2.0 | `not built` |  |
 | `scopeguard` | 1.2.0 | MIT OR Apache-2.0 | `host-tool` |  |
 | `serde` | 1.0.228 | MIT OR Apache-2.0 | `host-tool` | yes |

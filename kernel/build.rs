@@ -6,6 +6,8 @@ fn main() {
     if target == "x86_64-unknown-none" {
         println!("cargo:rustc-link-arg-bin=fzkml-kernel=-T{dir}/linker.ld");
         println!("cargo:rustc-link-arg-bin=fzkml-kernel=-zmax-page-size=4096");
+        // KOS-210: a build ID the kernel prints and the symboliser checks.
+        println!("cargo:rustc-link-arg-bin=fzkml-kernel=--build-id=sha1");
     }
     println!("cargo:rerun-if-changed=linker.ld");
     println!("cargo:rerun-if-env-changed=FZKML_SOURCE_REV");

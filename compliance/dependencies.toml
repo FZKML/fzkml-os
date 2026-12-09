@@ -58,6 +58,11 @@ role = "host-tool"
 target = "x86_64-unknown-linux-gnu"
 
 [[workspace]]
+name = "fzkml-symbolize"
+role = "host-tool"
+target = "x86_64-unknown-linux-gnu"
+
+[[workspace]]
 name = "fzkml-unsafe-audit"
 role = "host-tool"
 target = "x86_64-unknown-linux-gnu"
@@ -101,6 +106,13 @@ version = "1.0.228"
 used-by = ["fzkml-qemu"]
 purpose = "Derive serialisation for evidence records."
 admitted = "KOS-011 (#12)"
+
+[[crate]]
+name = "rustc-demangle"
+version = "0.1.28"
+used-by = ["fzkml-symbolize"]
+purpose = "Demangle the kernel's v0 symbol names when symbolising a panic backtrace (KOS-210). Host tool only; no dependencies of its own."
+admitted = "KOS-210 (#41)"
 
 [[crate]]
 name = "serde_json"

@@ -100,6 +100,12 @@ pub(crate) static TESTS: &[Test] = &[
         run: write_read_only_faults,
     },
     Test {
+        name: "diag.nested-fault-backtrace",
+        expect: Expect::Fault(14),
+        suite: false,
+        run: nested_fault_backtrace,
+    },
+    Test {
         name: "selftest.should-panic",
         expect: Expect::Panic,
         suite: false,
@@ -394,4 +400,37 @@ fn write_read_only_faults(_: &BootInfo<'_>) -> Result<(), &'static str> {
     // handler ends the run. If it did complete, the test reports failure.
     unsafe { p.write_volatile(1) };
     Err("the write to a read-only page did not fault")
+}
+
+/// A page fault three calls deep, for the backtrace (KOS-210): the
+/// exception path prints `fzkml-backtrace:` lines, and os-kernel.sh checks
+/// that `tools/symbolize` names `diag_inner`, `diag_middle` and
+/// `diag_outer` in that order.
+fn nested_fault_backtrace(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    diag_outer(1)?;
+    Err("the nested write to a read-only page did not fault")
+}
+
+#[inline(never)]
+fn diag_outer(x: u64) -> Result<(), &'static str> {
+    diag_middle(core::hint::black_box(x + 1))?;
+    core::hint::black_box(());
+    Ok(())
+}
+
+#[inline(never)]
+fn diag_middle(x: u64) -> Result<(), &'static str> {
+    diag_inner(core::hint::black_box(x + 1))?;
+    core::hint::black_box(());
+    Ok(())
+}
+
+#[inline(never)]
+#[allow(unsafe_code)]
+fn diag_inner(x: u64) -> Result<(), &'static str> {
+    let p = (&raw const READ_ONLY).cast_mut();
+    // SAFETY: as in `write_read_only_faults`: the write faults and the
+    // page-fault handler ends the run.
+    unsafe { p.write_volatile(x) };
+    Ok(())
 }

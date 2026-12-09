@@ -26,3 +26,12 @@ and add a row to `TESTS`:
 and the suite under OVMF and SeaBIOS from one image with both loaders.
 `selftest.fail` fails on purpose in a boot of its own, which shows that a
 failing test turns the run red and is named in the log.
+
+## Symbolising a kernel backtrace (KOS-210)
+
+A panic or fatal exception prints `fzkml-diag: build-id ...` and
+`fzkml-backtrace: #<n> <address>` lines. To name the functions:
+
+    cargo run -p fzkml-symbolize -- --elf <the kernel ELF that was booted> serial.log
+
+It refuses a log whose build ID differs from the ELF's.

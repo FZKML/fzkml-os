@@ -199,8 +199,35 @@ extern "sysv64" fn dispatch(frame: &mut Frame) {
         frame.ss
     );
     if frame.vector == 14 {
-        kprintln!("  cr2 {:#018x}", cpu::read_cr2());
+        kprintln!("  cr2 {:#018x} (faulting address)", cpu::read_cr2());
     }
+    kprintln!(
+        "  rax {:#018x} rbx {:#018x} rcx {:#018x} rdx {:#018x}",
+        frame.rax,
+        frame.rbx,
+        frame.rcx,
+        frame.rdx
+    );
+    kprintln!(
+        "  rsi {:#018x} rdi {:#018x} rbp {:#018x} r8  {:#018x}",
+        frame.rsi,
+        frame.rdi,
+        frame.rbp,
+        frame.r8
+    );
+    kprintln!(
+        "  r9  {:#018x} r10 {:#018x} r11 {:#018x} r12 {:#018x}",
+        frame.r9,
+        frame.r10,
+        frame.r11,
+        frame.r12
+    );
+    kprintln!(
+        "  r13 {:#018x} r14 {:#018x} r15 {:#018x}",
+        frame.r13,
+        frame.r14,
+        frame.r15
+    );
     let ist = match frame.vector {
         2 => Some(cpu::IST_NMI),
         8 => Some(cpu::IST_DOUBLE_FAULT),
@@ -214,6 +241,7 @@ extern "sysv64" fn dispatch(frame: &mut Frame) {
             if on { "yes" } else { "NO" }
         );
     }
+    crate::diag::report(Some(frame.rip), frame.rbp);
     #[cfg(feature = "qemu-test")]
     crate::ktest::on_fault(
         frame.vector as u8,

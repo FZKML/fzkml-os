@@ -26,6 +26,7 @@
 
 mod arch;
 mod cpu;
+mod diag;
 mod exceptions;
 mod fb;
 mod font;
@@ -88,6 +89,11 @@ pub extern "sysv64" fn _start(boot_info: *const u8) -> ! {
         }
         Err(why) => kprintln!("framebuffer: {why}; serial only"),
     }
+    let h = info.header();
+    diag::set_boot_stack(
+        h.physmap_virt_base.get() + h.stack_phys.get(),
+        h.physmap_virt_base.get() + h.stack_phys.get() + h.stack_size.get(),
+    );
     report(&info);
     if let Some((what, start, len)) = reservation_overlapping_usable(&info) {
         kprintln!(
@@ -252,6 +258,7 @@ fn report(info: &BootInfo<'_>) {
         on(f.smep),
         on(f.smap)
     );
+    diag::print_build_id();
     kprintln!("cmdline: {:?}", info.cmdline());
 }
 
@@ -270,5 +277,6 @@ fn panic(info: &PanicInfo<'_>) -> ! {
         ),
         None => kprintln!("fzkml-panic: {}", info.message()),
     }
+    diag::report(None, diag::current_rbp());
     arch::exit_qemu(EXIT_FAIL)
 }
