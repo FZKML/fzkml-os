@@ -2,14 +2,15 @@
 //! (KOS-105, ADR 0004 "Disk layout").
 //!
 //! fzkml-mkimage --loader-efi FILE --kernel FILE [--initrd FILE]
-//!               [--cmdline FILE] [--esp-mib N] --out IMAGE [--manifest FILE]
+//!               [--cmdline FILE] [--bios-stage1 FILE --bios-stage2 FILE]
+//!               [--esp-mib N] --out IMAGE [--manifest FILE]
 //!
 //! The image is a GPT disk with 512-byte sectors:
 //!
-//! - LBA 0: protective MBR. Bytes 0–439 are left zero for BIOS stage 1,
-//!   which KOS-106 adds;
+//! - LBA 0: protective MBR. Bytes 0–439 hold BIOS stage 1 when one is
+//!   given (its stage-2 LBA field patched in), and are zero otherwise;
 //! - partition 1, LBA 2048–4095: BIOS boot partition. Its first sector is
-//!   the boot map; BIOS stage 2 (KOS-106) follows it;
+//!   the boot map; BIOS stage 2, when given, follows it at LBA 2049;
 //! - partition 2, from LBA 8192: the FAT32 EFI System Partition, labelled
 //!   `FZKML`, holding `\EFI\BOOT\BOOTX64.EFI`, `\FZKML\KERNEL.ELF` and,
 //!   when given, `\FZKML\INITRD.IMG` and `\FZKML\CMDLINE.TXT`;
@@ -37,6 +38,13 @@ const ESP_FIRST: u64 = 8192;
 const TAIL_SECTORS: u64 = 2048;
 const DEFAULT_ESP_MIB: u64 = 128;
 const MAX_CMDLINE: usize = 4096;
+/// Stage 1: at most the MBR's 440 code bytes, with `FZKST1` at offset 2
+/// and the stage-2 LBA (u64) at offset 8 (`boot/bios/src/stage1.s`).
+const STAGE1_MAX: usize = 440;
+const STAGE1_MARKER: &[u8] = b"FZKST1";
+const STAGE2_LBA: u64 = BIOS_BOOT_FIRST + 1;
+/// ADR 0004: stage 2 is loaded at 0x10000-0x6FFFF, 384 KiB.
+const STAGE2_MAX_SECTORS: u64 = 768;
 
 // Fixed identifiers (ADR 0004: "fixed GUIDs"). Every FZKML image has the
 // same ones, so two FZKML disks in one machine have equal GUIDs; the A/B
@@ -61,7 +69,8 @@ fn main() -> ExitCode {
             eprintln!("fzkml-mkimage: {e}");
             eprintln!(
                 "usage: fzkml-mkimage --loader-efi FILE --kernel FILE [--initrd FILE] \
-                 [--cmdline FILE] [--esp-mib N] --out IMAGE [--manifest FILE]"
+                 [--cmdline FILE] [--bios-stage1 FILE --bios-stage2 FILE] [--esp-mib N] \
+                 --out IMAGE [--manifest FILE]"
             );
             ExitCode::from(2)
         }
@@ -81,6 +90,8 @@ struct Options {
     kernel: String,
     initrd: Option<String>,
     cmdline: Option<String>,
+    bios_stage1: Option<String>,
+    bios_stage2: Option<String>,
     esp_mib: u64,
     out: String,
     manifest: Option<String>,
@@ -106,6 +117,8 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
             "--kernel" => o.kernel = value,
             "--initrd" => o.initrd = Some(value),
             "--cmdline" => o.cmdline = Some(value),
+            "--bios-stage1" => o.bios_stage1 = Some(value),
+            "--bios-stage2" => o.bios_stage2 = Some(value),
             "--esp-mib" => {
                 o.esp_mib = value
                     .parse()
@@ -124,6 +137,9 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
         if v.is_empty() {
             return Err(format!("{name} is required"));
         }
+    }
+    if o.bios_stage1.is_some() != o.bios_stage2.is_some() {
+        return Err("--bios-stage1 and --bios-stage2 go together".into());
     }
     Ok(o)
 }
@@ -154,6 +170,8 @@ struct Inputs {
     kernel: Vec<u8>,
     initrd: Option<Vec<u8>>,
     cmdline: Option<Vec<u8>>,
+    /// Stage 1 and stage 2, or neither.
+    bios: Option<(Vec<u8>, Vec<u8>)>,
     esp_mib: u64,
 }
 
@@ -163,6 +181,10 @@ fn run(o: &Options) -> Result<(), String> {
         kernel: read(&o.kernel)?,
         initrd: o.initrd.as_deref().map(read).transpose()?,
         cmdline: o.cmdline.as_deref().map(read).transpose()?,
+        bios: match (&o.bios_stage1, &o.bios_stage2) {
+            (Some(a), Some(b)) => Some((read(a)?, read(b)?)),
+            _ => None,
+        },
         esp_mib: o.esp_mib,
     };
     let built = build(&inputs)?;
@@ -197,6 +219,24 @@ fn build(i: &Inputs) -> Result<Built, String> {
         }
         std::str::from_utf8(c).map_err(|_| "--cmdline: not UTF-8".to_string())?;
     }
+    let stage2_sectors = match &i.bios {
+        None => 0,
+        Some((s1, s2)) => {
+            if s1.len() > STAGE1_MAX || s1.len() < 16 || &s1[2..8] != STAGE1_MARKER {
+                return Err(format!(
+                    "--bios-stage1: not a stage 1 (at most {STAGE1_MAX} bytes, FZKST1 at offset 2)"
+                ));
+            }
+            let sectors = (s2.len() as u64).div_ceil(SECTOR as u64);
+            if sectors == 0 || sectors > STAGE2_MAX_SECTORS {
+                return Err(format!(
+                    "--bios-stage2: {} bytes; must be 1 to {STAGE2_MAX_SECTORS} sectors",
+                    s2.len()
+                ));
+            }
+            sectors
+        }
+    };
     if i.esp_mib == 0 || i.esp_mib > 64 * 1024 {
         return Err("--esp-mib must be 1 to 65536".into());
     }
@@ -230,7 +270,7 @@ fn build(i: &Inputs) -> Result<Built, String> {
     let mut map = [0u8; SECTOR];
     map[0..8].copy_from_slice(b"FZKBMAP1");
     map[8..12].copy_from_slice(&1u32.to_le_bytes());
-    // 12..16: stage 2 length in sectors; 0 until KOS-106 adds stage 2.
+    map[12..16].copy_from_slice(&(stage2_sectors as u32).to_le_bytes());
     for (k, path) in [KERNEL_PATH, INITRD_PATH, CMDLINE_PATH]
         .into_iter()
         .enumerate()
@@ -246,6 +286,11 @@ fn build(i: &Inputs) -> Result<Built, String> {
     }
     disk[at(BIOS_BOOT_FIRST)..at(BIOS_BOOT_FIRST) + SECTOR].copy_from_slice(&map);
 
+    if let Some((s1, s2)) = &i.bios {
+        disk[at(STAGE2_LBA)..at(STAGE2_LBA) + s2.len()].copy_from_slice(s2);
+        disk[..s1.len()].copy_from_slice(s1);
+        disk[8..16].copy_from_slice(&STAGE2_LBA.to_le_bytes());
+    }
     gpt::write_protective_mbr(&mut disk);
     gpt::write_gpt(
         &mut disk,
@@ -300,6 +345,8 @@ fn build(i: &Inputs) -> Result<Built, String> {
             "kernel": digest(&i.kernel),
             "initrd": i.initrd.as_deref().map(digest),
             "cmdline": i.cmdline.as_deref().map(digest),
+            "bios_stage1": i.bios.as_ref().map(|b| digest(&b.0)),
+            "bios_stage2": i.bios.as_ref().map(|b| digest(&b.1)),
         },
         "layout": {
             "disk_guid": DISK_GUID.0,
@@ -307,7 +354,8 @@ fn build(i: &Inputs) -> Result<Built, String> {
                 "first_lba": BIOS_BOOT_FIRST,
                 "last_lba": BIOS_BOOT_LAST,
                 "guid": BIOS_BOOT_GUID.0,
-                "stage2_sectors": 0,
+                "stage2_lba": if stage2_sectors == 0 { 0 } else { STAGE2_LBA },
+                "stage2_sectors": stage2_sectors,
             },
             "esp": {
                 "first_lba": ESP_FIRST,
@@ -342,6 +390,7 @@ mod tests {
             kernel,
             initrd: Some(vec![7u8; 1234]),
             cmdline: Some(b"console=ttyS0".to_vec()),
+            bios: None,
             esp_mib: 64,
         }
     }
@@ -442,6 +491,66 @@ mod tests {
             assert_eq!(&entries[128..144], &ESP_TYPE.bytes());
             assert_eq!(u64_at(entries, 128 + 32), 8192);
         }
+    }
+
+    fn with_bios() -> Inputs {
+        let mut s1 = vec![0xEB, 0x0E];
+        s1.extend_from_slice(b"FZKST1");
+        s1.resize(300, 0xF4);
+        let s2: Vec<u8> = (0..1500u32).map(|i| (i * 7) as u8).collect();
+        Inputs {
+            bios: Some((s1, s2)),
+            ..inputs()
+        }
+    }
+
+    #[test]
+    fn bios_stages_are_placed_and_patched() {
+        let i = with_bios();
+        let (s1, s2) = i.bios.clone().unwrap();
+        let b = build(&i).unwrap();
+        let img = &b.image;
+        assert_eq!(&img[..8], &s1[..8]);
+        assert_eq!(u64_at(img, 8), 2049);
+        assert_eq!(&img[16..300], &s1[16..]);
+        assert!(img[300..440].iter().all(|&x| x == 0));
+        assert_eq!(&img[510..512], &[0x55, 0xAA]);
+        assert_eq!(&img[2049 * 512..2049 * 512 + s2.len()], &s2[..]);
+        let m = &img[2048 * 512..2049 * 512];
+        assert_eq!(u32::from_le_bytes(m[12..16].try_into().unwrap()), 3);
+        assert_eq!(b.manifest["layout"]["bios_boot"]["stage2_sectors"], 3);
+        assert_eq!(b.manifest["layout"]["bios_boot"]["stage2_lba"], 2049);
+        assert_eq!(b.manifest["inputs"]["bios_stage2"]["bytes"], 1500);
+    }
+
+    #[test]
+    fn bios_stage_checks() {
+        let mut i = with_bios();
+        i.bios.as_mut().unwrap().0[3] = b'X';
+        assert!(build(&i).is_err());
+        let mut i = with_bios();
+        i.bios.as_mut().unwrap().0.resize(441, 0);
+        assert!(build(&i).is_err());
+        let mut i = with_bios();
+        i.bios.as_mut().unwrap().1 = vec![1; 768 * 512 + 1];
+        assert!(build(&i).is_err());
+        let mut i = with_bios();
+        i.bios.as_mut().unwrap().1.clear();
+        assert!(build(&i).is_err());
+        let args: Vec<String> = [
+            "--loader-efi",
+            "a",
+            "--kernel",
+            "b",
+            "--out",
+            "c",
+            "--bios-stage1",
+            "d",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert!(parse_args(&args).is_err());
     }
 
     #[test]

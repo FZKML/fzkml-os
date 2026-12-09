@@ -18,6 +18,8 @@ builds=(
   "fzkml-kernel x86_64-unknown-none release"
   "fzkml-boot-uefi x86_64-unknown-uefi dev"
   "fzkml-boot-uefi x86_64-unknown-uefi release"
+  "fzkml-boot-bios x86_64-unknown-none dev"
+  "fzkml-boot-bios x86_64-unknown-none release"
   "fzkml-test-stub-efi x86_64-unknown-uefi dev"
   "fzkml-test-stub-boot x86_64-unknown-uefi dev"
 )
@@ -61,6 +63,10 @@ step "cargo clippy (UEFI loader and test stubs on x86_64-unknown-uefi)"
 cargo clippy -p fzkml-boot-uefi -p fzkml-test-stub-efi -p fzkml-test-stub-boot --target x86_64-unknown-uefi --locked -- -D warnings
 cargo clippy -p fzkml-boot-uefi --target x86_64-unknown-uefi --features qemu-test --locked -- -D warnings
 
+step "cargo clippy (BIOS loader on x86_64-unknown-none)"
+cargo clippy -p fzkml-boot-bios --target x86_64-unknown-none --locked -- -D warnings
+cargo clippy -p fzkml-boot-bios --target x86_64-unknown-none --features qemu-test --locked -- -D warnings
+
 # Libraries the kernel and loaders link (KOS-101 onward): lint and build
 # them for the bare-metal target too. They produce no artifact.
 guest_libs=(fzkml-boot-info fzkml-elf)
@@ -91,10 +97,14 @@ for b in "${builds[@]}"; do
   cargo build -p "$pkg" --target "$target" --profile "$profile" --locked
   dir="$profile"
   [[ "$profile" == dev ]] && dir=debug
-  bin="target/$target/$dir/$pkg"
   ext=""
   [[ "$target" == *-uefi ]] && ext=".efi"
-  cp "$bin$ext" "$out/$pkg-$target-$profile$ext"
+  # The BIOS loader is two flat binaries: the boot sector and stage 2.
+  bins=("$pkg")
+  [[ "$pkg" == fzkml-boot-bios ]] && bins=(fzkml-bios-stage1 fzkml-bios-stage2)
+  for name in "${bins[@]}"; do
+    cp "target/$target/$dir/$name$ext" "$out/$name-$target-$profile$ext"
+  done
 done
 
 # --- Record -----------------------------------------------------------------

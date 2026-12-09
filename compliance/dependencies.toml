@@ -28,6 +28,11 @@ role = "guest"
 target = "x86_64-unknown-none"
 
 [[workspace]]
+name = "fzkml-boot-bios"
+role = "guest"
+target = "x86_64-unknown-none"
+
+[[workspace]]
 name = "fzkml-boot-uefi"
 role = "guest"
 target = "x86_64-unknown-uefi"
@@ -107,9 +112,9 @@ admitted = "KOS-011 (#12); raised from 1.0.145 in KOS-009 (#10) for RUSTSEC-2026
 [[crate]]
 name = "sha2"
 version = "0.10.9"
-used-by = ["fzkml-boot-uefi", "fzkml-mkimage", "fzkml-qemu", "fzkml-unsafe-audit"]
-purpose = "SHA-256 of boot images and firmware; digests of unsafe sites; the image manifest and boot map. In the UEFI loader (guest class, ADR 0004): the `kernel-sha256` line, with default features off and `force-soft`, because the soft-float UEFI target cannot use its SIMD backends."
-admitted = "KOS-011 (#12); guest use KOS-104 (#21)"
+used-by = ["fzkml-boot-bios", "fzkml-boot-uefi", "fzkml-mkimage", "fzkml-qemu", "fzkml-unsafe-audit"]
+purpose = "SHA-256 of boot images and firmware; digests of unsafe sites; the image manifest and boot map. In the loaders (guest class, ADR 0004): the `kernel-sha256` line, and in the BIOS loader the boot-map check (`stale-boot-map`), with default features off and `force-soft`, because the soft-float UEFI target cannot use its SIMD backends."
+admitted = "KOS-011 (#12); guest use KOS-104 (#21) and KOS-106 (#23)"
 
 [[crate]]
 name = "syn"
@@ -135,7 +140,7 @@ admitted = "KOS-104 (#21)"
 [[crate]]
 name = "zerocopy"
 version = "0.8.66"
-used-by = ["fzkml-boot-info", "fzkml-boot-uefi", "fzkml-test-stub-boot"]
+used-by = ["fzkml-boot-bios", "fzkml-boot-info", "fzkml-boot-uefi", "fzkml-test-stub-boot"]
 purpose = "BootInfo v1 layout types read from bytes at any address without unsafe code (ADR 0003). Feature `derive` only; default features off. First crate in the guest class. zerocopy itself contains unsafe code, and its derives generate the trait impls that our crate would otherwise need unsafe code for; that is the trust being admitted. The kernel-boot test stub (KOS-103) uses it, default features off, only to cast its scratch pages to memory-map entries."
 admitted = "KOS-101 (#18)"
 

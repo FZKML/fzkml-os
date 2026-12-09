@@ -73,12 +73,15 @@ for v in "${variants[@]}"; do
 done
 kb() { echo "--payload kernel --firmware ovmf --efi-app $disk_dir/kernel-boot-$1.efi"; }
 
-step "build the UEFI loader and its disk images (KOS-104)"
-# The loader is built with `qemu-test`, so a loader failure ends the run
+step "build the UEFI and BIOS loaders and their disk images (KOS-104, KOS-106)"
+# The loaders are built with `qemu-test`, so a loader failure ends the run
 # with the failure code instead of halting until the timeout.
 cargo build -p fzkml-boot-uefi --target x86_64-unknown-uefi --features qemu-test --locked
+cargo build -p fzkml-boot-bios --target x86_64-unknown-none --features qemu-test --locked
 loader="$disk_dir/fzkml-boot-uefi.efi"
 cp target/x86_64-unknown-uefi/debug/fzkml-boot-uefi.efi "$loader"
+stage1=target/x86_64-unknown-none/debug/fzkml-bios-stage1
+stage2=target/x86_64-unknown-none/debug/fzkml-bios-stage2
 kernel_sha256="$(sha256sum "$disk_dir/kernel-qemu-test.elf" | cut -d' ' -f1)"
 # image name | kernel | command line
 images=(
@@ -92,9 +95,28 @@ for i in "${images[@]}"; do
   printf '%s\n' "$cmdline" > "$disk_dir/$image-cmdline.txt"
   target/debug/fzkml-mkimage --loader-efi "$loader" --kernel "$kernel" \
     --initrd "$disk_dir/initrd.img" --cmdline "$disk_dir/$image-cmdline.txt" \
+    --bios-stage1 "$stage1" --bios-stage2 "$stage2" \
     --out "$disk_dir/$image.img" --manifest "$out/inputs/$image-manifest.json"
 done
+# Damaged copies of the banner image, for the BIOS loader's checks: one
+# kernel byte changed after the boot map was written (its SHA-256 no longer
+# matches), and the boot map's KERNEL.ELF record cleared.
+python3 -I - "$disk_dir/loader-banner.img" "$out/inputs/loader-banner-manifest.json" \
+  "$disk_dir/loader-stale.img" "$disk_dir/loader-no-kernel.img" <<'PY'
+import json, sys
+image, manifest, stale, no_kernel = sys.argv[1:]
+data = bytearray(open(image, "rb").read())
+lba = next(f["first_lba"] for f in json.load(open(manifest))["files"]
+           if f["path"] == "\\FZKML\\KERNEL.ELF")
+s = bytearray(data)
+s[lba * 512 + 4096] ^= 0xFF
+open(stale, "wb").write(s)
+m = bytearray(data)
+m[2048 * 512 + 16:2048 * 512 + 64] = bytes(48)
+open(no_kernel, "wb").write(m)
+PY
 ld() { echo "--payload kernel --firmware ovmf --disk $disk_dir/$1.img"; }
+bd() { echo "--payload kernel --firmware seabios --disk $disk_dir/$1.img"; }
 
 # name | expected outcome | line the serial log must contain (or empty) | harness arguments
 cases=(
@@ -112,6 +134,10 @@ cases=(
   "ovmf-uefi-loader-invalid-elf|fail|FZKML-LOADER-ERROR invalid-elf|$(ld loader-invalid-elf)"
   # The firmware's own ESP holds only the loader: no \FZKML\KERNEL.ELF.
   "ovmf-uefi-loader-missing-kernel|fail|FZKML-LOADER-ERROR missing-kernel|--payload kernel --firmware ovmf --efi-app $loader"
+  "seabios-bios-loader-banner|pass|kernel-sha256 $kernel_sha256|$(bd loader-banner)"
+  "seabios-bios-loader-invalid-elf|fail|FZKML-LOADER-ERROR invalid-elf|$(bd loader-invalid-elf)"
+  "seabios-bios-loader-stale-boot-map|fail|FZKML-LOADER-ERROR stale-boot-map|$(bd loader-stale)"
+  "seabios-bios-loader-missing-kernel|fail|FZKML-LOADER-ERROR missing-kernel|$(bd loader-no-kernel)"
   "seabios-boot-sector-pass|pass|fzkml-test: boot-sector-serial pass|--payload test-stub --firmware seabios --disk $out/inputs/bios-pass.img"
   "seabios-boot-sector-fail|fail||--payload test-stub --firmware seabios --disk $out/inputs/bios-fail.img"
   "seabios-boot-sector-timeout|timeout||--payload test-stub --firmware seabios --disk $out/inputs/bios-hang.img --timeout-secs 10"

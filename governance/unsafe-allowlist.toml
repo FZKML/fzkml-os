@@ -37,3 +37,10 @@ path = "boot/uefi"
 owner = "Session A (boot and platform)"
 scope = "UEFI loader (ADR 0004): firmware calls the uefi crate leaves unsafe (page allocations as slices, GOP and RNG protocol access, the raw GetMemoryMap/ExitBootServices path), RSDP reads, CPUID, COM1 and isa-debug-exit port I/O, control registers, the page-table switch and the jump to the kernel."
 admitted = "KOS-104"
+
+[[crate]]
+name = "fzkml-boot-bios"
+path = "boot/bios"
+owner = "Session A (boot and platform)"
+scope = "BIOS loader (ADR 0004): stage 1 and stage 2 real-mode assembly (BIOS INT 13h/15h/10h calls, A20, unreal-mode copies, temporary page tables, the switch to long mode), physical memory at fixed addresses (boot map, handoff block, files, its own allocations, EBDA and BIOS ROM scans), CPUID, COM1 and isa-debug-exit port I/O, control registers, the page-table switch and the jump to the kernel."
+admitted = "KOS-106"
