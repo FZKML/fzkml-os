@@ -52,6 +52,7 @@ fzkml-kernel	kernel/src/fb.rs	TABLES	static-mut	abb9c954dbed
 fzkml-kernel	kernel/src/fb.rs	fill	unsafe-block	fa876e86a0d2
 fzkml-kernel	kernel/src/fb.rs	map_window	unsafe-block	163438ec4a29
 fzkml-kernel	kernel/src/fb.rs	map_window	unsafe-block	5619e135683a
+fzkml-kernel	kernel/src/frames.rs	physmap_words	unsafe-block	a140028de1f4
 fzkml-kernel	kernel/src/main.rs	_start	unsafe-attr:no_mangle	887bfbd86fa5
 fzkml-kernel	kernel/src/main.rs	boot_info_bytes	unsafe-block	7cfe4a60d892
 fzkml-kernel	kernel/src/main.rs	boot_info_bytes	unsafe-block	f55f9e7b3521

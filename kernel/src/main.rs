@@ -4,7 +4,8 @@
 //! address of BootInfo v1. It programs COM1, prints its banner, validates
 //! BootInfo with `fzkml-boot-info` before reading anything from it, reports
 //! what the loader handed over, checks that no loader reservation overlaps
-//! usable memory, requires an initramfs (KOS-107), and halts.
+//! usable memory, builds the frame allocator and prints its statistics
+//! (KOS-203, ADR 0006), requires an initramfs (KOS-107), and halts.
 //!
 //! The `qemu-test` feature adds the harness's conventions (ADR 0005): the
 //! kernel ends the run through `isa-debug-exit`, and the command line
@@ -27,11 +28,10 @@
 mod arch;
 mod fb;
 mod font;
+mod frames;
 #[cfg(feature = "qemu-test")]
 mod ktest;
 mod serial;
-
-use core::panic::PanicInfo;
 
 use fzkml_boot_info::{
     BOOT_SOURCE_BIOS, BOOT_SOURCE_UEFI, BootInfo, FLAG_INITRAMFS, HEADER_SIZE, MAX_TOTAL_SIZE,
@@ -87,6 +87,12 @@ pub extern "sysv64" fn _start(boot_info: *const u8) -> ! {
         kprintln!(
             "FZKML-KERNEL-ERROR reservation-overlap: {what} {start:#x}+{len:#x} overlaps usable memory"
         );
+        arch::exit_qemu(EXIT_FAIL)
+    }
+    // ADR 0006: the frame allocator, built from the validated map now that
+    // no loader reservation can be in it.
+    if let Err(e) = frames::init(&info) {
+        kprintln!("FZKML-KERNEL-ERROR frames: {e}");
         arch::exit_qemu(EXIT_FAIL)
     }
     // ADR 0003: a missing initramfs is valid BootInfo, but the kernel has
@@ -240,8 +246,12 @@ fn report(info: &BootInfo<'_>) {
     kprintln!("cmdline: {:?}", info.cmdline());
 }
 
+// Bare metal only. On the host the kernel is only type-checked (clippy), and
+// fzkml-sync links `std` there for its simulated per-CPU state, so `std`'s
+// handler already exists.
+#[cfg(target_os = "none")]
 #[panic_handler]
-fn panic(info: &PanicInfo<'_>) -> ! {
+fn panic(info: &core::panic::PanicInfo<'_>) -> ! {
     // A test that was expected to panic passes here, without the marker.
     #[cfg(feature = "qemu-test")]
     ktest::on_panic(&info.message());

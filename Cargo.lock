@@ -220,6 +220,8 @@ name = "fzkml-kernel"
 version = "0.0.0"
 dependencies = [
  "fzkml-boot-info",
+ "fzkml-memory",
+ "fzkml-sync",
 ]
 
 [[package]]
