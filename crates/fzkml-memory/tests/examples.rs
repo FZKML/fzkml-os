@@ -88,6 +88,9 @@ fn usable_regions_from_a_memory_map() {
         &[region(2 * MIB, 8 * MIB), region(9 * MIB, 16 * MIB)]
     );
     assert_eq!(RegionList::<8>::ram_span(&map), Some(region(0, 17 * MIB)));
+    let mut in_place = RegionList::<8>::new();
+    in_place.add_usable(&map).unwrap();
+    assert_eq!(in_place.as_slice(), l.as_slice());
 }
 
 #[test]
