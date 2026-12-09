@@ -138,9 +138,17 @@ impl<const N: usize> RegionList<N> {
     /// [`exclude`](Self::exclude) or [`take_top`](Self::take_top).
     pub fn usable(map: &[MemoryMapEntry]) -> Result<Self, RegionError> {
         let mut list = Self::new();
-        list.add_kind(map, MemoryKind::Usable)?;
-        list.exclude(0, LOW_MEMORY_END)?;
+        list.add_usable(map)?;
         Ok(list)
+    }
+
+    /// [`usable`](Self::usable) in place: add every `Usable` entry of `map`,
+    /// then remove everything below [`LOW_MEMORY_END`]. For a list that
+    /// lives in a `static`, where returning a large list by value would cost
+    /// stack the kernel does not have.
+    pub fn add_usable(&mut self, map: &[MemoryMapEntry]) -> Result<(), RegionError> {
+        self.add_kind(map, MemoryKind::Usable)?;
+        self.exclude(0, LOW_MEMORY_END)
     }
 
     /// The smallest range covering every RAM-set entry of `map` (ADR 0003)
