@@ -9,5 +9,11 @@ Host-side tools.
   digests.
 - `ci/`: the scripts the CI workflows run: `os-build.sh` (KOS-010) and
   `os-qemu.sh` (KOS-011). Both run the same way locally.
+- `fixtures/`: import, verification and hosted baseline for the pilot-a1
+  fixtures (KOS-012); see `fixtures/pilot-a1/README.md`.
+- `porting/`: `verifier-matrix.sh` regenerates the command outputs behind
+  `docs/porting/verifier-matrix.md` (KOS-013), and `verifier-probe/` is the
+  no_std dependency probe it builds. The probe is its own workspace, not a
+  member of this one.
 
 Planned: image builder (KOS-105).
