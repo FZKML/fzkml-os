@@ -17,5 +17,11 @@ Host-side tools.
   `os-qemu.sh` (KOS-011), `unsafe-negative.sh` and `unsafe-review-gate.sh`
   (KOS-008), and `os-fuzz.sh` (KOS-102). All but the review gate run the same
   way locally.
+- `fixtures/pilot-a1/`: import, verification and hosted baseline for the
+  pilot-a1 fixtures (KOS-012); see `fixtures/pilot-a1/README.md`.
+- `porting/`: `verifier-matrix.sh` regenerates the command outputs behind
+  `docs/porting/verifier-matrix.md` (KOS-013), and `verifier-probe/` is the
+  no_std dependency probe it builds. The probe is its own workspace, not a
+  member of this one.
 
 Planned: image builder (KOS-105).
