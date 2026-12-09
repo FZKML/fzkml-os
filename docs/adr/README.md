@@ -12,3 +12,4 @@ independence, the repository boundary and what may be claimed.
 | [0003](0003-boot-protocol.md) | Boot protocol and BootInfo v1 | KOS-006 |
 | [0004](0004-boot-strategy.md) | UEFI and BIOS boot strategy | KOS-007 |
 | [0005](0005-testing-and-evidence.md) | Testing and evidence | KOS-011 |
+| [0006](0006-memory.md) | Memory management | KOS-201 |
