@@ -1,0 +1,11 @@
+# FZKML/fzkml pin for the pilot-a1 fixtures (KOS-012). Every line is checked
+# by `python3 -I tools/fixtures/pilot_a1.py verify`. Changing the commit is a
+# re-pin: it needs maintainer review, a fresh import and a fresh hosted
+# baseline, in one PR (fixtures/pilot-a1/README.md).
+repository=https://github.com/FZKML/fzkml
+commit=780e723eda17f0198998748f124d0825c4a1d0cd
+pinned_on=2026-12-07
+vector_set=pilot-a1-contribution-envelope-v1
+relation_id=215c455bd9a1fa20c6873698a4edcbcc48fe747879bff5d158f026265a4dd83f
+profile_sha256=66be16a24a95a7ad3799d0f5e41dd0b429833663f63c36c346072f80149fea87
+vector_count=8

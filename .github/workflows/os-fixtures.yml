@@ -1,0 +1,62 @@
+# KOS-012: the pilot-a1 fixtures imported from FZKML/fzkml at a pinned
+# commit. Every push and PR checks them byte for byte against the pin and
+# against the upstream commit, and proves any change is rejected. The hosted
+# baseline (the manifest's own check, run upstream) is re-run on demand.
+# See fixtures/pilot-a1/README.md.
+name: os-fixtures
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      hosted_baseline:
+        description: "Also re-run the hosted baseline at the pin"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: os-fixtures-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  fixtures:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify, compare with upstream, negative cases
+        run: tools/ci/os-fixtures.sh
+
+  hosted-baseline:
+    if: github.event_name == 'workflow_dispatch' && inputs.hosted_baseline
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Fetch FZKML/fzkml at the pin
+        run: |
+          repository="$(sed -n 's/^repository=//p' fixtures/pilot-a1/PIN)"
+          commit="$(sed -n 's/^commit=//p' fixtures/pilot-a1/PIN)"
+          git init -q "$RUNNER_TEMP/fzkml"
+          git -C "$RUNNER_TEMP/fzkml" fetch -q --depth 1 "$repository" "$commit"
+          git -C "$RUNNER_TEMP/fzkml" checkout -q FETCH_HEAD
+
+      - name: Run the manifest's check on FZKML/fzkml's own toolchain
+        run: |
+          (cd "$RUNNER_TEMP/fzkml" && rustup toolchain install)
+          tools/fixtures/hosted-baseline.sh "$RUNNER_TEMP/fzkml" "$RUNNER_TEMP/hosted-baseline.txt"
+          diff <(sed -n 's/^summary: //p' fixtures/pilot-a1/baseline/hosted-baseline.txt) \
+               <(sed -n 's/^summary: //p' "$RUNNER_TEMP/hosted-baseline.txt" | sed -E 's/finished in [0-9.]+s/finished in Xs/') \
+            || echo "::warning::test summary differs from the stored baseline (timing differences are expected)"
+          cat "$RUNNER_TEMP/hosted-baseline.txt" >> "$GITHUB_STEP_SUMMARY"

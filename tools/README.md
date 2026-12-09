@@ -9,8 +9,17 @@ Host-side tools.
   digests.
 - `unsafe-audit/`: `fzkml-unsafe-audit` (KOS-008). It checks the unsafe-code
   policy and writes `unsafe-inventory.txt` (`docs/UNSAFE-POLICY.md`).
-- `ci/`: the scripts the CI workflows run: `os-build.sh` (KOS-010),
-  `os-qemu.sh` (KOS-011), and `unsafe-negative.sh` and `unsafe-review-gate.sh`
-  (KOS-008). All but the review gate run the same way locally.
+- `deps-ledger/`: `fzkml-deps-ledger` (KOS-009). It writes and checks the
+  dependency ledger in `compliance/` (`docs/DEPENDENCY-POLICY.md`).
+- `ci/`: the scripts the CI workflows run, among them `os-build.sh`
+  (KOS-010), `os-qemu.sh` (KOS-011), `unsafe-negative.sh` and
+  `unsafe-review-gate.sh` (KOS-008), and `os-deps.sh` and `deps-negative.sh`
+  (KOS-009). All but the review gate run the same way locally.
+- `fixtures/`: import, verification and hosted baseline for the pilot-a1
+  fixtures (KOS-012); see `fixtures/pilot-a1/README.md`.
+- `porting/`: `verifier-matrix.sh` regenerates the command outputs behind
+  `docs/porting/verifier-matrix.md` (KOS-013), and `verifier-probe/` is the
+  no_std dependency probe it builds. The probe is its own workspace, not a
+  member of this one.
 
 Planned: image builder (KOS-105).

@@ -1,0 +1,1179 @@
+{
+  "schema_version": "1.0.0",
+  "registry_id": "fzkml-rejection-codes-v1",
+  "status": "research-draft",
+  "editor": "S01 is the single editor; run-level codes are added on request and are listed here, not in a separate request file. Codes are stable strings and are never reused with another meaning.",
+  "verifier_exit_convention": {
+    "0": "accepted; stdout carries {\"accepted\":true,...}",
+    "2": "usage or input/output error; no verdict",
+    "3": "rejected; stdout carries {\"accepted\":false,\"code\":...} with a code from this registry",
+    "other": "defect"
+  },
+  "codes": [
+    {
+      "code": "canonical-json",
+      "scope": "encoding",
+      "description": "A value could not be encoded as canonical JSON."
+    },
+    {
+      "code": "point-encoding",
+      "scope": "encoding",
+      "description": "A curve point could not be serialized."
+    },
+    {
+      "code": "point-length",
+      "scope": "encoding",
+      "description": "A compressed point is not exactly 32 bytes."
+    },
+    {
+      "code": "point-subgroup-encoding",
+      "scope": "encoding",
+      "description": "A point is not a canonical prime-subgroup encoding."
+    },
+    {
+      "code": "scalar-encoding",
+      "scope": "encoding",
+      "description": "A scalar could not be serialized."
+    },
+    {
+      "code": "scalar-length",
+      "scope": "encoding",
+      "description": "A scalar is not exactly 32 bytes."
+    },
+    {
+      "code": "noncanonical-scalar",
+      "scope": "encoding",
+      "description": "A scalar encoding is not canonical."
+    },
+    {
+      "code": "proof-encoding",
+      "scope": "encoding",
+      "description": "A proof could not be serialized."
+    },
+    {
+      "code": "key-encoding",
+      "scope": "encoding",
+      "description": "A verifying key could not be serialized."
+    },
+    {
+      "code": "parameter-encoding",
+      "scope": "encoding",
+      "description": "Proving parameters could not be serialized."
+    },
+    {
+      "code": "signature-length",
+      "scope": "encoding",
+      "description": "A signature is not exactly 64 bytes."
+    },
+    {
+      "code": "signature-encoding",
+      "scope": "encoding",
+      "description": "A signature is not a valid Ed25519 encoding."
+    },
+    {
+      "code": "unsupported-profile",
+      "scope": "profile",
+      "description": "The context, credential, fixture or profile file does not match the pinned pilot profile, including role-key reuse (OS-01). Also emitted when a run manifest fails the pilot-a1 profile check (OS-10)."
+    },
+    {
+      "code": "unsupported-complete-state",
+      "scope": "context",
+      "description": "The parent or child state is outside the State v2 profile (OS-27): version 2, model in [-32,32], registered optimizer, no momentum or error feedback, one local step, full state."
+    },
+    {
+      "code": "unregistered-model",
+      "scope": "context",
+      "description": "The state's model ID and model version are not a row of specs/models/model-registry-v1.json, or its optimizer is not that row's (OS-33 in-proof half, Context/State v2). At the run level: the signed run manifest names a model ID, version, optimizer or initialization digest that is not a registry row (OS-10, OS-33)."
+    },
+    {
+      "code": "initialization-digest-mismatch",
+      "scope": "context",
+      "description": "The state's initialization digest is not the registered initialization_digest of its model row (OS-33 in-proof half, Context/State v2)."
+    },
+    {
+      "code": "unsupported-aggregation-model",
+      "scope": "context",
+      "description": "The context is outside the Context v2 aggregation model (OS-27): version 2, three clients and recipients, weights, budgets, encoding or a zero deadline."
+    },
+    {
+      "code": "relation-mismatch",
+      "scope": "context",
+      "description": "The context's relation ID is not the relation this build implements (protected-relation-v2, specs/aggregation-v2.json; OS-27)."
+    },
+    {
+      "code": "recipient-encryption-key-uncertified",
+      "scope": "context",
+      "description": "A recipient encryption key bound in the context is not certified by that recipient's Ed25519 key for this session (OS-27; packet encryption itself is OS-28)."
+    },
+    {
+      "code": "canonical-roster",
+      "scope": "context",
+      "description": "Client serials are not strictly increasing."
+    },
+    {
+      "code": "recipient-identity-duplicates",
+      "scope": "context",
+      "description": "Two recipient keys in one context are equal."
+    },
+    {
+      "code": "uninvited-credential",
+      "scope": "credential",
+      "description": "The credential serial is not in the context roster."
+    },
+    {
+      "code": "credential-validity",
+      "scope": "credential",
+      "description": "A credential was requested with an invalid round window."
+    },
+    {
+      "code": "credential-expired",
+      "scope": "credential",
+      "description": "The round is outside the credential's validity window."
+    },
+    {
+      "code": "credential-key",
+      "scope": "credential",
+      "description": "A public key is not a valid Ed25519 key."
+    },
+    {
+      "code": "credential-secret-key",
+      "scope": "credential",
+      "description": "The client signing key does not match its credential."
+    },
+    {
+      "code": "authentication-failed",
+      "scope": "credential",
+      "description": "An Ed25519 signature does not verify."
+    },
+    {
+      "code": "unregistered-proof-key",
+      "scope": "proof",
+      "description": "The prover's key ID differs from the context's proof_key."
+    },
+    {
+      "code": "aggregation-research-setup",
+      "scope": "proof",
+      "description": "Local research parameter generation failed."
+    },
+    {
+      "code": "private-transition-proving",
+      "scope": "proof",
+      "description": "Proof generation failed."
+    },
+    {
+      "code": "proof-context",
+      "scope": "proof",
+      "description": "The proof was checked against a different context or proof key."
+    },
+    {
+      "code": "proof-length",
+      "scope": "proof",
+      "description": "A compressed Groth16 proof is not exactly 128 bytes."
+    },
+    {
+      "code": "proof-canonical-encoding",
+      "scope": "proof",
+      "description": "A proof is not a canonical compressed encoding."
+    },
+    {
+      "code": "private-transition-verification",
+      "scope": "proof",
+      "description": "The Groth16 verifier rejected its input."
+    },
+    {
+      "code": "invalid-private-transition-proof",
+      "scope": "proof",
+      "description": "The private local-transition proof does not verify."
+    },
+    {
+      "code": "local-input-range",
+      "scope": "proof",
+      "description": "A local input lies outside [-32, 32]."
+    },
+    {
+      "code": "local-output-range",
+      "scope": "proof",
+      "description": "A local update lies outside [-80, 80]."
+    },
+    {
+      "code": "unknown-proof-key",
+      "scope": "keys",
+      "description": "The verifier's key registry has no key for the requested key ID (OS-03). At the run level: the hello or manifest proof_key is not the run's proving key (OS-11)."
+    },
+    {
+      "code": "key-epoch-mismatch",
+      "scope": "keys",
+      "description": "The key's epoch or relation differs from the epoch or relation under which the round was opened (OS-03). At the run level: the hello key_epoch differs from the run manifest (OS-11)."
+    },
+    {
+      "code": "revoked-proof-key",
+      "scope": "keys",
+      "description": "The key ID is marked revoked in the local key registry (OS-03)."
+    },
+    {
+      "code": "key-file-header",
+      "scope": "keys",
+      "description": "A key file has an unknown magic, version, kind or backend, or a header field is out of range (OS-03)."
+    },
+    {
+      "code": "key-file-encoding",
+      "scope": "keys",
+      "description": "A key file is truncated, has trailing bytes or a noncanonical key encoding (OS-03)."
+    },
+    {
+      "code": "key-file-digest",
+      "scope": "keys",
+      "description": "A key file's body does not hash to the key ID in its header (OS-03)."
+    },
+    {
+      "code": "key-file-permissions",
+      "scope": "keys",
+      "description": "A proving key file is readable or writable by group or others, is a symlink or has more than one link (OS-03)."
+    },
+    {
+      "code": "key-file-io",
+      "scope": "keys",
+      "description": "A key or registry file could not be read or written (OS-03)."
+    },
+    {
+      "code": "key-registry-encoding",
+      "scope": "keys",
+      "description": "The key registry file is malformed or does not match its schema (OS-03)."
+    },
+    {
+      "code": "key-registry-duplicate",
+      "scope": "keys",
+      "description": "The key registry lists one key ID twice, or two active keys for one relation and epoch (OS-03)."
+    },
+    {
+      "code": "envelope-encoding",
+      "scope": "envelope",
+      "description": "An envelope is not valid JSON in the version-1 field set (OS-02)."
+    },
+    {
+      "code": "envelope-version",
+      "scope": "envelope",
+      "description": "An envelope declares an unknown version (OS-02)."
+    },
+    {
+      "code": "envelope-oversized",
+      "scope": "envelope",
+      "description": "An envelope exceeds 65,536 bytes (OS-02)."
+    },
+    {
+      "code": "envelope-trailing-bytes",
+      "scope": "envelope",
+      "description": "Bytes follow the envelope's JSON value (OS-02)."
+    },
+    {
+      "code": "envelope-context-mismatch",
+      "scope": "envelope",
+      "description": "The envelope's context does not hash to the contribution's context ID (OS-02)."
+    },
+    {
+      "code": "stale-parent",
+      "scope": "contribution",
+      "description": "The contribution's parent state is not the expected parent."
+    },
+    {
+      "code": "parent-release-mismatch",
+      "scope": "ledger",
+      "description": "The context's parent_release is absent for a non-genesis parent, present for genesis, or not the release that produced the parent on this ledger (OS-27)."
+    },
+    {
+      "code": "supersedes-unknown-release",
+      "scope": "ledger",
+      "description": "The context's supersedes names no aborted disclosure reservation of this ledger (OS-27)."
+    },
+    {
+      "code": "round-expired",
+      "scope": "ledger",
+      "description": "A contribution is admitted after the context's expires_at (OS-27)."
+    },
+    {
+      "code": "ledger-relation-mismatch",
+      "scope": "ledger",
+      "description": "The ledger was written under another relation (a v1 ledger has no relation record); it is refused and nothing is written, also after reopen (OS-27)."
+    },
+    {
+      "code": "contribution-lineage-weight",
+      "scope": "contribution",
+      "description": "Context ID, weight or child-state ID does not match the context."
+    },
+    {
+      "code": "contribution-size",
+      "scope": "contribution",
+      "description": "A contribution field has the wrong length."
+    },
+    {
+      "code": "recipient-index",
+      "scope": "recipient",
+      "description": "A recipient index is outside 1..3."
+    },
+    {
+      "code": "private-payload-routing",
+      "scope": "recipient",
+      "description": "A private packet is addressed to another recipient, context or contribution."
+    },
+    {
+      "code": "proved-payload-substitution",
+      "scope": "recipient",
+      "description": "A private share does not open the proved commitment."
+    },
+    {
+      "code": "recipient-equivocation",
+      "scope": "recipient",
+      "description": "A client sent two different contributions to one recipient."
+    },
+    {
+      "code": "recipient-accepted-set",
+      "scope": "recipient",
+      "description": "The permit's accepted root differs from the recipient's accepted set."
+    },
+    {
+      "code": "committed-payload-unavailable",
+      "scope": "recipient",
+      "description": "The recipient holds no payload for an accepted contribution."
+    },
+    {
+      "code": "recipient-payload-version",
+      "scope": "recipient",
+      "description": "The stored payload belongs to a different contribution body."
+    },
+    {
+      "code": "availability-scope",
+      "scope": "recipient",
+      "description": "An availability receipt is for another context, contribution or recipient."
+    },
+    {
+      "code": "release-permit-scope",
+      "scope": "release",
+      "description": "A release permit is for another context or accepted root."
+    },
+    {
+      "code": "aggregate-share-scope",
+      "scope": "release",
+      "description": "An aggregate share is for another permit."
+    },
+    {
+      "code": "aggregate-conservation",
+      "scope": "release",
+      "description": "An aggregate share does not open the weighted commitment sum."
+    },
+    {
+      "code": "accepted-set-incomplete",
+      "scope": "release",
+      "description": "The accepted set does not hold exactly three contributions."
+    },
+    {
+      "code": "accepted-set-order-weight-or-duplicate",
+      "scope": "release",
+      "description": "The accepted set is out of roster order, mis-weighted or duplicated."
+    },
+    {
+      "code": "threshold-unavailable",
+      "scope": "release",
+      "description": "Fewer than two or more than three aggregate shares were supplied."
+    },
+    {
+      "code": "duplicate-recipient",
+      "scope": "release",
+      "description": "Two aggregate shares come from the same recipient."
+    },
+    {
+      "code": "aggregate-integer",
+      "scope": "release",
+      "description": "The reconstructed aggregate is not a small integer."
+    },
+    {
+      "code": "aggregate-range-overflow",
+      "scope": "release",
+      "description": "The reconstructed aggregate is outside its declared range."
+    },
+    {
+      "code": "aggregate-rounding",
+      "scope": "release",
+      "description": "Rounding the released average failed."
+    },
+    {
+      "code": "durable-ledger-operation",
+      "scope": "ledger",
+      "description": "A SQLite ledger operation failed."
+    },
+    {
+      "code": "ledger-record-size",
+      "scope": "ledger",
+      "description": "A ledger record exceeds 65,536 bytes."
+    },
+    {
+      "code": "ledger-record-encoding",
+      "scope": "ledger",
+      "description": "A ledger record is not valid JSON of the expected type."
+    },
+    {
+      "code": "private-ledger-create",
+      "scope": "ledger",
+      "description": "The private ledger file could not be created."
+    },
+    {
+      "code": "private-ledger-metadata",
+      "scope": "ledger",
+      "description": "Ledger file metadata could not be read."
+    },
+    {
+      "code": "private-ledger-path",
+      "scope": "ledger",
+      "description": "The ledger path is not a regular, non-symlink file."
+    },
+    {
+      "code": "private-ledger-permissions",
+      "scope": "ledger",
+      "description": "The ledger file is group/other accessible or hard-linked."
+    },
+    {
+      "code": "wrong-ledger-authority-or-genesis",
+      "scope": "ledger",
+      "description": "The ledger was opened with another authority, issuer or genesis state."
+    },
+    {
+      "code": "untrusted-round-authority",
+      "scope": "ledger",
+      "description": "The context names another authority or issuer than the ledger."
+    },
+    {
+      "code": "session-round-equivocation",
+      "scope": "ledger",
+      "description": "Another context already holds this session sequence slot."
+    },
+    {
+      "code": "round-equivocation",
+      "scope": "ledger",
+      "description": "A different context was already stored under this round ID."
+    },
+    {
+      "code": "closed-or-stale-admission",
+      "scope": "ledger",
+      "description": "The round is not open for admission."
+    },
+    {
+      "code": "payload-availability-incomplete",
+      "scope": "ledger",
+      "description": "Fewer than three availability receipts were supplied."
+    },
+    {
+      "code": "availability-duplicate-order",
+      "scope": "ledger",
+      "description": "Availability receipts are duplicated or out of recipient order."
+    },
+    {
+      "code": "revoked-credential",
+      "scope": "ledger",
+      "description": "The credential serial is revoked."
+    },
+    {
+      "code": "round-already-frozen",
+      "scope": "ledger",
+      "description": "The round's accepted set was already frozen."
+    },
+    {
+      "code": "revocation-before-freeze",
+      "scope": "ledger",
+      "description": "A credential in the accepted set was revoked before freeze."
+    },
+    {
+      "code": "stale-frozen-parent",
+      "scope": "ledger",
+      "description": "The ledger head moved before freeze."
+    },
+    {
+      "code": "released-accepted-set",
+      "scope": "ledger",
+      "description": "The accepted set differs from the frozen set."
+    },
+    {
+      "code": "reserve-round-state",
+      "scope": "ledger",
+      "description": "The round is not in a state that can reserve disclosure."
+    },
+    {
+      "code": "stale-disclosure-parent",
+      "scope": "ledger",
+      "description": "The ledger head moved before reservation."
+    },
+    {
+      "code": "revocation-before-disclosure",
+      "scope": "ledger",
+      "description": "A credential was revoked before disclosure."
+    },
+    {
+      "code": "parent-already-authorized-other-disclosure",
+      "scope": "ledger",
+      "description": "Another round already reserved disclosure for this parent."
+    },
+    {
+      "code": "unreserved-or-aborted-observation",
+      "scope": "ledger",
+      "description": "A sum was observed for a round that is not reserved."
+    },
+    {
+      "code": "unreserved-reconstruction",
+      "scope": "ledger",
+      "description": "Reconstruction was attempted without the reserved permit."
+    },
+    {
+      "code": "release-decision-substitution",
+      "scope": "ledger",
+      "description": "A different release was recorded for an already released round."
+    },
+    {
+      "code": "immutable-abort-decision",
+      "scope": "ledger",
+      "description": "A release was attempted after the round was aborted."
+    },
+    {
+      "code": "immutable-release-decision",
+      "scope": "ledger",
+      "description": "An abort was attempted after the round was released."
+    },
+    {
+      "code": "stale-release-parent",
+      "scope": "ledger",
+      "description": "The ledger head moved before release."
+    },
+    {
+      "code": "unsupported-dropout-threshold",
+      "scope": "ledger",
+      "description": "The round's dropout configuration is outside the profile."
+    },
+    {
+      "code": "missing-observation",
+      "scope": "ledger",
+      "description": "No observation is recorded for the round."
+    },
+    {
+      "code": "synthetic-reference-mismatch",
+      "scope": "demo",
+      "description": "The demo result differs from the public reference."
+    },
+    {
+      "code": "duplicate-demo-release",
+      "scope": "demo",
+      "description": "The demo recorded more than one release."
+    },
+    {
+      "code": "private-database-path-required",
+      "scope": "demo",
+      "description": "The demo binary was started without a ledger path."
+    },
+    {
+      "code": "unexpected-argument",
+      "scope": "cli",
+      "description": "A command received an argument it does not accept."
+    },
+    {
+      "code": "data-binding-missing",
+      "scope": "data-binding",
+      "description": "A pilot-a1 round or receipt carries no data binding (OS-05)."
+    },
+    {
+      "code": "data-binding-mismatch",
+      "scope": "data-binding",
+      "description": "A data-binding digest differs from the value bound for the round (OS-05)."
+    },
+    {
+      "code": "unsalted-partition-digest",
+      "scope": "data-binding",
+      "description": "A public binding carries an unsalted partition digest (OS-05)."
+    },
+    {
+      "code": "consent-policy-version",
+      "scope": "data-policy",
+      "description": "A consent-policy document changed without a version bump (OS-08)."
+    },
+    {
+      "code": "retained-artifact-deletion",
+      "scope": "data-policy",
+      "description": "Deletion targeted an artifact the policy retains, such as a released observation (OS-08)."
+    },
+    {
+      "code": "release-identity-conflict",
+      "scope": "release-identity",
+      "description": "A second release ID was presented for a parent that already reserved disclosure (OS-06)."
+    },
+    {
+      "code": "unprotected-observation",
+      "scope": "release-identity",
+      "description": "An explicitly unprotected observation row blocks an accounted release (OS-06)."
+    },
+    {
+      "code": "data-binding-roster-encoding",
+      "scope": "data-binding",
+      "description": "A proposed v3 snapshot declaration has a missing or incorrect slot, serial or weight, or the frozen roster is malformed."
+    },
+    {
+      "code": "data-binding-encoding",
+      "scope": "data-binding",
+      "description": "A data binding or its wrapper is malformed or off-schema (OS-05)."
+    },
+    {
+      "code": "consent-policy-schema",
+      "scope": "data-policy",
+      "description": "A consent-policy document does not match schemas/consent-policy-1.0.0.json (OS-08)."
+    },
+    {
+      "code": "consent-policy-duplicate-id",
+      "scope": "data-policy",
+      "description": "A consent-policy document lists one artifact or class ID twice (OS-08)."
+    },
+    {
+      "code": "consent-policy-unknown-retention-class",
+      "scope": "data-policy",
+      "description": "An inventoried artifact names an undefined retention class (OS-08)."
+    },
+    {
+      "code": "unknown-run-artifact",
+      "scope": "data-policy",
+      "description": "A run artifact is not in the policy inventory (OS-08)."
+    },
+    {
+      "code": "deletion-target-changed",
+      "scope": "data-policy",
+      "description": "A deletion target changed between planning and deletion (OS-08)."
+    },
+    {
+      "code": "deletion-incomplete",
+      "scope": "data-policy",
+      "description": "A deletion did not remove every planned target (OS-08)."
+    },
+    {
+      "code": "data-policy-report-schema",
+      "scope": "data-policy",
+      "description": "A data-policy exercise report does not match its schema (OS-08)."
+    },
+    {
+      "code": "no-release-successor-state",
+      "scope": "release-identity",
+      "description": "A no-release successor was requested for a round that is not aborted after reservation, or is already final (OS-07)."
+    },
+    {
+      "code": "unclassified-observation",
+      "scope": "release-identity",
+      "description": "An observation row's (observer, kind) pair has no #57 class (OS-06)."
+    },
+    {
+      "code": "authority-rotation-chain",
+      "scope": "ledger",
+      "description": "An authority rotation record does not continue the chain from the trusted anchor (sequence, old key or previous record), in the ledger or in a receipt (OS-17)."
+    },
+    {
+      "code": "backup-create",
+      "scope": "ledger",
+      "description": "The ledger backup file could not be created as a new 0600 file (OS-15)."
+    },
+    {
+      "code": "backup-exists",
+      "scope": "ledger",
+      "description": "The ledger backup destination already exists; backups never overwrite (OS-15)."
+    },
+    {
+      "code": "duplicate-submission",
+      "scope": "contribution",
+      "description": "A different contribution body was already admitted for this credential serial; only an exact retry is acknowledged (OS-12 idempotent admission)."
+    },
+    {
+      "code": "entity-contribution-quota",
+      "scope": "contribution",
+      "description": "The credential's entity already contributed in this round."
+    },
+    {
+      "code": "event-chain-broken",
+      "scope": "ledger",
+      "description": "A ledger event's hash or link to the previous event does not verify (OS-10 hash-chained events)."
+    },
+    {
+      "code": "parent-already-released",
+      "scope": "release",
+      "description": "Another release already consumed this parent state; the finish transaction is refused (OS-12)."
+    },
+    {
+      "code": "release-certificate-mismatch",
+      "scope": "release",
+      "description": "The released result differs from the authority-signed release certificate (OS-12)."
+    },
+    {
+      "code": "release-certificate-scope",
+      "scope": "release",
+      "description": "Release certificate version, authority or release identifier does not match its context and accepted root (OS-12)."
+    },
+    {
+      "code": "rotation-record-scope",
+      "scope": "keys",
+      "description": "An authority rotation record has an unknown version or does not change the key (OS-17)."
+    },
+    {
+      "code": "rotation-with-active-round",
+      "scope": "keys",
+      "description": "Authority rotation is refused while a round is open, frozen or observing (OS-17)."
+    },
+    {
+      "code": "run-session-equivocation",
+      "scope": "ledger",
+      "description": "The run session is already registered under a different manifest (OS-10)."
+    },
+    {
+      "code": "stale-writer-fenced",
+      "scope": "ledger",
+      "description": "A newer writer opened the ledger; this handle may no longer write (OS-12 writer-epoch fencing)."
+    },
+    {
+      "code": "unknown-ledger-schema",
+      "scope": "ledger",
+      "description": "The ledger schema is neither fzkml-ledger-v1 nor fzkml-ledger-v2; the ledger is not opened (OS-12)."
+    },
+    {
+      "code": "unknown-round",
+      "scope": "ledger",
+      "description": "The ledger holds no round for this context."
+    },
+    {
+      "code": "hex-encoding",
+      "scope": "encoding",
+      "description": "A hex string has odd length, exceeds its bound or contains a non-hex digit."
+    },
+    {
+      "code": "receipt-version",
+      "scope": "release",
+      "description": "Receipt or trust-anchor version is not fzkml-receipt-v1 / fzkml-anchors-v1 (OS-13)."
+    },
+    {
+      "code": "release-certificate-binding",
+      "scope": "release",
+      "description": "Receipt certificate profile, relation or key epoch differs from the verifier's trust anchors (OS-13)."
+    },
+    {
+      "code": "release-certificate-missing",
+      "scope": "release",
+      "description": "The ledger has a committed result for the context but no release certificate; no receipt is exported (OS-13)."
+    },
+    {
+      "code": "release-not-committed",
+      "scope": "release",
+      "description": "The round has no committed release; no receipt is exported (OS-13)."
+    },
+    {
+      "code": "release-permit-missing",
+      "scope": "release",
+      "description": "The released round has no stored permit; no receipt is exported (OS-13)."
+    },
+    {
+      "code": "wrong-verifying-key",
+      "scope": "release",
+      "description": "The receipt's verifying key or context proof key is not the trusted proof key (OS-13)."
+    },
+    {
+      "code": "receipt-encoding",
+      "scope": "release",
+      "description": "A receipt does not decode or lacks a required field, certificate fields included (fzkml-verify receipt, OS-13)."
+    },
+    {
+      "code": "trust-anchor-encoding",
+      "scope": "release",
+      "description": "The trust anchors file does not decode (fzkml-verify receipt, OS-13)."
+    },
+    {
+      "code": "receipt-chain-order",
+      "scope": "release",
+      "description": "Receipt 2's round and child sequence do not directly follow receipt 1's (fzkml-verify receipt --chain, OS-29)."
+    },
+    {
+      "code": "receipt-chain-parent",
+      "scope": "release",
+      "description": "Receipt 2's parent state is not receipt 1's released child, or its v2 context does not name receipt 1's release as parent_release (fzkml-verify receipt --chain, OS-29, OS-27)."
+    },
+    {
+      "code": "receipt-chain-predecessor",
+      "scope": "release",
+      "description": "Receipt 2's release certificate does not name release certificate 1 as its predecessor (fzkml-verify receipt --chain, OS-29)."
+    },
+    {
+      "code": "released-model-outside-parent-range",
+      "scope": "release",
+      "description": "The aggregate child model is outside [-32,32], so it could not be the next parent; finish aborts the reservation instead of releasing (DEC-7 option A, OS-27). The observation stays recorded."
+    },
+    {
+      "code": "untrusted-issuer",
+      "scope": "credential",
+      "description": "Enrollment or receipt context issuer is not the trusted issuer, or the issuer is retired (OS-17)."
+    },
+    {
+      "code": "recipient-store-create",
+      "scope": "recipient",
+      "description": "The durable recipient store could not be created as a new 0600 file (OS-14)."
+    },
+    {
+      "code": "recipient-store-key",
+      "scope": "recipient",
+      "description": "The durable recipient store was written under a different recipient key or slot; it is not opened (OS-14)."
+    },
+    {
+      "code": "recipient-store-metadata",
+      "scope": "recipient",
+      "description": "The durable recipient store's file metadata could not be read (OS-14)."
+    },
+    {
+      "code": "recipient-store-operation",
+      "scope": "recipient",
+      "description": "A durable recipient store database operation failed (OS-14)."
+    },
+    {
+      "code": "recipient-store-path",
+      "scope": "recipient",
+      "description": "The durable recipient store path is not a regular file (OS-14)."
+    },
+    {
+      "code": "recipient-store-permissions",
+      "scope": "recipient",
+      "description": "The durable recipient store is group- or world-accessible or has extra hard links (OS-14)."
+    },
+    {
+      "code": "packet-frame-encoding",
+      "scope": "recipient",
+      "description": "A sealed packet frame has the wrong length or magic (unencrypted OS-28 stand-in frame). Retired with the stand-in: no longer emitted since OS-28 (#216); sealed frames use the sealed-packet-* codes."
+    },
+    {
+      "code": "sealed-packet-format",
+      "scope": "recipient",
+      "description": "A sealed packet frame is empty or has another format byte, or its authenticated plaintext has another format byte (OS-28, specs/packet-encoding-v1.json)."
+    },
+    {
+      "code": "sealed-packet-size",
+      "scope": "recipient",
+      "description": "A sealed packet frame is longer than the 256-byte limit or not exactly 115 bytes; checked before any decryption (OS-28)."
+    },
+    {
+      "code": "sealed-packet-recipient",
+      "scope": "recipient",
+      "description": "A sealed packet frame names a recipient index outside 1..3 or other than the opener's, or the packet cannot be sealed to the given recipient key (OS-28)."
+    },
+    {
+      "code": "sealed-packet-authentication",
+      "scope": "recipient",
+      "description": "HPKE open failed: wrong recipient key, tampered encapsulated key, ciphertext or tag, or associated data (context id, serial, contribution body, recipient index) other than the sealed one (OS-28)."
+    },
+    {
+      "code": "sealed-packet-scalar-encoding",
+      "scope": "recipient",
+      "description": "An authenticated sealed packet carries a share or blind that is not a canonical BabyJubJub scalar (OS-28)."
+    },
+    {
+      "code": "checkpoint-signature",
+      "scope": "run-operations",
+      "description": "A ledger checkpoint signature does not verify, or it is not signed by the manifest authority (OS-15)."
+    },
+    {
+      "code": "enrollment-expired",
+      "scope": "credential",
+      "description": "A role enrollment is outside its wall-clock validity at the authority's clock (OS-11)."
+    },
+    {
+      "code": "enrollment-out-of-scope",
+      "scope": "credential",
+      "description": "A role enrollment names another run session, role or key (OS-11)."
+    },
+    {
+      "code": "forbidden-log-field",
+      "scope": "run-operations",
+      "description": "A role log line carries a field outside the log allowlist (OS-15)."
+    },
+    {
+      "code": "frame-encoding",
+      "scope": "run-transport",
+      "description": "A run transport frame is not a known message (OS-11)."
+    },
+    {
+      "code": "hello-required",
+      "scope": "run-transport",
+      "description": "The first frame on a role connection was not a valid hello (OS-11)."
+    },
+    {
+      "code": "hello-version",
+      "scope": "run-transport",
+      "description": "The hello version or operation is unknown (OS-11)."
+    },
+    {
+      "code": "manifest-context-mismatch",
+      "scope": "run-manifest",
+      "description": "The run manifest's session, proof_key, key_epoch or model identifiers differ from those of the context it embeds and signs (OS-10, OS-33)."
+    },
+    {
+      "code": "manifest-encoding",
+      "scope": "run-manifest",
+      "description": "The run manifest is not canonical JSON or exceeds 65,536 bytes (OS-10)."
+    },
+    {
+      "code": "manifest-version",
+      "scope": "run-manifest",
+      "description": "The run manifest version is not fzkml-run-manifest-v1 (OS-10)."
+    },
+    {
+      "code": "missing-release",
+      "scope": "run-operations",
+      "description": "The ledger lacks a release named by the signed checkpoint (OS-15)."
+    },
+    {
+      "code": "operator-role-key-reuse",
+      "scope": "run-manifest",
+      "description": "An operator or coordinator key equals a recipient, issuer or authority key, or is listed twice (OS-10)."
+    },
+    {
+      "code": "oversized-frame",
+      "scope": "run-transport",
+      "description": "A run transport frame is longer than 65,536 bytes (OS-11)."
+    },
+    {
+      "code": "packet-frame-at-coordinator",
+      "scope": "run-transport",
+      "description": "A client-to-recipient packet frame reached the coordinator endpoint; the coordinator never holds private payloads (OS-11, OS-28)."
+    },
+    {
+      "code": "profile-mismatch",
+      "scope": "run-transport",
+      "description": "The hello profile differs from the run manifest's profile (OS-11)."
+    },
+    {
+      "code": "publication-conflict",
+      "scope": "run-storage",
+      "description": "An outbox publication file already exists with different bytes (OS-12)."
+    },
+    {
+      "code": "retired-issuer",
+      "scope": "run-manifest",
+      "description": "The issuer key was retired by the run manifest (OS-17)."
+    },
+    {
+      "code": "role-key-reuse",
+      "scope": "credential",
+      "description": "A client credential key equals a recipient, issuer or authority key (OS-01 credential-time rule)."
+    },
+    {
+      "code": "role-unavailable",
+      "scope": "run-transport",
+      "description": "A role process did not answer on its socket, or answered with an unexpected frame (OS-11)."
+    },
+    {
+      "code": "run-mismatch",
+      "scope": "run-transport",
+      "description": "The hello run_id differs from the run manifest's run ID (OS-11)."
+    },
+    {
+      "code": "stale-ledger",
+      "scope": "run-operations",
+      "description": "The ledger is older than the latest signed checkpoint and is refused for writing (OS-15)."
+    },
+    {
+      "code": "unauthorized-operator",
+      "scope": "run-manifest",
+      "description": "The request is not signed by a key in the run manifest operator list, or that list is empty or longer than 8 (OS-10)."
+    },
+    {
+      "code": "unauthorized-reader",
+      "scope": "run-manifest",
+      "description": "Status was requested by a key that is neither an operator nor the client owning the submission (OS-10)."
+    },
+    {
+      "code": "unknown-role",
+      "scope": "run-transport",
+      "description": "The hello names a role outside the pilot-a1 roles (OS-11)."
+    },
+    {
+      "code": "unknown-role-key",
+      "scope": "run-transport",
+      "description": "The hello or request key is not the run manifest's key for that role (OS-11)."
+    },
+    {
+      "code": "unknown-run",
+      "scope": "run-manifest",
+      "description": "The ledger holds no run with this run ID (OS-10)."
+    },
+    {
+      "code": "unexpected-frame",
+      "scope": "run-transport",
+      "description": "A role received a frame type it does not accept from this peer (OS-11)."
+    },
+    {
+      "code": "role-spawn",
+      "scope": "demo",
+      "description": "The operator could not start a role process (OS-13 demo)."
+    },
+    {
+      "code": "role-timeout",
+      "scope": "demo",
+      "description": "A role process did not finish within the operator's bound (OS-13 demo)."
+    },
+    {
+      "code": "verifier-spawn",
+      "scope": "demo",
+      "description": "The fzkml-verify process could not be started (OS-13 demo)."
+    },
+    {
+      "code": "output-not-empty",
+      "scope": "demo",
+      "description": "The demo output directory exists and is not empty (OS-13 demo)."
+    },
+    {
+      "code": "unknown-mutation",
+      "scope": "demo",
+      "description": "Demo self-check: the receipt mutation name is unknown (OS-13 demo)."
+    },
+    {
+      "code": "client-failed",
+      "scope": "demo",
+      "description": "Demo self-check: a valid client was refused (OS-13 demo)."
+    },
+    {
+      "code": "coordinator-failed",
+      "scope": "demo",
+      "description": "Demo self-check: the coordinator did not release (OS-13 demo)."
+    },
+    {
+      "code": "receipt-rejected",
+      "scope": "demo",
+      "description": "Demo self-check: the verifier rejected the genuine receipt (OS-13 demo)."
+    },
+    {
+      "code": "mutation-accepted",
+      "scope": "demo",
+      "description": "Demo self-check: the verifier accepted a mutated receipt (OS-13 demo)."
+    },
+    {
+      "code": "refused-client-not-visible",
+      "scope": "demo",
+      "description": "Demo self-check: the refused client is not reported as rejected in status (OS-13 demo)."
+    },
+    {
+      "code": "unsupported-rounds",
+      "scope": "demo",
+      "description": "Demo option: rounds is 1, or 2 with variant A; there is no claim beyond two rounds (OS-29)."
+    },
+    {
+      "code": "chain-head-mismatch",
+      "scope": "demo",
+      "description": "Demo self-check: between or after rounds the ledger head, status or round-2 parent is not the previous round's released child (OS-29)."
+    },
+    {
+      "code": "chain-rejected",
+      "scope": "demo",
+      "description": "Demo self-check: the verifier rejected the genuine two-receipt chain (OS-29)."
+    },
+    {
+      "code": "variant-b-disclosed",
+      "scope": "demo",
+      "description": "Demo self-check: variant B disclosed or released (OS-13 demo)."
+    },
+    {
+      "code": "recipient-encryption-key",
+      "scope": "run-manifest",
+      "description": "A recipient's HPKE public key in the run manifest is not certified by that recipient's Ed25519 key in context.recipients, repeats another recipient's key, or differs from the recipient's own encryption key file (OS-28)."
+    },
+    {
+      "code": "unknown-code",
+      "scope": "run-transport",
+      "description": "A peer answered with a code that is not in this registry or the Rust sources; the peer text is not echoed (OS-11)."
+    },
+    {
+      "code": "socket-directory",
+      "scope": "run-transport",
+      "description": "The role socket directory is missing, a symbolic link, not a directory, or not mode 0700 (OS-11)."
+    },
+    {
+      "code": "socket-bind",
+      "scope": "run-transport",
+      "description": "A role socket could not be bound or set non-blocking (OS-11)."
+    },
+    {
+      "code": "client-index",
+      "scope": "demo",
+      "description": "The client index is outside 1..=3 (OS-11 client role)."
+    },
+    {
+      "code": "enrollment-validity",
+      "scope": "credential",
+      "description": "The enrollment validity window overflows the clock range (OS-11)."
+    },
+    {
+      "code": "key-file-mismatch",
+      "scope": "run-storage",
+      "description": "A role key file's public key or key ID does not match its private key (OS-17, OS-28)."
+    },
+    {
+      "code": "private-file-metadata",
+      "scope": "run-storage",
+      "description": "A private file (key, recipient store) cannot be inspected (OS-17)."
+    },
+    {
+      "code": "private-file-path",
+      "scope": "run-storage",
+      "description": "A private file is not a regular file or is a symbolic link (OS-17)."
+    },
+    {
+      "code": "private-file-permissions",
+      "scope": "run-storage",
+      "description": "A private file is readable or writable by group or others, or has more than one hard link (OS-17)."
+    },
+    {
+      "code": "private-file-size",
+      "scope": "run-storage",
+      "description": "A private file is larger than 4 MiB (OS-17)."
+    },
+    {
+      "code": "private-file-read",
+      "scope": "run-storage",
+      "description": "A private file could not be read (OS-17)."
+    },
+    {
+      "code": "private-file-create",
+      "scope": "run-storage",
+      "description": "A private file could not be created exclusively with mode 0600 (OS-17)."
+    },
+    {
+      "code": "private-file-write",
+      "scope": "run-storage",
+      "description": "A private file could not be written and synced (OS-17)."
+    },
+    {
+      "code": "publication-write",
+      "scope": "run-storage",
+      "description": "An outbox publication file or its directory could not be written, synced or renamed (OS-12)."
+    },
+    {
+      "code": "restore-write",
+      "scope": "run-operations",
+      "description": "The replaced ledger could not be moved aside during restore (OS-15)."
+    },
+    {
+      "code": "checkpoint-read",
+      "scope": "run-operations",
+      "description": "The ledger checkpoint file could not be read (OS-15)."
+    },
+    {
+      "code": "checkpoint-encoding",
+      "scope": "run-operations",
+      "description": "The ledger checkpoint file does not encode or decode as fzkml-checkpoint-v1 (OS-15)."
+    },
+    {
+      "code": "log-read",
+      "scope": "run-operations",
+      "description": "A role log file could not be read for the log allowlist check (OS-15)."
+    },
+    {
+      "code": "setup-read",
+      "scope": "run-storage",
+      "description": "A setup, key or role output file or directory could not be read (OS-11, OS-13)."
+    },
+    {
+      "code": "setup-write",
+      "scope": "run-storage",
+      "description": "A setup or demo directory or control file could not be created with the required mode (OS-11, OS-13)."
+    }
+  ]
+}
