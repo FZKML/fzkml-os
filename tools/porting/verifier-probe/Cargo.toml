@@ -1,0 +1,26 @@
+# KOS-013 probe: the upstream verifier's dependencies, configured as a no_std +
+# alloc port would configure them, at the versions FZKML/fzkml locks at the pin.
+# Not a workspace member and not linked into anything: tools/porting/
+# verifier-matrix.sh copies it to a temporary directory, seeds it with
+# upstream's Cargo.lock and builds it there. See docs/porting/verifier-matrix.md.
+[package]
+name = "fzkml-verifier-probe"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+ark-bn254 = { version = "=0.5.0", default-features = false, features = ["curve"] }
+ark-ec = { version = "=0.5.0", default-features = false }
+ark-ed-on-bn254 = { version = "=0.5.0", default-features = false }
+ark-ff = { version = "=0.5.0", default-features = false }
+ark-groth16 = { version = "=0.5.0", default-features = false }
+ark-serialize = { version = "=0.5.0", default-features = false }
+ed25519-dalek = { version = "=2.2.0", default-features = false }
+serde = { version = "=1.0.228", default-features = false, features = ["alloc", "derive"] }
+serde_json = { version = "=1.0.145", default-features = false, features = ["alloc"] }
+sha2 = { version = "=0.10.8", default-features = false, features = ["force-soft"] }
+
+# Its own workspace, so the OS workspace neither builds nor resolves it.
+[workspace]
