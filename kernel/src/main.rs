@@ -25,10 +25,15 @@
 #![no_main]
 
 mod arch;
+mod cpu;
+mod exceptions;
 mod fb;
 mod font;
 #[cfg(feature = "qemu-test")]
 mod ktest;
+// Only the in-kernel tests edit page tables so far.
+#[cfg(feature = "qemu-test")]
+mod paging;
 mod serial;
 
 use core::panic::PanicInfo;
@@ -58,6 +63,7 @@ const EXIT_FAIL: u8 = 0x11;
 #[unsafe(no_mangle)]
 pub extern "sysv64" fn _start(boot_info: *const u8) -> ! {
     serial::init();
+    cpu::init();
     kprintln!();
     kprintln!("FZKML kernel {VERSION} (source {SOURCE_REV})");
 
@@ -237,6 +243,15 @@ fn report(info: &BootInfo<'_>) {
     if let Some((w, h)) = fb::size() {
         kprintln!("framebuffer: {w}x{h} console");
     }
+    let f = cpu::features();
+    let on = |b: bool| if b { "on" } else { "off" };
+    kprintln!(
+        "cpu: nx {} wp {} smep {} smap {}",
+        on(f.nx),
+        on(f.wp),
+        on(f.smep),
+        on(f.smap)
+    );
     kprintln!("cmdline: {:?}", info.cmdline());
 }
 

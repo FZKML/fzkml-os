@@ -13,8 +13,9 @@
 #    under Miri, run natively in step 1.
 # 3. The in-kernel test suite (kernel/src/ktest.rs) on both boot paths:
 #    one disk image with both loaders, booted under OVMF and SeaBIOS.
-#    Tests that must panic run in boots of their own, and one boot runs a
-#    test that fails on purpose: it must fail and name the test.
+#    Tests that must panic or fault run in boots of their own, and one
+#    boot runs a test that fails on purpose: it must fail and name the
+#    test.
 #
 # Evidence records and serial logs go to OUT_DIR. The script fails if any
 # case differs from its expectation or a record fails validation.
@@ -59,6 +60,8 @@ printf 'fzkml test initramfs\n' > "$work/initrd.img"
 images=(
   "suite|fzkml.test=ktest"
   "should-panic|fzkml.ktest=selftest.should-panic"
+  "double-fault|fzkml.ktest=cpu.stack-overflow-double-fault"
+  "read-only|fzkml.ktest=cpu.write-read-only-faults"
   "selftest-fail|fzkml.ktest=selftest.fail"
 )
 for i in "${images[@]}"; do
@@ -77,6 +80,8 @@ for fw in ovmf seabios; do
   cases+=(
     "$fw-ktest-suite|pass| passed, 0 failed|suite"
     "$fw-ktest-should-panic|pass|fzkml-test: ktest.selftest.should-panic pass|should-panic"
+    "$fw-ktest-double-fault|pass|fzkml-test: ktest.cpu.stack-overflow-double-fault pass|double-fault"
+    "$fw-ktest-read-only|pass|fzkml-test: ktest.cpu.write-read-only-faults pass|read-only"
     "$fw-ktest-selftest-fail|fail|fzkml-test: ktest.selftest.fail fail|selftest-fail"
   )
 done

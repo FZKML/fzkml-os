@@ -33,8 +33,7 @@ pub(crate) enum Expect {
     Pass,
     /// Panic.
     Panic,
-    /// Raise this CPU exception (KOS-204 reports it through [`on_fault`]).
-    #[allow(dead_code)] // the first such tests come with KOS-204
+    /// Raise this CPU exception (reported through [`on_fault`]).
     Fault(u8),
 }
 
@@ -75,6 +74,30 @@ pub(crate) static TESTS: &[Test] = &[
         expect: Expect::Pass,
         suite: true,
         run: pit_wait,
+    },
+    Test {
+        name: "cpu.breakpoint-returns",
+        expect: Expect::Pass,
+        suite: true,
+        run: breakpoint_returns,
+    },
+    Test {
+        name: "cpu.protection-features",
+        expect: Expect::Pass,
+        suite: true,
+        run: protection_features,
+    },
+    Test {
+        name: "cpu.stack-overflow-double-fault",
+        expect: Expect::Fault(8),
+        suite: false,
+        run: stack_overflow_double_fault,
+    },
+    Test {
+        name: "cpu.write-read-only-faults",
+        expect: Expect::Fault(14),
+        suite: false,
+        run: write_read_only_faults,
     },
     Test {
         name: "selftest.should-panic",
@@ -176,14 +199,20 @@ pub(crate) fn on_panic(message: &dyn core::fmt::Display) {
     arch::exit_qemu(EXIT_FAIL)
 }
 
-/// For the exception handlers (KOS-204): if a test is running, report
-/// exception `vector` and end the run. Returns if no test is running.
-#[allow(dead_code)] // called by the KOS-204 exception handlers
-pub(crate) fn on_fault(vector: u8) {
+/// Called by the exception handler: if a test is running, report exception
+/// `vector` and end the run. The expected vector passes unless the handler
+/// found a `problem` with how it was delivered (such as the wrong stack).
+/// Returns if no test is running.
+pub(crate) fn on_fault(vector: u8, problem: Option<&'static str>) {
     let i = CURRENT.swap(NONE, Ordering::SeqCst);
     let Some(t) = TESTS.get(i) else {
         return;
     };
+    if let Some(why) = problem {
+        kprintln!("ktest: {} raised vector {vector}, but {why}", t.name);
+        kprintln!("fzkml-test: ktest.{} fail", t.name);
+        arch::exit_qemu(EXIT_FAIL)
+    }
     if t.expect == Expect::Fault(vector) {
         kprintln!("ktest: {} raised vector {vector} as expected", t.name);
         kprintln!("fzkml-test: ktest.{} pass", t.name);
@@ -279,4 +308,90 @@ fn selftest_should_panic(_: &BootInfo<'_>) -> Result<(), &'static str> {
 
 fn selftest_fail(_: &BootInfo<'_>) -> Result<(), &'static str> {
     Err("fails on purpose, to show a failing test turns the run red")
+}
+
+/// `int3` reaches the breakpoint handler, which returns here.
+#[allow(unsafe_code)]
+fn breakpoint_returns(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    let before = crate::exceptions::BREAKPOINTS.load(Ordering::SeqCst);
+    // SAFETY: the IDT's #BP gate leads to a handler that returns with all
+    // registers restored.
+    unsafe { core::arch::asm!("int3") };
+    let after = crate::exceptions::BREAKPOINTS.load(Ordering::SeqCst);
+    check(after == before + 1, "breakpoint handler did not run once")
+}
+
+/// NX and write-protect are on, as ADR 0003 requires of the loader.
+fn protection_features(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    let f = crate::cpu::features();
+    check(f.nx, "EFER.NXE is off")?;
+    check(f.wp, "CR0.WP is off")
+}
+
+/// A 16 KiB stack with an unmapped guard page below it, for the overflow
+/// test. In the kernel image's `.bss`, which the loader maps with 4 KiB
+/// pages.
+#[repr(C, align(4096))]
+struct GuardedStack {
+    guard: [core::sync::atomic::AtomicU64; 512],
+    stack: [core::sync::atomic::AtomicU64; 2048],
+}
+
+static OVERFLOW_STACK: GuardedStack = GuardedStack {
+    guard: [const { core::sync::atomic::AtomicU64::new(0) }; 512],
+    stack: [const { core::sync::atomic::AtomicU64::new(0) }; 2048],
+};
+
+/// Unbounded recursion on [`OVERFLOW_STACK`]: the push that reaches the
+/// guard page faults, the page-fault frame cannot be pushed either, and
+/// the CPU raises a double fault, which runs on IST1.
+#[allow(unsafe_code)]
+fn stack_overflow_double_fault(info: &BootInfo<'_>) -> Result<(), &'static str> {
+    let guard = &raw const OVERFLOW_STACK.guard as u64;
+    let top = &raw const OVERFLOW_STACK.stack as u64 + 2048 * 8;
+    check(
+        crate::paging::unmap_4k(info, guard),
+        "guard page is not mapped by a 4 KiB page",
+    )?;
+    // SAFETY: switches to the test stack, whose guard page is now
+    // unmapped, and recurses until it overflows. Nothing returns: the
+    // double-fault handler ends the run.
+    unsafe {
+        core::arch::asm!(
+            "mov rsp, {top}",
+            "call {f}",
+            "ud2",
+            top = in(reg) top,
+            f = sym overflow,
+            options(noreturn),
+        )
+    }
+}
+
+extern "sysv64" fn overflow() -> ! {
+    let n = recurse(0);
+    panic!("recursion returned {n}");
+}
+
+#[allow(unconditional_recursion)]
+#[inline(never)]
+fn recurse(depth: u64) -> u64 {
+    let pad = [depth; 16];
+    core::hint::black_box(&pad);
+    recurse(depth + 1).wrapping_add(pad[1])
+}
+
+/// Read-only data in the kernel image (`.rodata`, mapped without
+/// WRITABLE).
+static READ_ONLY: u64 = 0x5A5A;
+
+/// A write to a read-only page faults with CR0.WP set.
+#[allow(unsafe_code)]
+fn write_read_only_faults(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    let p = (&raw const READ_ONLY).cast_mut();
+    // SAFETY: the write is meant to fault: `READ_ONLY` is in a read-only
+    // page and CR0.WP is set, so it never completes, and the page-fault
+    // handler ends the run. If it did complete, the test reports failure.
+    unsafe { p.write_volatile(1) };
+    Err("the write to a read-only page did not fault")
 }
