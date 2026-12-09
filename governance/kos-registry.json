@@ -1,0 +1,504 @@
+{
+  "schema_version": 1,
+  "repository": "FZKML/fzkml-os",
+  "prefix": "KOS",
+  "id_pattern": "^KOS-[0-9]{3}$",
+  "upstream": {
+    "repository": "FZKML/fzkml",
+    "coordination": {
+      "plan_id": "OS-26",
+      "charter_issue": 214,
+      "tracking_issue": 234,
+      "note": "The hosted runtime and the OS-01...OS-36 plan stay upstream under OS-26. This repository consumes upstream at a pinned commit and files nothing under upstream's IDs."
+    },
+    "reserved_prefixes": [
+      "CI",
+      "FZK-R",
+      "GOV",
+      "LANG",
+      "OS"
+    ],
+    "reserved_ids": [
+      "OS-01",
+      "OS-02",
+      "OS-03",
+      "OS-04",
+      "OS-05",
+      "OS-06",
+      "OS-07",
+      "OS-08",
+      "OS-09",
+      "OS-10",
+      "OS-11",
+      "OS-12",
+      "OS-13",
+      "OS-14",
+      "OS-15",
+      "OS-16",
+      "OS-17",
+      "OS-18",
+      "OS-19",
+      "OS-20",
+      "OS-21",
+      "OS-22",
+      "OS-23",
+      "OS-24",
+      "OS-25",
+      "OS-26",
+      "OS-27",
+      "OS-28",
+      "OS-29",
+      "OS-30",
+      "OS-31",
+      "OS-32",
+      "OS-33",
+      "OS-34",
+      "OS-35",
+      "OS-36"
+    ],
+    "snapshot": "2026-12-08: prefixes seen in the titles of all 154 FZKML/fzkml issues (GitHub search); OS-01...OS-36 from the OS-26 tracking issue #234"
+  },
+  "retired": [],
+  "entries": [
+    {
+      "id": "KOS-000",
+      "issue": 1
+    },
+    {
+      "id": "KOS-001",
+      "issue": 2
+    },
+    {
+      "id": "KOS-002",
+      "issue": 3
+    },
+    {
+      "id": "KOS-003",
+      "issue": 4
+    },
+    {
+      "id": "KOS-004",
+      "issue": 5
+    },
+    {
+      "id": "KOS-005",
+      "issue": 6
+    },
+    {
+      "id": "KOS-006",
+      "issue": 7
+    },
+    {
+      "id": "KOS-007",
+      "issue": 8
+    },
+    {
+      "id": "KOS-008",
+      "issue": 9
+    },
+    {
+      "id": "KOS-009",
+      "issue": 10
+    },
+    {
+      "id": "KOS-010",
+      "issue": 11
+    },
+    {
+      "id": "KOS-011",
+      "issue": 12
+    },
+    {
+      "id": "KOS-012",
+      "issue": 13
+    },
+    {
+      "id": "KOS-013",
+      "issue": 14
+    },
+    {
+      "id": "KOS-014",
+      "issue": 15
+    },
+    {
+      "id": "KOS-015",
+      "issue": 16
+    },
+    {
+      "id": "KOS-100",
+      "issue": 17
+    },
+    {
+      "id": "KOS-101",
+      "issue": 18
+    },
+    {
+      "id": "KOS-102",
+      "issue": 19
+    },
+    {
+      "id": "KOS-103",
+      "issue": 20
+    },
+    {
+      "id": "KOS-104",
+      "issue": 21
+    },
+    {
+      "id": "KOS-105",
+      "issue": 22
+    },
+    {
+      "id": "KOS-106",
+      "issue": 23
+    },
+    {
+      "id": "KOS-107",
+      "issue": 24
+    },
+    {
+      "id": "KOS-108",
+      "issue": 25
+    },
+    {
+      "id": "KOS-109",
+      "issue": 26
+    },
+    {
+      "id": "KOS-110",
+      "issue": 27
+    },
+    {
+      "id": "KOS-111",
+      "issue": 28
+    },
+    {
+      "id": "KOS-112",
+      "issue": 29
+    },
+    {
+      "id": "KOS-113",
+      "issue": 30
+    },
+    {
+      "id": "KOS-200",
+      "issue": 31
+    },
+    {
+      "id": "KOS-201",
+      "issue": 32
+    },
+    {
+      "id": "KOS-202",
+      "issue": 33
+    },
+    {
+      "id": "KOS-203",
+      "issue": 34
+    },
+    {
+      "id": "KOS-204",
+      "issue": 35
+    },
+    {
+      "id": "KOS-205",
+      "issue": 36
+    },
+    {
+      "id": "KOS-206",
+      "issue": 37
+    },
+    {
+      "id": "KOS-207",
+      "issue": 38
+    },
+    {
+      "id": "KOS-208",
+      "issue": 39
+    },
+    {
+      "id": "KOS-209",
+      "issue": 40
+    },
+    {
+      "id": "KOS-210",
+      "issue": 41
+    },
+    {
+      "id": "KOS-211",
+      "issue": 42
+    },
+    {
+      "id": "KOS-300",
+      "issue": 43
+    },
+    {
+      "id": "KOS-301",
+      "issue": 44
+    },
+    {
+      "id": "KOS-302",
+      "issue": 45
+    },
+    {
+      "id": "KOS-303",
+      "issue": 46
+    },
+    {
+      "id": "KOS-304",
+      "issue": 47
+    },
+    {
+      "id": "KOS-305",
+      "issue": 48
+    },
+    {
+      "id": "KOS-306",
+      "issue": 49
+    },
+    {
+      "id": "KOS-307",
+      "issue": 50
+    },
+    {
+      "id": "KOS-308",
+      "issue": 51
+    },
+    {
+      "id": "KOS-309",
+      "issue": 52
+    },
+    {
+      "id": "KOS-310",
+      "issue": 53
+    },
+    {
+      "id": "KOS-311",
+      "issue": 54
+    },
+    {
+      "id": "KOS-312",
+      "issue": 55
+    },
+    {
+      "id": "KOS-313",
+      "issue": 56
+    },
+    {
+      "id": "KOS-314",
+      "issue": 57
+    },
+    {
+      "id": "KOS-315",
+      "issue": 58
+    },
+    {
+      "id": "KOS-316",
+      "issue": 59
+    },
+    {
+      "id": "KOS-317",
+      "issue": 60
+    },
+    {
+      "id": "KOS-318",
+      "issue": 61
+    },
+    {
+      "id": "KOS-400",
+      "issue": 62
+    },
+    {
+      "id": "KOS-401",
+      "issue": 63
+    },
+    {
+      "id": "KOS-402",
+      "issue": 64
+    },
+    {
+      "id": "KOS-403",
+      "issue": 65
+    },
+    {
+      "id": "KOS-404",
+      "issue": 66
+    },
+    {
+      "id": "KOS-405",
+      "issue": 67
+    },
+    {
+      "id": "KOS-406",
+      "issue": 68
+    },
+    {
+      "id": "KOS-407",
+      "issue": 69
+    },
+    {
+      "id": "KOS-408",
+      "issue": 70
+    },
+    {
+      "id": "KOS-409",
+      "issue": 71
+    },
+    {
+      "id": "KOS-410",
+      "issue": 72
+    },
+    {
+      "id": "KOS-411",
+      "issue": 73
+    },
+    {
+      "id": "KOS-412",
+      "issue": 74
+    },
+    {
+      "id": "KOS-500",
+      "issue": 75
+    },
+    {
+      "id": "KOS-501",
+      "issue": 76
+    },
+    {
+      "id": "KOS-502",
+      "issue": 77
+    },
+    {
+      "id": "KOS-503",
+      "issue": 78
+    },
+    {
+      "id": "KOS-504",
+      "issue": 79
+    },
+    {
+      "id": "KOS-505",
+      "issue": 80
+    },
+    {
+      "id": "KOS-506",
+      "issue": 81
+    },
+    {
+      "id": "KOS-507",
+      "issue": 82
+    },
+    {
+      "id": "KOS-508",
+      "issue": 83
+    },
+    {
+      "id": "KOS-509",
+      "issue": 84
+    },
+    {
+      "id": "KOS-510",
+      "issue": 85
+    },
+    {
+      "id": "KOS-511",
+      "issue": 86
+    },
+    {
+      "id": "KOS-512",
+      "issue": 87
+    },
+    {
+      "id": "KOS-600",
+      "issue": 88
+    },
+    {
+      "id": "KOS-601",
+      "issue": 89
+    },
+    {
+      "id": "KOS-602",
+      "issue": 90
+    },
+    {
+      "id": "KOS-603",
+      "issue": 91
+    },
+    {
+      "id": "KOS-604",
+      "issue": 92
+    },
+    {
+      "id": "KOS-605",
+      "issue": 93
+    },
+    {
+      "id": "KOS-606",
+      "issue": 94
+    },
+    {
+      "id": "KOS-607",
+      "issue": 95
+    },
+    {
+      "id": "KOS-700",
+      "issue": 96
+    },
+    {
+      "id": "KOS-701",
+      "issue": 97
+    },
+    {
+      "id": "KOS-702",
+      "issue": 98
+    },
+    {
+      "id": "KOS-703",
+      "issue": 99
+    },
+    {
+      "id": "KOS-704",
+      "issue": 100
+    },
+    {
+      "id": "KOS-705",
+      "issue": 101
+    },
+    {
+      "id": "KOS-706",
+      "issue": 102
+    },
+    {
+      "id": "KOS-707",
+      "issue": 103
+    },
+    {
+      "id": "KOS-708",
+      "issue": 104
+    },
+    {
+      "id": "KOS-709",
+      "issue": 105
+    },
+    {
+      "id": "KOS-710",
+      "issue": 106
+    },
+    {
+      "id": "KOS-711",
+      "issue": 107
+    },
+    {
+      "id": "KOS-712",
+      "issue": 108
+    },
+    {
+      "id": "KOS-713",
+      "issue": 109
+    },
+    {
+      "id": "KOS-714",
+      "issue": 110
+    }
+  ]
+}
