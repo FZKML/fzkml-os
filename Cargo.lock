@@ -228,6 +228,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "fzkml-memory"
+version = "0.0.0"
+dependencies = [
+ "fzkml-boot-info",
+]
+
+[[package]]
 name = "fzkml-mkimage"
 version = "0.1.0"
 dependencies = [

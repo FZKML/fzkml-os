@@ -23,6 +23,11 @@ role = "guest"
 target = "x86_64-unknown-none"
 
 [[workspace]]
+name = "fzkml-memory"
+role = "guest"
+target = "x86_64-unknown-none"
+
+[[workspace]]
 name = "fzkml-elf"
 role = "guest"
 target = "x86_64-unknown-none"
