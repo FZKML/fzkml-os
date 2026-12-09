@@ -21,6 +21,16 @@ The physical drivers, KOS-405 ([#67](https://github.com/FZKML/fzkml-os/issues/67
 and KOS-503 ([#78](https://github.com/FZKML/fzkml-os/issues/78)), cannot be
 scoped either. QEMU work continues regardless.
 
+## Test matrix
+
+[`test-matrix.md`](test-matrix.md) lists the mandatory boot tests (rows)
+against support tiers T0 (QEMU Q35 with OVMF or SeaBIOS), T1 (the reference
+board) and T2 (other machines listed here), with the performance measurement
+plan. It is generated from the evidence records under `evidence/` by
+`tools/matrix/test_matrix.py`, using the definition in
+[`test-matrix.json`](test-matrix.json); the `test-matrix` workflow fails if
+the committed file differs. A cell cannot be marked pass by hand (KOS-015).
+
 ## Selection criteria
 
 **Must** criteria rule a board out. **Should** criteria decide between boards
