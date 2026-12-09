@@ -5,6 +5,7 @@ Shared libraries. Most are `no_std`; each says whether it needs `alloc`.
 | Crate | Issue | `no_std` | `alloc` | Unsafe |
 |---|---|---|---|---|
 | [`fzkml-sync`](fzkml-sync) | KOS-208 | yes | no | yes (allow-listed) |
+| [`fzkml-paging`](fzkml-paging) | KOS-205 | yes | no | no |
 
 Planned: `fzkml-boot-info` (KOS-101), `fzkml-elf` (KOS-102), `fzkml-acpi` (KOS-206), `fzkml-memory` (KOS-203), `fzkml-allocator` (KOS-207), `fzkml-abi` (KOS-304), `fzkml-runtime` (KOS-309), `fzkml-hal` (KOS-401).
 

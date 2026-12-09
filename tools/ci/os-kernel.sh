@@ -42,6 +42,7 @@ MIRIFLAGS="-Zmiri-disable-isolation" cargo "+$nightly" miri test --locked \
   -p fzkml-boot-info --lib --test vectors
 MIRIFLAGS="-Zmiri-disable-isolation" cargo "+$nightly" miri test --locked \
   -p fzkml-elf --test corpus
+cargo "+$nightly" miri test --locked -p fzkml-paging --test model -- --skip random_operations
 MIRIFLAGS="-Zmiri-disable-isolation" cargo "+$nightly" miri test --locked -p fzkml-acpi --lib --test tables -- --skip fuzz_target
 
 step "build the kernel, both loaders and the test images"
@@ -66,6 +67,9 @@ images=(
   "double-fault|fzkml.ktest=cpu.stack-overflow-double-fault"
   "read-only|fzkml.ktest=cpu.write-read-only-faults"
   "backtrace|fzkml.ktest=diag.nested-fault-backtrace"
+  "guard-page|fzkml.ktest=vm.guard-page-faults"
+  "write-text|fzkml.ktest=vm.write-text-faults"
+  "exec-data|fzkml.ktest=vm.exec-data-faults"
   "selftest-fail|fzkml.ktest=selftest.fail"
 )
 for i in "${images[@]}"; do
@@ -87,6 +91,9 @@ for fw in ovmf seabios; do
     "$fw-ktest-double-fault|pass|fzkml-test: ktest.cpu.stack-overflow-double-fault pass|double-fault"
     "$fw-ktest-read-only|pass|fzkml-test: ktest.cpu.write-read-only-faults pass|read-only"
     "$fw-ktest-backtrace|pass|fzkml-test: ktest.diag.nested-fault-backtrace pass|backtrace"
+    "$fw-ktest-guard-page|pass|fzkml-test: ktest.vm.guard-page-faults pass|guard-page"
+    "$fw-ktest-write-text|pass|fzkml-test: ktest.vm.write-text-faults pass|write-text"
+    "$fw-ktest-exec-data|pass|fzkml-test: ktest.vm.exec-data-faults pass|exec-data"
     "$fw-ktest-selftest-fail|fail|fzkml-test: ktest.selftest.fail fail|selftest-fail"
   )
 done

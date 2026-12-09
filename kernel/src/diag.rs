@@ -103,6 +103,7 @@ fn read_u64(addr: u64) -> u64 {
 
 /// The current frame pointer.
 #[allow(unsafe_code)]
+#[cfg_attr(not(target_os = "none"), allow(dead_code))]
 pub(crate) fn current_rbp() -> u64 {
     let rbp: u64;
     // SAFETY: reads RBP; no memory access.

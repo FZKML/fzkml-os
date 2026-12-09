@@ -87,6 +87,8 @@ fzkml-kernel	kernel/src/fb.rs	TABLES	static-mut	abb9c954dbed
 fzkml-kernel	kernel/src/fb.rs	fill	unsafe-block	fa876e86a0d2
 fzkml-kernel	kernel/src/fb.rs	map_window	unsafe-block	163438ec4a29
 fzkml-kernel	kernel/src/fb.rs	map_window	unsafe-block	5619e135683a
+fzkml-kernel	kernel/src/frames.rs	alloc_zeroed	unsafe-block	102a7f429415
+fzkml-kernel	kernel/src/frames.rs	init	unsafe-block	a140028de1f4
 fzkml-kernel	kernel/src/irq.rs	disable	asm	735b0978f5d0
 fzkml-kernel	kernel/src/irq.rs	disable	unsafe-block	6a86f6750a2d
 fzkml-kernel	kernel/src/irq.rs	enable	asm	ae20fd48725f
@@ -96,17 +98,27 @@ fzkml-kernel	kernel/src/irq.rs	wait	unsafe-block	ff496c0a0e7e
 fzkml-kernel	kernel/src/ktest.rs	breakpoint_returns	asm	6ecfff9a5576
 fzkml-kernel	kernel/src/ktest.rs	breakpoint_returns	unsafe-block	8d2741128cfc
 fzkml-kernel	kernel/src/ktest.rs	diag_inner	unsafe-block	c6b2bab3d930
-fzkml-kernel	kernel/src/ktest.rs	stack_overflow_double_fault	asm	95b42f390cd5
-fzkml-kernel	kernel/src/ktest.rs	stack_overflow_double_fault	unsafe-block	6860e4d4e2e8
+fzkml-kernel	kernel/src/ktest.rs	vm_exec_data_faults	unsafe-block	3f4ee0b6692a
+fzkml-kernel	kernel/src/ktest.rs	vm_guard_page_faults	unsafe-block	131572c2106d
+fzkml-kernel	kernel/src/ktest.rs	vm_map_unmap_round_trip	unsafe-block	e774bae3880a
+fzkml-kernel	kernel/src/ktest.rs	vm_map_unmap_round_trip	unsafe-block	f3fa9141f6db
+fzkml-kernel	kernel/src/ktest.rs	vm_write_text_faults	unsafe-block	448a1be17001
 fzkml-kernel	kernel/src/ktest.rs	write_read_only_faults	unsafe-block	131572c2106d
 fzkml-kernel	kernel/src/main.rs	_start	unsafe-attr:no_mangle	887bfbd86fa5
 fzkml-kernel	kernel/src/main.rs	boot_info_bytes	unsafe-block	7cfe4a60d892
 fzkml-kernel	kernel/src/main.rs	boot_info_bytes	unsafe-block	f55f9e7b3521
-fzkml-kernel	kernel/src/paging.rs	read	unsafe-block	d11caf473072
-fzkml-kernel	kernel/src/paging.rs	unmap_4k	asm	f02d879e876a
-fzkml-kernel	kernel/src/paging.rs	unmap_4k	unsafe-block	c43413755a9f
-fzkml-kernel	kernel/src/paging.rs	unmap_4k	unsafe-block	dbba24acc0af
 fzkml-kernel	kernel/src/platform.rs	<impl PhysMemory for Firmware<'_>>::read	unsafe-block	0a359fd3bb01
+fzkml-kernel	kernel/src/stack.rs	run_on	asm	c0e38c88b42b
+fzkml-kernel	kernel/src/stack.rs	run_on	unsafe-block	2dd2ea60227c
+fzkml-kernel	kernel/src/vm.rs	<extern>	extern-block	ab4526650ced
+fzkml-kernel	kernel/src/vm.rs	<impl TableMemory for KernelTables>::read	unsafe-block	ba3ea051bf3a
+fzkml-kernel	kernel/src/vm.rs	<impl TableMemory for KernelTables>::write	unsafe-block	b40c6799210d
+fzkml-kernel	kernel/src/vm.rs	invlpg	asm	7e552a37d263
+fzkml-kernel	kernel/src/vm.rs	invlpg	unsafe-block	fc22bc7b9306
+fzkml-kernel	kernel/src/vm.rs	set_pat_and_load	asm	c44213328407
+fzkml-kernel	kernel/src/vm.rs	set_pat_and_load	asm	e7c1d62afbf3
+fzkml-kernel	kernel/src/vm.rs	set_pat_and_load	unsafe-block	36b31e6b8403
+fzkml-kernel	kernel/src/vm.rs	set_pat_and_load	unsafe-block	904baa970989
 fzkml-sync	crates/fzkml-sync/src/interrupts.rs	arch::disable	asm	29c2f8dac96f
 fzkml-sync	crates/fzkml-sync/src/interrupts.rs	arch::disable	unsafe-block	8be129a32f69
 fzkml-sync	crates/fzkml-sync/src/interrupts.rs	arch::enable	asm	9f80e66c06db

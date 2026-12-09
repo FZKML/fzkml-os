@@ -121,10 +121,6 @@ fn find_tables(info: &BootInfo<'_>) -> Result<(ApicInfo, Option<u64>), Error> {
 /// carries on with polled I/O and no clock, and the tests that need these
 /// fail.
 pub(crate) fn init(info: &BootInfo<'_>) {
-    if let Err(e) = devmap::init(info) {
-        kprintln!("FZKML-KERNEL-ERROR device-window: {e}");
-        return;
-    }
     let (madt, hpet) = match find_tables(info) {
         Ok(t) => t,
         Err(e) => {

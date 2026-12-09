@@ -75,11 +75,34 @@ pub(crate) fn features() -> Features {
     }
 }
 
+/// IST stacks moved to guarded kernel stacks (KOS-205): start and end of
+/// each, or zero while the static boot-time stack is in use.
+static IST_MOVED: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
+
 /// The IST stack `ist` (1-based) as an address range.
 pub(crate) fn ist_stack(ist: u8) -> core::ops::Range<u64> {
-    let s = &IST_STACKS[usize::from(ist) - 1];
+    let i = usize::from(ist) - 1;
+    let (start, end) = (
+        IST_MOVED[2 * i].load(Relaxed),
+        IST_MOVED[2 * i + 1].load(Relaxed),
+    );
+    if end != 0 {
+        return start..end;
+    }
+    let s = &IST_STACKS[i];
     let start = &raw const *s as u64;
     start..start + IST_STACK_SIZE as u64
+}
+
+/// Run IST `ist` (1-based) on `stack` from now on (KOS-205: a stack with
+/// a guard page below it). Called with interrupts masked.
+pub(crate) fn set_ist(ist: u8, stack: core::ops::Range<u64>) {
+    let i = usize::from(ist) - 1;
+    IST_MOVED[2 * i].store(stack.start, Relaxed);
+    IST_MOVED[2 * i + 1].store(stack.end, Relaxed);
+    // The CPU reads the IST pointer from the TSS on each delivery, so the
+    // change takes effect at the next exception on that IST.
+    tss_set_u64(0x24 + 8 * i, stack.end);
 }
 
 fn tss_set_u64(byte_offset: usize, value: u64) {

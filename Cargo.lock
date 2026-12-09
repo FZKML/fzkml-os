@@ -225,6 +225,9 @@ version = "0.0.0"
 dependencies = [
  "fzkml-acpi",
  "fzkml-boot-info",
+ "fzkml-memory",
+ "fzkml-paging",
+ "fzkml-sync",
 ]
 
 [[package]]
@@ -241,6 +244,10 @@ dependencies = [
  "serde_json",
  "sha2",
 ]
+
+[[package]]
+name = "fzkml-paging"
+version = "0.0.0"
 
 [[package]]
 name = "fzkml-qemu"

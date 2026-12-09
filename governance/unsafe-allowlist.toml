@@ -14,7 +14,7 @@ approvals = 1
 name = "fzkml-kernel"
 path = "kernel"
 owner = "Session B (kernel core)"
-scope = "Kernel entry symbol, COM1 and PIT port I/O, the framebuffer window (page-table edit, TLB flush, uncached MMIO writes), the CPU tables (lgdt, ltr, lidt and the segment reload), the exception entry stubs, control-register and EFER access, and, in the test build, unmapping a guard page and deliberate faults (KOS-204); the device window (page-table edit in PML4 slot 472), local APIC, I/O APIC and HPET MMIO, the APIC base and x2APIC MSRs, 8259 and PIT channel 2 port I/O, RDTSC, firmware-table reads outside the physmap, and sti/cli/hlt (KOS-206); later the rest of the x86-64 architecture layer: paging, interrupts, context switch, port and MMIO access."
+scope = "Kernel entry symbol, COM1 and PIT port I/O, the framebuffer window (page-table edit, TLB flush, uncached MMIO writes), the CPU tables (lgdt, ltr, lidt and the segment reload), the exception entry stubs, control-register and EFER access, and, in the test build, unmapping a guard page and deliberate faults (KOS-204); the device window (page-table edit in PML4 slot 472), local APIC, I/O APIC and HPET MMIO, the APIC base and x2APIC MSRs, 8259 and PIT channel 2 port I/O, RDTSC, firmware-table reads outside the physmap, and sti/cli/hlt (KOS-206); the kernel's own page tables (page-table edits through the physmap, the PAT MSR, wbinvd, the CR3 load, invlpg), physmap slices over frame-allocator bitmap storage, and the switch to a guarded stack (KOS-205); later the rest of the x86-64 architecture layer: paging, interrupts, context switch, port and MMIO access."
 admitted = "KOS-008"
 
 [[crate]]

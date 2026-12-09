@@ -87,11 +87,13 @@ pub(crate) fn rdmsr(msr: u32) -> u64 {
 }
 
 #[allow(unsafe_code)]
-fn wrmsr(msr: u32, value: u64) {
+pub(crate) fn wrmsr(msr: u32, value: u64) {
     // SAFETY: the callers write only the APIC base MSR (to enable the
-    // APIC it already points at) and x2APIC registers once x2APIC mode is
-    // on; both change interrupt delivery only, and interrupts are masked
-    // while this module sets them up.
+    // APIC it already points at), x2APIC registers once x2APIC mode is on,
+    // and the PAT (vm.rs, before it loads its own tables). The first two
+    // change interrupt delivery only, with interrupts masked; the PAT
+    // change keeps the memory types of every existing encoding the kernel
+    // uses (WB and UC) and is followed by a cache and TLB flush.
     unsafe {
         asm!("wrmsr", in("ecx") msr, in("eax") value as u32, in("edx") (value >> 32) as u32,
              options(nostack, preserves_flags));

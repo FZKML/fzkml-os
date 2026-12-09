@@ -26,6 +26,9 @@ SECTIONS
     } :text
 
     . = ALIGN(4K);
+    /* KOS-205: segment bounds, for the kernel's own mappings (W^X). */
+    __text_end = .;
+    __rodata_start = .;
     .rodata :
     {
         /* KOS-210: the GNU build-ID note, read by the kernel (diag.rs) and
@@ -37,9 +40,14 @@ SECTIONS
     } :rodata
 
     . = ALIGN(4K);
+    __rodata_end = .;
+    __data_start = .;
     .data :
     {
         *(.data .data.*)
+        /* The GOT the linker still emits for some references: inside the
+         * data segment's symbols, so the kernel's own tables map it. */
+        *(.got .got.*)
     } :data
 
     .bss :
