@@ -1,6 +1,7 @@
 # KOS-105: fzkml-mkimage builds the same image from the same inputs, and the
 # kernel inside it is the kernel that was built. The steps live in
-# tools/ci/os-image.sh. Booting the image under OVMF is in os-qemu.
+# tools/ci/os-image.sh. Booting the image under OVMF and SeaBIOS is in
+# os-qemu (KOS-109).
 name: os-image
 
 on:

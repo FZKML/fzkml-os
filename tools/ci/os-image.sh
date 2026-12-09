@@ -5,14 +5,16 @@
 #
 #   tools/ci/os-image.sh [OUT_DIR]        (default: target/os-image)
 #
-# 1. Build the kernel, the EFI test stub (standing in for the UEFI loader
-#    until KOS-104) and fzkml-mkimage.
+# 1. Build the kernel, the UEFI loader (KOS-104), the BIOS loader's two
+#    stages (KOS-106) and fzkml-mkimage.
 # 2. Copy the inputs into two separate directories and build an image from
 #    each, in separate processes. The two image digests and manifests must be
 #    identical.
 # 3. Cut the kernel's bytes out of the image at the LBA and length the
 #    manifest gives, and out again at the LBA and length the boot map gives,
 #    using dd. Both must hash to the standalone kernel ELF's SHA-256.
+# 4. Check the BIOS stages in the image: stage 1 in the MBR code area with
+#    the stage-2 LBA patched in, stage 2 at that LBA.
 #
 # OUT_DIR gets both manifests, the digests and a log; not the images.
 set -euo pipefail
@@ -30,10 +32,13 @@ sha() { sha256sum "$1" | awk '{print $1}'; }
 step "build"
 cargo build -p fzkml-mkimage --locked
 cargo build -p fzkml-kernel --target x86_64-unknown-none --release --locked
-cargo build -p fzkml-test-stub-efi --target x86_64-unknown-uefi --locked
+cargo build -p fzkml-boot-uefi --target x86_64-unknown-uefi --release --locked
+cargo build -p fzkml-boot-bios --target x86_64-unknown-none --release --locked
 mkimage="$PWD/target/debug/fzkml-mkimage"
 kernel=target/x86_64-unknown-none/release/fzkml-kernel
-loader=target/x86_64-unknown-uefi/debug/fzkml-test-stub-efi.efi
+loader=target/x86_64-unknown-uefi/release/fzkml-boot-uefi.efi
+stage1=target/x86_64-unknown-none/release/fzkml-bios-stage1
+stage2=target/x86_64-unknown-none/release/fzkml-bios-stage2
 printf 'console=ttyS0' > "$work/cmdline.txt"
 
 for side in a b; do
@@ -42,8 +47,11 @@ for side in a b; do
   cp "$kernel" "$work/$side/kernel.elf"
   cp "$loader" "$work/$side/loader.efi"
   cp "$work/cmdline.txt" "$work/$side/cmdline.txt"
+  cp "$stage1" "$work/$side/stage1.bin"
+  cp "$stage2" "$work/$side/stage2.bin"
   (cd "$work/$side" && "$mkimage" --loader-efi loader.efi --kernel kernel.elf \
-      --cmdline cmdline.txt --out disk.img --manifest manifest.json)
+      --cmdline cmdline.txt --bios-stage1 stage1.bin --bios-stage2 stage2.bin \
+      --out disk.img --manifest manifest.json)
   cp "$work/$side/manifest.json" "$out/manifest-$side.json"
 done
 
@@ -92,6 +100,25 @@ PY
   truncate -s "$map_bytes" "$work/kernel-from-map"
   check "kernel at boot-map LBA $map_lba hashes to the standalone ELF" "$(sha "$work/kernel-from-map")" "$kernel_sha"
   check "boot-map kernel SHA-256" "$map_sha" "$kernel_sha"
+
+  # BIOS stages: stage 1 with bytes 8..16 (the stage-2 LBA) masked, and
+  # stage 2 at that LBA for the boot map's sector count.
+  read -r s1_ok s2_lba s2_sectors < <(python3 -I - "$work/a/disk.img" "$stage1" <<'PY'
+import struct, sys
+img = open(sys.argv[1], "rb")
+s1 = open(sys.argv[2], "rb").read()
+mbr = img.read(512)
+img.seek(2048 * 512)
+m = img.read(512)
+lba = struct.unpack_from("<Q", mbr, 8)[0]
+same = mbr[:8] == s1[:8] and mbr[16:len(s1)] == s1[16:]
+print("yes" if same else "no", lba, struct.unpack_from("<I", m, 12)[0])
+PY
+)
+  check "stage 1 in the MBR" "$s1_ok" "yes"
+  dd if="$work/a/disk.img" of="$work/stage2-from-image" bs=512 skip="$s2_lba" count="$s2_sectors" status=none
+  truncate -s "$(stat -c %s "$stage2")" "$work/stage2-from-image"
+  check "stage 2 at LBA $s2_lba hashes to the built stage 2" "$(sha "$work/stage2-from-image")" "$(sha "$stage2")"
 } | tee "$out/compare.log"
 grep -q '^FAILED' "$out/compare.log" && failed=1
 
