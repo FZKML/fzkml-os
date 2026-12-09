@@ -13,3 +13,4 @@ independence, the repository boundary and what may be claimed.
 | [0004](0004-boot-strategy.md) | UEFI and BIOS boot strategy | KOS-007 |
 | [0005](0005-testing-and-evidence.md) | Testing and evidence | KOS-011 |
 | [0007](0007-capabilities.md) | Capability security model | KOS-301 |
+| [0008](0008-process-abi.md) | Process, syscall and IPC ABI v0 | KOS-302 |
