@@ -307,8 +307,11 @@ Error names used below:
 
 Creating a **`Process`** takes three more arguments: the child's quota
 (moved out of Q's unused quota into the child), its table size, and a slot
-in P's table holding an `Endpoint` capability with `SEND`, to which the
-child's faults and exit are reported (ADR 0008). It fills two destination
+in P's table holding an `Endpoint` capability with `SEND` and `COPY`, to
+which the child's faults and exit are reported (ADR 0008). The kernel keeps
+a copy of that capability inside the new `Process` object, as a child of
+P's capability with `SEND` only. No process can name it, and revoking P's
+capability takes it away, which silences the reports. It fills two destination
 slots in P's table: the child's `Process` original and its `AddressSpace`
 original. The child's table starts empty.
 
@@ -318,7 +321,7 @@ original. The child's table starts empty.
 | 2 | `WrongType` | It is not a `Process` capability |
 | 3 | `InsufficientRights` | It lacks `CREATE` |
 | 4 | `InvalidArgument` | Unknown or non-creatable type; zero size; for `Process`, a table size of zero or above the maximum (C3) |
-| 5 | `InvalidSlot` / `EmptySlot` / `WrongType` / `InsufficientRights` | `Process` only: the fault endpoint slot is invalid, empty, not an `Endpoint`, or lacks `SEND` |
+| 5 | `InvalidSlot` / `EmptySlot` / `WrongType` / `InsufficientRights` | `Process` only: the fault endpoint slot is invalid, empty, not an `Endpoint`, or lacks `SEND` or `COPY` |
 | 6 | `InvalidSlot` / `SlotOccupied` | A destination slot is out of range, slot 0, or occupied |
 | 7 | `QuotaExceeded` | Q cannot pay for the object, or, for `Process`, cannot give up the requested quota |
 
@@ -676,7 +679,7 @@ where the bounded model is tractable (rights monotonicity, I1–I3, first).
 | I7 | An object exists if and only if its original exists and its charged process exists |
 | I8 | For every process, the charges against its quota never exceed its quota, and a process's operations never change another process's free quota |
 | I9 | A newly created process's table holds exactly the capabilities placed into it by holders of `CONTROL` on it |
-| I10 | Every capability is in exactly one slot of exactly one table, or in the kernel-held table of boot objects |
+| I10 | Every capability is in exactly one place: one slot of one process's table, the kernel-held table of boot objects, or the fault-endpoint field of one `Process` object |
 
 ## Alternatives considered
 
