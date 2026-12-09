@@ -31,6 +31,13 @@ plan. It is generated from the evidence records under `evidence/` by
 [`test-matrix.json`](test-matrix.json); the `test-matrix` workflow fails if
 the committed file differs. A cell cannot be marked pass by hand (KOS-015).
 
+## Machine-level acceptance
+
+[`acceptance.md`](acceptance.md) says what CI checks on every build to show
+the runtime boots without a host OS (freestanding image, one kernel digest on
+both boot paths, ordered serial milestones), which evidence is host, emulator
+or physical, and the plan for the lab.
+
 ## Selection criteria
 
 **Must** criteria rule a board out. **Should** criteria decide between boards

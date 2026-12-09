@@ -148,6 +148,19 @@ for fw in ovmf seabios; do
   fi
 done
 
+step "boot milestones on both paths (machine acceptance)"
+# Each suite boot must reach every milestone in order, from the firmware's
+# handoff to the test summary, carry the kernel just built (the same digest
+# on the BIOS and the UEFI path), print each banner once (no reset loop) and
+# report no exception, kernel error or panic. Emulator evidence only.
+kernel_sha="$(sha256sum "$kernel" | cut -d' ' -f1)"
+for fw in ovmf seabios; do
+  if ! python3 -I tools/ci/milestones.py --firmware "$fw" --kernel-sha256 "$kernel_sha" \
+      "$out/$fw-ktest-suite/serial.log"; then
+    failed=1
+  fi
+done
+
 step "measured timer rate (KOS-206)"
 # The evidence for KOS-206: the rate the timer test measured on each boot
 # path, and the platform the kernel found. The test itself enforces the

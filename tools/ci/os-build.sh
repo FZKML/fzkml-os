@@ -83,6 +83,9 @@ done
 step "cargo clippy (fzkml-sync on x86_64-unknown-none)"
 cargo clippy -p fzkml-sync --target x86_64-unknown-none --locked -- -D warnings
 
+step "acceptance checker tests (freestanding, boot milestones)"
+python3 -I tools/ci/test_acceptance.py
+
 step "cargo test (host crates)"
 cargo test --workspace --locked
 
@@ -116,6 +119,17 @@ for b in "${builds[@]}"; do
     cp "target/$target/$dir/$name$ext" "$out/$name-$target-$profile$ext"
   done
 done
+
+# --- Freestanding check ----------------------------------------------------
+# The kernel and the UEFI loader must run with no host OS underneath: no
+# program interpreter, dynamic section, host ABI note, undefined symbol or PE
+# import. The BIOS stages are flat binaries with nothing to import.
+step "freestanding check (kernel and UEFI loader, every profile)"
+freestanding=()
+for f in "$out"/fzkml-kernel-* "$out"/fzkml-boot-uefi-*; do
+  freestanding+=("$f")
+done
+python3 -I tools/ci/freestanding.py "${freestanding[@]}"
 
 # --- Record -----------------------------------------------------------------
 (cd "$out" && sha256sum -- * > SHA256SUMS)
