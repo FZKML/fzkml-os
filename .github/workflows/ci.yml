@@ -1,0 +1,119 @@
+# One entry point for pull requests and pushes to main. `classify` always
+# runs and picks the lanes the change needs (tools/ci/classify.py); each lane
+# is an existing workflow called here; `ci-summary` always runs and is the
+# one check to require: it fails unless every selected lane succeeded, and
+# lists the lanes skipped on purpose. Pushes to main and manual runs take
+# every lane. `governance` (registry, DCO) and `unsafe-review` stay separate
+# and run on every pull request.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  classify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      lanes: ${{ steps.classify.outputs.lanes }}
+      build: ${{ steps.classify.outputs.build }}
+      qemu: ${{ steps.classify.outputs.qemu }}
+      test-matrix: ${{ steps.classify.outputs.test-matrix }}
+      fixtures: ${{ steps.classify.outputs.fixtures }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Classifier tests
+        run: python3 -I -m unittest discover -s tools/ci -p 'test_classify.py'
+
+      - name: Classify the change
+        id: classify
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [[ "$EVENT" == pull_request ]]; then
+            python3 -I tools/ci/classify.py "$BASE_SHA" "$HEAD_SHA" --github-output "$GITHUB_OUTPUT"
+          else
+            python3 -I tools/ci/classify.py --all "$EVENT runs every lane" --github-output "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: classify
+    if: needs.classify.outputs.build == 'true'
+    uses: ./.github/workflows/os-build.yml
+
+  qemu:
+    needs: classify
+    if: needs.classify.outputs.qemu == 'true'
+    uses: ./.github/workflows/os-qemu.yml
+
+  test-matrix:
+    needs: classify
+    if: needs.classify.outputs.test-matrix == 'true'
+    uses: ./.github/workflows/test-matrix.yml
+
+  fixtures:
+    needs: classify
+    if: needs.classify.outputs.fixtures == 'true'
+    uses: ./.github/workflows/os-fixtures.yml
+
+  ci-summary:
+    needs: [classify, build, qemu, test-matrix, fixtures]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every selected lane must have passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          python3 -I - <<'EOF'
+          import json, os, sys
+
+          needs = json.loads(os.environ["NEEDS"])
+          out = open(os.environ["GITHUB_STEP_SUMMARY"], "a")
+          ok = True
+          if needs["classify"]["result"] != "success":
+              print(f"classify: {needs['classify']['result']}")
+              out.write("## CI summary\n\n**classify did not succeed**; nothing can be trusted.\n")
+              sys.exit(1)
+          verdict = json.loads(needs["classify"]["outputs"]["lanes"])
+          rows = []
+          for lane, selected in verdict["lanes"].items():
+              why = ", ".join(verdict["why"][lane]) or "-"
+              if lane not in needs:
+                  status = "selected; no workflow on this branch yet" if selected else "not needed"
+              else:
+                  result = needs[lane]["result"]
+                  if selected and result != "success":
+                      ok = False
+                      status = f"**{result}**"
+                  elif not selected and result != "skipped":
+                      ok = False
+                      status = f"**ran unexpectedly: {result}**"
+                  else:
+                      status = "passed" if selected else "skipped: not needed"
+              rows.append(f"| {lane} | {status} | {why} |")
+          scope = ("full coverage: " + "; ".join(verdict["full_reasons"])
+                   if verdict["full"] else f"{verdict['changed']} changed path(s)")
+          out.write(f"## CI summary\n\n{scope}\n\n| Lane | Result | Why |\n|---|---|---|\n")
+          out.write("\n".join(rows) + "\n")
+          print(scope)
+          print("\n".join(rows))
+          sys.exit(0 if ok else 1)
+          EOF

@@ -4,10 +4,9 @@
 name: os-qemu
 
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
+  # Pull requests and pushes to main run this through ci.yml, which runs it
+  # only when the changed paths need it (tools/ci/classify.py).
+  workflow_call:
   workflow_dispatch:
 
 permissions:
