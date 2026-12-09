@@ -1,0 +1,71 @@
+# KOS-014: the KOS ID registry and DCO sign-offs. See CONTRIBUTING.md and
+# governance/README.md.
+name: governance
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  issues:
+    types: [opened, edited, reopened, transferred]
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: governance-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  registry:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Export this repository's issues and FZKML/fzkml's
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/${GITHUB_REPOSITORY}/issues?state=all&per_page=100" --paginate --slurp \
+            > "$RUNNER_TEMP/issues.json"
+          if ! gh api "repos/FZKML/fzkml/issues?state=all&per_page=100" --paginate --slurp \
+              > "$RUNNER_TEMP/upstream.json"; then
+            echo "::warning::could not read FZKML/fzkml issues; the upstream check is skipped"
+            rm -f "$RUNNER_TEMP/upstream.json"
+          fi
+
+      - name: Registry, against GitHub, and negative cases
+        run: |
+          upstream=""
+          [ -f "$RUNNER_TEMP/upstream.json" ] && upstream="$RUNNER_TEMP/upstream.json"
+          tools/ci/governance.sh "$RUNNER_TEMP/issues.json" $upstream
+
+  dco:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Report only until the repository variable DCO_ENFORCE is "true"
+      # (CONTRIBUTING.md, "Sign-off enforcement").
+      - name: Check every author and co-author sign-off
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          ENFORCE: ${{ vars.DCO_ENFORCE == 'true' && '--enforce' || '' }}
+        run: |
+          set -o pipefail
+          python3 -I tools/governance/dco.py "$BASE_SHA" "$HEAD_SHA" $ENFORCE | tee -a "$GITHUB_STEP_SUMMARY"
