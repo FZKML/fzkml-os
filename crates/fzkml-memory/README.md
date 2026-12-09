@@ -3,8 +3,9 @@
 The physical frame allocator of [ADR 0006](../../docs/adr/0006-memory.md):
 a binary buddy allocator built from a region list. This is the host-testable
 part of KOS-203 ([#34](https://github.com/FZKML/fzkml-os/issues/34)). The
-kernel supplies the region list and the bitmap storage. Wiring it into
-`kernel/` (boot statistics, the in-kernel exhaustion test) is a later change.
+kernel supplies the region list and the bitmap storage: see
+`kernel/src/frames.rs`, which also prints the statistics at boot, and the
+`frames.*` in-kernel tests in `kernel/src/ktest.rs`.
 
 - `no_std`, no `alloc`, and no `unsafe` code: the workspace's
   `unsafe_code = "forbid"` applies, and the crate is not on the unsafe
@@ -17,8 +18,10 @@ kernel supplies the region list and the bitmap storage. Wiring it into
 
 ```rust
 // Usable memory above 1 MiB, from the validated BootInfo map.
-let mut regions = RegionList::<1088>::usable(info.memory_map())?;
-let span = RegionList::<1088>::ram_span(info.memory_map()).unwrap();
+// In the kernel the list lives in a static and is filled in place with
+// `add_usable`: returned by value, its ~8 KiB copies overflowed the boot stack.
+let mut regions = RegionList::<520>::usable(info.memory_map())?;
+let span = RegionList::<520>::ram_span(info.memory_map()).unwrap();
 // Bitmap storage: carved from the top of usable memory, mapped through the
 // physmap by the kernel (its one unsafe step), then excluded.
 let bitmap = regions.take_top(FrameAllocator::storage_words(span) as u64 * 8)?;

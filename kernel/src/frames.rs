@@ -1,104 +1,207 @@
-//! The kernel's physical frame allocator (ADR 0006): `fzkml-memory`'s buddy
-//! allocator over the `Usable` memory BootInfo reports, behind one lock.
+//! The physical frame allocator in the kernel (KOS-203, ADR 0006,
+//! "Physical frame allocator").
 //!
-//! The allocator's bitmaps live in the top of the highest usable region
-//! large enough for them, taken out of the free list first, and reached
-//! through the physmap. Reclaiming the loader's memory kinds is later work
-//! (ADR 0006, "Building the region list", step 3).
+//! The allocator itself is `fzkml-memory`, which is host-tested and has no
+//! `unsafe` code. This module gives it what only the kernel can:
 //!
-//! No frame is allocated or freed in interrupt context (ADR 0006), so the
-//! lock is a plain spinlock (fzkml-sync rule 2).
+//! 1. the region list: `Usable` entries of the validated BootInfo map, minus
+//!    memory below 1 MiB, clipped at 64 TiB ([`RegionList::usable`]);
+//! 2. bitmap storage: the top of usable memory, taken out of the region list
+//!    so it is never handed out, and reached through the physmap. Turning
+//!    that range into a slice is this module's one `unsafe` block.
+//!
+//! The span covers every RAM-set entry, not only `Usable`, so the
+//! reclaimable kinds can be added later (ADR 0006) without rebuilding.
+//! Nothing is reclaimed yet.
+//!
+//! The allocator lives behind a plain [`SpinLock`]: ADR 0006 forbids
+//! allocation in interrupt context, so no handler ever takes this lock.
+//! The debug assertion that enforces that rule needs the interrupt-depth
+//! counter from KOS-204 and comes with it.
 
-// Unmapping, translating and freeing have no users outside the in-kernel
-// tests until the heap (KOS-207) and the scheduler (KOS-209).
-#![cfg_attr(not(feature = "qemu-test"), allow(dead_code))]
-
+use core::fmt;
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use fzkml_boot_info::BootInfo;
-use fzkml_memory::{FrameAllocator, PAGE_SIZE, RegionList, Stats};
+use fzkml_memory::{BuildError, FrameAllocator, PAGE_SIZE, Region, RegionError, RegionList, Stats};
 use fzkml_sync::SpinLock;
 
-/// Regions the boot map can turn into. Usable memory on a PC is a handful
-/// of ranges; firmware with a fragmented map still fits.
-const MAX_REGIONS: usize = 128;
+/// Capacity of the region list. A canonical BootInfo map has at most 1024
+/// entries, and two `Usable` entries are never adjacent, so at most 512 of
+/// them are `Usable`. The 1 MiB exclusion can split one more.
+const MAX_REGIONS: usize = 520;
 
-// lock-order: 20. Taken by page-table code (vm.rs) while it holds no lock,
-// and never in interrupt context.
-static FRAMES: SpinLock<Option<FrameAllocator<'static>>> = SpinLock::new(None);
+/// The allocator and what it was built from. Everything lives in the
+/// static and is filled in place: the region list is about 8 KiB, and
+/// moving it by value in a debug build overflowed the 64 KiB boot stack on
+/// the BIOS path, where the stack sits right above the kernel image.
+#[derive(Debug)]
+struct State {
+    /// The free regions added at boot.
+    regions: RegionList<MAX_REGIONS>,
+    /// Set by [`init`] on its first call, success or not.
+    attempted: bool,
+    /// Set by [`init`] on success.
+    ready: Option<Ready>,
+}
+
+#[derive(Debug)]
+struct Ready {
+    alloc: FrameAllocator<'static>,
+    /// Where the bitmaps are.
+    storage: Region,
+}
+
+/// What [`with`] lends: the allocator, and for checks, the regions it was
+/// built from and where its bitmaps are.
+// Only the in-kernel tests borrow the whole allocator; the page tables and
+// stacks (KOS-205) use the helpers below.
+#[cfg_attr(not(feature = "qemu-test"), allow(dead_code))]
+#[derive(Debug)]
+pub(crate) struct Frames<'a> {
+    pub(crate) alloc: &'a mut FrameAllocator<'static>,
+    pub(crate) regions: &'a RegionList<MAX_REGIONS>,
+    pub(crate) storage: Region,
+}
+
+// lock-order: 10. The frame allocator is a leaf: nothing else is locked
+// while it is held, and it is never taken in interrupt context (ADR 0006).
+/// The physmap base, for zeroing frames; set by [`init`].
 static PHYSMAP: AtomicU64 = AtomicU64::new(0);
 
-/// Build the allocator from BootInfo. Called once at boot.
-#[allow(unsafe_code)]
-pub(crate) fn init(info: &BootInfo<'_>) -> Result<Stats, &'static str> {
+static FRAMES: SpinLock<State> = SpinLock::new(State {
+    regions: RegionList::new(),
+    attempted: false,
+    ready: None,
+});
+
+/// Why the allocator could not be built.
+#[derive(Debug)]
+pub(crate) enum InitError {
+    AlreadyInitialised,
+    NoRam,
+    Regions(RegionError),
+    Build(BuildError),
+}
+
+impl fmt::Display for InitError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::AlreadyInitialised => f.write_str("already initialised"),
+            Self::NoRam => f.write_str("no RAM below 64 TiB"),
+            Self::Regions(e) => write!(f, "region list: {e}"),
+            Self::Build(e) => write!(f, "build: {e}"),
+        }
+    }
+}
+
+/// Build the allocator from a validated BootInfo and print its statistics.
+/// Call once, after the kernel has checked that no loader reservation
+/// overlaps usable memory (KOS-107), and before anything allocates.
+pub(crate) fn init(info: &BootInfo<'_>) -> Result<Stats, InitError> {
+    let mut state = FRAMES.lock();
+    let State {
+        regions,
+        attempted,
+        ready,
+    } = &mut *state;
+    if core::mem::replace(attempted, true) {
+        return Err(InitError::AlreadyInitialised);
+    }
     let map = info.memory_map();
+    regions.add_usable(map).map_err(InitError::Regions)?;
+    let span = RegionList::<MAX_REGIONS>::ram_span(map).ok_or(InitError::NoRam)?;
+    let words = FrameAllocator::storage_words(span);
+    let storage = regions
+        .take_top(words as u64 * 8)
+        .map_err(InitError::Regions)?;
     let physmap = info.header().physmap_virt_base.get();
     PHYSMAP.store(physmap, Relaxed);
-    let span = RegionList::<MAX_REGIONS>::ram_span(map).ok_or("no RAM in the memory map")?;
-    let mut regions = RegionList::<MAX_REGIONS>::usable(map)
-        .map_err(|_| "memory map has too many usable ranges")?;
-    let words = FrameAllocator::storage_words(span);
-    let bytes = (words as u64 * 8).div_ceil(PAGE_SIZE) * PAGE_SIZE;
-    let storage_region = regions
-        .take_top(bytes)
-        .map_err(|_| "no usable region holds the allocator's bitmaps")?;
-    let ptr = (physmap + storage_region.start()) as *mut u64;
-    // SAFETY: `storage_region` was usable RAM, so the physmap maps it
-    // read/write (ADR 0003), and it was just removed from the free list, so
-    // nothing else will ever be given it. It is 4 KiB aligned and holds
-    // `bytes / 8 >= words` u64s. Built once, it is borrowed for the rest of
-    // the kernel's life.
-    let storage: &'static mut [u64] = unsafe { core::slice::from_raw_parts_mut(ptr, words) };
-    let allocator = FrameAllocator::from_regions(regions.as_slice(), storage)
-        .map_err(|_| "building the frame allocator failed")?;
-    let stats = allocator.stats();
-    *FRAMES.lock() = Some(allocator);
-    STORAGE.store(storage_region.start(), Relaxed);
-    STORAGE_LEN.store(storage_region.len(), Relaxed);
+    let bitmap = physmap_words(physmap, storage, words);
+    let alloc = &mut ready
+        .insert(Ready {
+            alloc: FrameAllocator::new(span, bitmap).map_err(InitError::Build)?,
+            storage,
+        })
+        .alloc;
+    for &r in regions.as_slice() {
+        alloc
+            .add_region(r)
+            .map_err(|e| InitError::Build(BuildError::Add(e)))?;
+    }
+    let stats = alloc.stats();
+    crate::kprintln!(
+        "frames: span {:#x}-{:#x}, bitmap {} KiB at {:#x}, {} regions, {} KiB above 64 TiB ignored",
+        alloc.span().start(),
+        alloc.span().end(),
+        storage.len() / 1024,
+        storage.start(),
+        regions.len(),
+        regions.clipped_bytes() / 1024,
+    );
+    crate::kprintln!("{stats}");
     Ok(stats)
 }
 
-static STORAGE: AtomicU64 = AtomicU64::new(0);
-static STORAGE_LEN: AtomicU64 = AtomicU64::new(0);
-
-/// Where the bitmaps are, as (physical start, bytes), for the boot log.
-pub(crate) fn storage() -> (u64, u64) {
-    (STORAGE.load(Relaxed), STORAGE_LEN.load(Relaxed))
+/// Run `f` with the allocator, or return `None` before [`init`]. Never call
+/// this from an interrupt or exception handler (ADR 0006).
+#[cfg_attr(not(feature = "qemu-test"), allow(dead_code))]
+pub(crate) fn with<R>(f: impl FnOnce(&mut Frames<'_>) -> R) -> Option<R> {
+    let mut state = FRAMES.lock();
+    let State { regions, ready, .. } = &mut *state;
+    let ready = ready.as_mut()?;
+    Some(f(&mut Frames {
+        alloc: &mut ready.alloc,
+        regions,
+        storage: ready.storage,
+    }))
 }
 
-/// A block of `2^order` frames, or `None` when none is free.
-pub(crate) fn alloc(order: u8) -> Option<u64> {
-    FRAMES.lock().as_mut()?.allocate(order).ok()
-}
-
-/// One frame, zeroed through the physmap.
+/// One 4 KiB frame, zeroed through the physmap, for page tables and stacks
+/// (KOS-205). `None` before [`init`] or when memory is exhausted.
 #[allow(unsafe_code)]
 pub(crate) fn alloc_zeroed() -> Option<u64> {
-    let phys = alloc(0)?;
+    let phys = with(|f| f.alloc.allocate(0).ok())??;
     let virt = (PHYSMAP.load(Relaxed) + phys) as *mut u8;
-    // SAFETY: the frame was usable RAM, so the physmap maps it read/write,
-    // and it was just allocated, so nothing else uses it.
+    // SAFETY: the allocator hands out only `Usable` RAM, which the physmap
+    // maps read/write; the frame was just allocated, so nothing else uses
+    // it; and `virt` is page-aligned with a whole page behind it.
     unsafe { core::ptr::write_bytes(virt, 0, PAGE_SIZE as usize) };
     Some(phys)
 }
 
-/// Free a block [`alloc`] returned. A bad free is a kernel bug (ADR 0006).
+/// Free a block an allocation returned. A bad free is a kernel bug
+/// (ADR 0006), so it panics, after the lock is released.
+#[cfg_attr(not(feature = "qemu-test"), allow(dead_code))]
 pub(crate) fn free(phys: u64, order: u8) {
-    let mut frames = FRAMES.lock();
-    let Some(a) = frames.as_mut() else {
-        panic!("frame free before the allocator exists");
-    };
-    if let Err(e) = a.free(phys, order) {
-        drop(frames);
-        panic!("bad frame free {phys:#x} order {order}: {e:?}");
+    match with(|f| f.alloc.free(phys, order)) {
+        Some(Ok(())) => {}
+        None => panic!("frame free before the allocator exists"),
+        Some(Err(e)) => panic!("bad frame free {phys:#x} order {order}: {e:?}"),
     }
 }
 
 /// The allocator's counters; zero before [`init`].
 pub(crate) fn stats() -> Stats {
-    FRAMES
-        .lock()
-        .as_ref()
-        .map(|a| a.stats())
-        .unwrap_or_default()
+    with(|f| f.alloc.stats()).unwrap_or_default()
+}
+
+/// The bitmap storage: `words` words at physical `storage`, through the
+/// physmap.
+#[allow(unsafe_code)]
+fn physmap_words(physmap: u64, storage: Region, words: usize) -> &'static mut [u64] {
+    assert!(words as u64 * 8 <= storage.len() && storage.start().is_multiple_of(PAGE_SIZE));
+    let ptr = (physmap + storage.start()) as *mut u64;
+    // SAFETY: `storage` is page-aligned (so 8-aligned) and lies inside a
+    // `Usable` entry of the validated memory map, which the loader maps
+    // read/write in the physmap (ADR 0003). It was removed from the region
+    // list before the allocator was built, so the allocator never hands it
+    // out, and nothing else in the kernel uses `Usable` memory: the kernel
+    // runs from its image, boot stack, BootInfo and loader page tables, all
+    // of other kinds (KOS-107 checks they do not overlap `Usable`), and the
+    // framebuffer tables are in the kernel's .bss. `init` calls this once,
+    // under the lock, and only on the first call (`attempted`), so no second
+    // reference to these words ever exists. Every bit pattern is a valid
+    // `u64`, and `FrameAllocator::new` overwrites them all before reading.
+    unsafe { core::slice::from_raw_parts_mut(ptr, words) }
 }

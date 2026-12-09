@@ -72,7 +72,7 @@ the same graph the report describes.
 
 The first crate in the `guest` class is `zerocopy`, admitted in KOS-101
 for `fzkml-boot-info` (ADR 0003). `spin` (through `fzkml-sync`, KOS-208)
-followed.
+followed it.
 
 ## Checks
 

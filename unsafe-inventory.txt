@@ -88,7 +88,7 @@ fzkml-kernel	kernel/src/fb.rs	fill	unsafe-block	fa876e86a0d2
 fzkml-kernel	kernel/src/fb.rs	map_window	unsafe-block	163438ec4a29
 fzkml-kernel	kernel/src/fb.rs	map_window	unsafe-block	5619e135683a
 fzkml-kernel	kernel/src/frames.rs	alloc_zeroed	unsafe-block	102a7f429415
-fzkml-kernel	kernel/src/frames.rs	init	unsafe-block	a140028de1f4
+fzkml-kernel	kernel/src/frames.rs	physmap_words	unsafe-block	a140028de1f4
 fzkml-kernel	kernel/src/irq.rs	disable	asm	735b0978f5d0
 fzkml-kernel	kernel/src/irq.rs	disable	unsafe-block	6a86f6750a2d
 fzkml-kernel	kernel/src/irq.rs	enable	asm	ae20fd48725f
@@ -98,6 +98,7 @@ fzkml-kernel	kernel/src/irq.rs	wait	unsafe-block	ff496c0a0e7e
 fzkml-kernel	kernel/src/ktest.rs	breakpoint_returns	asm	6ecfff9a5576
 fzkml-kernel	kernel/src/ktest.rs	breakpoint_returns	unsafe-block	8d2741128cfc
 fzkml-kernel	kernel/src/ktest.rs	diag_inner	unsafe-block	c6b2bab3d930
+fzkml-kernel	kernel/src/ktest.rs	shadow_bitmap	unsafe-block	c48df32291b5
 fzkml-kernel	kernel/src/ktest.rs	vm_exec_data_faults	unsafe-block	3f4ee0b6692a
 fzkml-kernel	kernel/src/ktest.rs	vm_guard_page_faults	unsafe-block	131572c2106d
 fzkml-kernel	kernel/src/ktest.rs	vm_map_unmap_round_trip	unsafe-block	e774bae3880a

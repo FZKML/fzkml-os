@@ -168,6 +168,24 @@ pub(crate) static TESTS: &[Test] = &[
         run: nested_fault_backtrace,
     },
     Test {
+        name: "frames.exhaustion",
+        expect: Expect::Pass,
+        suite: true,
+        run: frames_exhaustion,
+    },
+    Test {
+        name: "frames.below-4g",
+        expect: Expect::Pass,
+        suite: true,
+        run: frames_below_4g,
+    },
+    Test {
+        name: "frames.bad-free-refused",
+        expect: Expect::Pass,
+        suite: true,
+        run: frames_bad_free_refused,
+    },
+    Test {
         name: "selftest.should-panic",
         expect: Expect::Panic,
         suite: false,
@@ -368,6 +386,142 @@ fn cmdline_selects_ktest(info: &BootInfo<'_>) -> Result<(), &'static str> {
 fn pit_wait(_: &BootInfo<'_>) -> Result<(), &'static str> {
     arch::wait_ms(60);
     Ok(())
+}
+
+/// KOS-203's acceptance test: allocate single frames until the allocator
+/// is empty, then free every frame of every region, and end with the
+/// starting statistics and free blocks.
+///
+/// Holding the allocated addresses would need memory. Instead: the number
+/// allocated must equal the starting free count, and then each frame of the
+/// boot regions must free successfully exactly once. Together these show
+/// that every frame was handed out exactly once.
+fn frames_exhaustion(info: &BootInfo<'_>) -> Result<(), &'static str> {
+    let physmap = info.header().physmap_virt_base.get();
+    crate::frames::with(|f| {
+        let start = f.alloc.stats();
+        let blocks_before = f.alloc.free_block_counts();
+        kprintln!("ktest: frames before: {start}");
+        check(start.free_frames > 0, "no free frames at start")?;
+        // The kernel's own tables and stacks (KOS-205) hold frames by now,
+        // so freeing every frame of every region is no longer right. The
+        // test records what it allocates in a shadow bitmap, one bit per
+        // frame of the span, taken from the allocator itself; that also
+        // catches a frame handed out twice.
+        let span = f.alloc.span();
+        let bytes = span.frames().div_ceil(8).next_multiple_of(PAGE_SIZE);
+        let order = (0..=fzkml_memory::MAX_ORDER)
+            .find(|&o| fzkml_memory::block_bytes(o) >= bytes)
+            .ok_or("span too large for the test's shadow bitmap")?;
+        let shadow_phys = f.alloc.allocate(order).map_err(|_| "no shadow bitmap")?;
+        let shadow = shadow_bitmap(physmap + shadow_phys, bytes);
+        shadow.fill(0);
+        let shadow_frames = fzkml_memory::block_bytes(order) / PAGE_SIZE;
+        let mut count = 0u64;
+        while let Ok(p) = f.alloc.allocate(0) {
+            check(
+                f.regions
+                    .as_slice()
+                    .iter()
+                    .any(|r| r.start() <= p && p + PAGE_SIZE <= r.end()),
+                "frame outside the boot regions",
+            )?;
+            check(
+                !(f.storage.start() <= p && p < f.storage.end()),
+                "frame inside the allocator's own bitmap",
+            )?;
+            let i = ((p - span.start()) / PAGE_SIZE) as usize;
+            check(
+                shadow[i / 8] & (1 << (i % 8)) == 0,
+                "frame handed out twice",
+            )?;
+            shadow[i / 8] |= 1 << (i % 8);
+            count += 1;
+        }
+        let empty = f.alloc.stats();
+        kprintln!("ktest: frames exhausted after {count}: {empty}");
+        check(
+            count + shadow_frames == start.free_frames,
+            "allocated count differs from free count",
+        )?;
+        check(
+            empty.free_frames == 0 && empty.largest_free_order.is_none(),
+            "allocator not empty at exhaustion",
+        )?;
+        for (byte, &bits) in shadow.iter().enumerate() {
+            for bit in (0..8).filter(|b| bits & (1 << b) != 0) {
+                let p = span.start() + (byte * 8 + bit) as u64 * PAGE_SIZE;
+                f.alloc
+                    .free(p, 0)
+                    .map_err(|_| "freeing an allocated frame failed")?;
+            }
+        }
+        f.alloc
+            .free(shadow_phys, order)
+            .map_err(|_| "freeing the shadow bitmap failed")?;
+        let end = f.alloc.stats();
+        kprintln!("ktest: frames after: {end}");
+        check(end == start, "statistics differ from the start")?;
+        check(
+            f.alloc.free_block_counts() == blocks_before,
+            "free blocks differ from the start",
+        )
+    })
+    .unwrap_or(Err("frame allocator not initialised"))
+}
+
+/// The exhaustion test's shadow bitmap: `bytes` bytes at `virt`.
+#[allow(unsafe_code)]
+fn shadow_bitmap<'a>(virt: u64, bytes: u64) -> &'a mut [u8] {
+    // SAFETY: `virt` is the physmap address of a block the test just took
+    // from the frame allocator, at least `bytes` long, so it is `Usable`
+    // RAM mapped read/write that nothing else references; the test frees
+    // the block only after its last use of the slice, and every bit
+    // pattern is a valid `u8`.
+    unsafe { core::slice::from_raw_parts_mut(virt as *mut u8, bytes as usize) }
+}
+
+/// An address-limited allocation (ADR 0006, DMA region policy) ends below
+/// the limit, is aligned, and frees back to the start.
+fn frames_below_4g(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    const LIMIT: u64 = 1 << 32;
+    const ORDER: u8 = 4;
+    crate::frames::with(|f| {
+        let start = f.alloc.stats();
+        let p = f
+            .alloc
+            .allocate_below(ORDER, LIMIT)
+            .map_err(|_| "no 64 KiB block below 4 GiB")?;
+        let size = fzkml_memory::block_bytes(ORDER);
+        check(p.is_multiple_of(size), "block not aligned to its size")?;
+        check(p + size <= LIMIT, "block ends above the limit")?;
+        check(
+            p >= fzkml_memory::LOW_MEMORY_END,
+            "block below 1 MiB handed out",
+        )?;
+        f.alloc.free(p, ORDER).map_err(|_| "free failed")?;
+        check(f.alloc.stats() == start, "statistics differ after free")
+    })
+    .unwrap_or(Err("frame allocator not initialised"))
+}
+
+/// Frees the allocator must refuse, in the kernel build: a double free,
+/// memory below 1 MiB, and the allocator's own bitmap. None changes the
+/// statistics.
+fn frames_bad_free_refused(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    crate::frames::with(|f| {
+        let start = f.alloc.stats();
+        let p = f.alloc.allocate(0).map_err(|_| "no free frame")?;
+        f.alloc.free(p, 0).map_err(|_| "free failed")?;
+        check(f.alloc.free(p, 0).is_err(), "double free accepted")?;
+        check(f.alloc.free(0, 0).is_err(), "free of physical 0 accepted")?;
+        check(
+            f.alloc.free(f.storage.start(), 0).is_err(),
+            "free of the bitmap storage accepted",
+        )?;
+        check(f.alloc.stats() == start, "statistics changed")
+    })
+    .unwrap_or(Err("frame allocator not initialised"))
 }
 
 fn selftest_should_panic(_: &BootInfo<'_>) -> Result<(), &'static str> {

@@ -61,8 +61,8 @@ static PHYSMAP: AtomicU64 = AtomicU64::new(0);
 static IMAGE_PHYS: AtomicU64 = AtomicU64::new(0);
 static IMAGE_VIRT: AtomicU64 = AtomicU64::new(0);
 static IMAGE_SIZE: AtomicU64 = AtomicU64::new(0);
-// lock-order: 10. Held while editing the kernel's tables; takes the frame
-// allocator's lock (20) to get new tables. Never in interrupt context.
+// lock-order: 5. Held while editing the kernel's tables; takes the frame
+// allocator's lock (10, a leaf) to get new tables. Never in interrupt context.
 static EDIT: SpinLock<()> = SpinLock::new(());
 
 // SAFETY: linker.ld defines these symbols at segment boundaries; only

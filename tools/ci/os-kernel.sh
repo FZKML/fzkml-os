@@ -42,6 +42,9 @@ MIRIFLAGS="-Zmiri-disable-isolation" cargo "+$nightly" miri test --locked \
   -p fzkml-boot-info --lib --test vectors
 MIRIFLAGS="-Zmiri-disable-isolation" cargo "+$nightly" miri test --locked \
   -p fzkml-elf --test corpus
+# The frame allocator's worked examples (KOS-203); its property tests run
+# natively in step 1.
+cargo "+$nightly" miri test --locked -p fzkml-memory --test examples
 cargo "+$nightly" miri test --locked -p fzkml-paging --test model -- --skip random_operations
 MIRIFLAGS="-Zmiri-disable-isolation" cargo "+$nightly" miri test --locked -p fzkml-acpi --lib --test tables -- --skip fuzz_target
 

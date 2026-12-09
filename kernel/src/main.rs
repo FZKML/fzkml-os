@@ -4,7 +4,8 @@
 //! address of BootInfo v1. It programs COM1, prints its banner, validates
 //! BootInfo with `fzkml-boot-info` before reading anything from it, reports
 //! what the loader handed over, checks that no loader reservation overlaps
-//! usable memory, requires an initramfs (KOS-107), and halts.
+//! usable memory, builds the frame allocator and prints its statistics
+//! (KOS-203, ADR 0006), requires an initramfs (KOS-107), and halts.
 //!
 //! The `qemu-test` feature adds the harness's conventions (ADR 0005): the
 //! kernel ends the run through `isa-debug-exit`, and the command line
@@ -41,9 +42,6 @@ mod platform;
 mod serial;
 mod stack;
 mod vm;
-
-#[cfg(target_os = "none")]
-use core::panic::PanicInfo;
 
 use fzkml_boot_info::{
     BOOT_SOURCE_BIOS, BOOT_SOURCE_UEFI, BootInfo, FLAG_INITRAMFS, HEADER_SIZE, MAX_TOTAL_SIZE,
@@ -107,6 +105,12 @@ pub extern "sysv64" fn _start(boot_info: *const u8) -> ! {
         );
         arch::exit_qemu(EXIT_FAIL)
     }
+    // ADR 0006: the frame allocator, built from the validated map now that
+    // no loader reservation can be in it.
+    if let Err(e) = frames::init(&info) {
+        kprintln!("FZKML-KERNEL-ERROR frames: {e}");
+        arch::exit_qemu(EXIT_FAIL)
+    }
     // ADR 0003: a missing initramfs is valid BootInfo, but the kernel has
     // no `init` to start without one.
     let h = info.header();
@@ -120,20 +124,13 @@ pub extern "sysv64" fn _start(boot_info: *const u8) -> ! {
         h.initramfs_size.get()
     );
 
-    // KOS-205: the frame allocator, the kernel's own page tables, and a
+    // KOS-205: the kernel's own page tables, from the frame allocator, and a
     // guarded stack to run the rest of boot on. The device window is
     // installed first, so the new tables carry it over.
     let fail = |what: &str, why: &str| -> ! {
         kprintln!("FZKML-KERNEL-ERROR {what}: {why}");
         arch::exit_qemu(EXIT_FAIL)
     };
-    match frames::init(&info) {
-        Ok(s) => {
-            let (at, len) = frames::storage();
-            kprintln!("frames: {s}; bitmaps {len:#x} bytes at {at:#x}");
-        }
-        Err(e) => fail("frames", e),
-    }
     if let Err(e) = devmap::init(&info) {
         fail("device-window", e);
     }
@@ -326,11 +323,12 @@ fn report(info: &BootInfo<'_>) {
     kprintln!("cmdline: {:?}", info.cmdline());
 }
 
-// On the host (the workspace clippy run) fzkml-sync links `std` for its
-// host-only lock tracking, and `std` brings its own panic handler.
+// Bare metal only. On the host the kernel is only type-checked (clippy), and
+// fzkml-sync links `std` there for its simulated per-CPU state, so `std`'s
+// handler already exists.
 #[cfg(target_os = "none")]
 #[panic_handler]
-fn panic(info: &PanicInfo<'_>) -> ! {
+fn panic(info: &core::panic::PanicInfo<'_>) -> ! {
     // A test that was expected to panic passes here, without the marker.
     #[cfg(feature = "qemu-test")]
     ktest::on_panic(&info.message());
