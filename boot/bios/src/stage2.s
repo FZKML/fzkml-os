@@ -13,10 +13,10 @@
 # with CS = DS = ES = 0x1000, so data is addressed as `sym - B`.
 #
 # Physical memory used:
-#   0x00500-0x07BFF  stack (real and long mode)
+#   0x00500-0x07BFF  real-mode stack
 #   0x07E00-0x07FFF  boot map, read by stage 1
 #   0x10000-0x6FFFF  stage 2
-#   0x70000-0x7FFFF  bounce buffer
+#   0x70000-0x7FFFF  bounce buffer (real mode), then the long-mode stack
 #   0x80000-0x85FFF  temporary page tables (PML4, PDPT, 4 PDs)
 #   0x86000-0x86FFF  handoff block: see `handoff` in main.rs
 #   0x1000000-       KERNEL.ELF, INITRD.IMG, CMDLINE.TXT, page-aligned
@@ -447,7 +447,10 @@ long_entry:
     movw    %ax, %ss
     movw    %ax, %fs
     movw    %ax, %gs
-    movq    $0x7C00, %rsp
+    # The bounce buffer is free once the files are copied: 64 KiB of stack
+    # for the Rust part (a debug build needs more than the 30 KiB below
+    # 0x7C00).
+    movq    $0x80000, %rsp
     leaq    __bss_start(%rip), %rdi
     leaq    __bss_end(%rip), %rcx
     subq    %rdi, %rcx
