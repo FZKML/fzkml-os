@@ -394,7 +394,7 @@ Copy, plus a badge or a narrower window.
 Delete cannot otherwise fail. Deleting a `Process` original destroys that
 process and every object charged to it. A process may delete its own
 `Process` capability; if it is the original, the process destroys itself
-(the same as exit, ADR 0008).
+(ADR 0008 reports it as exit cause 3).
 
 ### Revoke
 
@@ -523,7 +523,7 @@ capabilities, before the call returns. KOS-211 may not weaken this.
 | A mapping of a `MemoryRegion` or `MmioRegion` into any address space | Unmapped, and stale TLB entries invalidated on every CPU. The next access by any thread faults, and the fault goes to that process's supervisor (ADR 0008) |
 | An `IoPortRange` enabled for a process | Cleared from that process's I/O permission bitmap. The next `in` or `out` raises a general-protection fault |
 | An `Irq` bound to a notification, through a deleted `Irq` or `Notification` capability | Unbound, and the line masked. No later interrupt from it reaches that notification |
-| A thread blocked in send, call (before the server has received), receive, wait, or an IRQ bind, using the deleted capability | Woken. Its call returns `Revoked` |
+| A thread blocked in send, call (before the server has received), receive or wait, using the deleted capability | Woken. Its call returns `Revoked` |
 | A message already delivered | **Not recalled.** Its data and the capabilities in it belong to the receiver. Copy-mode capabilities in it were children of the sender's, so they were deleted by this revocation if the sender's was |
 | A call whose message the server has already received | **Not cancelled.** The client is waiting for the reply, not using its capability. The reply is still delivered. If the server's thread is destroyed first, the client's call returns `ObjectDestroyed` |
 | `Thread` or `Process` capabilities with `CONTROL` | Control is gone. **The thread or process keeps running.** Only destroying the object stops it |
