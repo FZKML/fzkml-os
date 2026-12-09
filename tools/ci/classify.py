@@ -57,6 +57,11 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("deny.toml", ("deps",)),
     # Lane scripts select their own lane.
     ("tools/ci/os-build.sh", ("build",)),
+    # Machine-level acceptance checkers: run by os-build (freestanding check,
+    # checker tests) and os-kernel (boot milestones).
+    ("tools/ci/freestanding.py", ("build",)),
+    ("tools/ci/test_acceptance.py", ("build",)),
+    ("tools/ci/milestones.py", ("build", "kernel")),
     ("tools/ci/os-qemu.sh", ("qemu",)),
     ("tools/ci/screenshot.py", ("qemu",)),
     ("tools/ci/test-matrix.sh", ("test-matrix",)),

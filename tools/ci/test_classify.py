@@ -48,6 +48,7 @@ class Rules(unittest.TestCase):
     def test_lane_script_selects_its_lane(self):
         self.assertEqual(on(classify.classify(["tools/ci/os-qemu.sh"])), {"qemu"})
         self.assertEqual(on(classify.classify(["tools/ci/unsafe-review-gate.sh"])), {"unsafe"})
+        self.assertEqual(on(classify.classify(["tools/ci/milestones.py"])), {"build", "kernel"})
 
     def test_unknown_path_selects_everything(self):
         v = classify.classify(["docs/x.md", "brand-new-dir/file"])
