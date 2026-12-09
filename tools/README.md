@@ -8,7 +8,10 @@ Host-side tools.
   `pins.json` holds the pinned QEMU, OVMF and SeaBIOS versions and firmware
   digests.
 - `ci/`: the scripts the CI workflows run: `os-build.sh` (KOS-010) and
-  `os-qemu.sh` (KOS-011). Both run the same way locally.
+  `os-qemu.sh` (KOS-011). Both run the same way locally. `classify.py`
+  picks the lanes a pull request needs from the paths merging it changes;
+  `.github/workflows/ci.yml` runs them and reports one `ci-summary` check.
+  Unknown paths, conflicts and changes to CI itself run every lane.
 - `fixtures/`: import, verification and hosted baseline for the pilot-a1
   fixtures (KOS-012); see `fixtures/pilot-a1/README.md`.
 - `porting/`: `verifier-matrix.sh` regenerates the command outputs behind
