@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "comment": "KOS-015 matrix definition. Hand-edited and reviewed. The matrix itself (test-matrix.md) is generated from evidence records by tools/matrix/test_matrix.py and cannot be edited by hand.",
+  "tiers": [
+    {
+      "id": "T0",
+      "name": "QEMU Q35",
+      "pass_means": "The kernel, run under the pinned QEMU on the q35 machine with the pinned firmware build, behaved as the row expects. Shows behaviour on that QEMU version, machine type and firmware, and on nothing else; never a hardware result (ADR 0005)."
+    },
+    {
+      "id": "T1",
+      "name": "Reference board",
+      "pass_means": "The kernel behaved as the row expects on the reference board named in docs/hardware/reference-x86_64.md, with its recorded firmware revision and settings, following the recorded procedure. This is the tier a hardware claim cites."
+    },
+    {
+      "id": "T2",
+      "name": "Other physical machines",
+      "pass_means": "The kernel behaved as the row expects on one other machine that has a record under docs/hardware/. Shows that machine only; it widens no claim about any other model."
+    }
+  ],
+  "columns": [
+    {"id": "t0-ovmf", "tier": "T0", "title": "T0 QEMU Q35 + OVMF (UEFI)", "record_kind": "emulator", "firmware": ["ovmf"], "machine_type": "q35"},
+    {"id": "t0-seabios", "tier": "T0", "title": "T0 QEMU Q35 + SeaBIOS (BIOS)", "record_kind": "emulator", "firmware": ["seabios"], "machine_type": "q35"},
+    {"id": "t1-uefi", "tier": "T1", "title": "T1 reference board, UEFI", "record_kind": "physical", "firmware": ["uefi"], "machine_ids": ["ref-x86_64-01"]},
+    {"id": "t1-bios", "tier": "T1", "title": "T1 reference board, legacy BIOS", "record_kind": "physical", "firmware": ["legacy-bios"], "machine_ids": ["ref-x86_64-01"]},
+    {"id": "t2", "tier": "T2", "title": "T2 other physical machines", "record_kind": "physical", "firmware": ["uefi", "legacy-bios"], "machine_ids_except": ["ref-x86_64-01"]}
+  ],
+  "rows": [
+    {"id": "uefi-boot", "title": "UEFI boot", "issues": ["KOS-104"], "columns": ["t0-ovmf", "t1-uefi", "t2"], "tests": ["uefi-boot"], "expected_outcome": "pass"},
+    {"id": "bios-boot", "title": "BIOS boot", "issues": ["KOS-106"], "columns": ["t0-seabios", "t1-bios", "t2"], "tests": ["bios-boot"], "expected_outcome": "pass"},
+    {"id": "missing-initramfs", "title": "Missing initramfs is reported, not a crash", "issues": ["KOS-308"], "tests": ["missing-initramfs-rejected"], "expected_outcome": "pass"},
+    {"id": "invalid-kernel-elf", "title": "Invalid kernel ELF is rejected by the loader", "issues": ["KOS-102", "KOS-104", "KOS-106"], "tests": ["invalid-kernel-elf-rejected"], "expected_outcome": "pass"},
+    {"id": "corrupted-bootinfo", "title": "Corrupted BootInfo is rejected by the kernel", "issues": ["KOS-107"], "tests": ["corrupted-bootinfo-rejected"], "expected_outcome": "pass"},
+    {"id": "invalid-memory-map", "title": "Invalid memory map is rejected", "issues": ["KOS-107"], "tests": ["invalid-memory-map-rejected"], "expected_outcome": "pass"},
+    {"id": "no-framebuffer", "title": "No framebuffer: serial console only", "issues": ["KOS-108"], "tests": ["no-framebuffer-serial-fallback"], "expected_outcome": "pass"},
+    {"id": "one-cpu", "title": "One CPU", "issues": ["KOS-211"], "tests": ["one-cpu"], "expected_outcome": "pass", "emulator_cpus": {"min": 1, "max": 1}},
+    {"id": "multiple-cpus", "title": "Multiple CPUs", "issues": ["KOS-211"], "tests": ["multiple-cpus"], "expected_outcome": "pass", "emulator_cpus": {"min": 2}},
+    {"id": "storage-unavailable", "title": "Storage unavailable is reported, not a crash", "issues": ["KOS-404", "KOS-405"], "tests": ["storage-unavailable-reported"], "expected_outcome": "pass"},
+    {"id": "network-unavailable", "title": "Network unavailable is reported, not a crash", "issues": ["KOS-502"], "tests": ["network-unavailable-reported"], "expected_outcome": "pass"},
+    {"id": "kernel-panic", "title": "Kernel panic is reported on serial and halts", "issues": ["KOS-103", "KOS-210"], "tests": [], "expected_outcome": "fail", "require_panic": true},
+    {"id": "invalid-application-signature", "title": "Invalid application signature is refused", "issues": [], "later": true, "tests": ["invalid-application-signature-refused"], "expected_outcome": "pass"},
+    {"id": "untrusted-model-package", "title": "Untrusted model package is refused", "issues": [], "later": true, "tests": ["untrusted-model-package-refused"], "expected_outcome": "pass"}
+  ],
+  "measurements": [
+    {"id": "boot-time", "metric": "Boot time: firmware handoff to the kernel's first serial line, and to init ready", "unit": "ms", "gates": ["G1", "G2"], "method": "Timestamps on serial: TSC at loader entry and kernel milestones, converted with the calibrated TSC rate; QEMU wall time recorded separately", "baseline": null, "budget": null},
+    {"id": "peak-ram", "metric": "Peak physical memory in use", "unit": "KiB", "gates": ["G1", "G2", "G3"], "method": "Frame-allocator high-water mark printed at shutdown", "baseline": null, "budget": null},
+    {"id": "stack", "metric": "Peak stack use per kernel stack and per service thread", "unit": "bytes", "gates": ["G2"], "method": "Stack painted with a pattern at creation and scanned at exit", "baseline": null, "budget": null},
+    {"id": "ipc-latency", "metric": "IPC round-trip latency, call and reply", "unit": "ns", "gates": ["G2"], "method": "TSC deltas over a fixed number of round trips between two processes, median and 99th percentile", "baseline": null, "budget": null},
+    {"id": "verify-time", "metric": "Time to verify one pilot-a1 envelope", "unit": "ms", "gates": ["G3"], "method": "TSC around the verifier call for each pilot-a1 vector, against the hosted baseline (fixtures/pilot-a1/baseline/)", "baseline": null, "budget": null},
+    {"id": "proof-time", "metric": "Time to produce one proof", "unit": "ms", "gates": ["G5"], "method": "TSC around proving, inside the resource envelope of KOS-508", "baseline": null, "budget": null}
+  ]
+}
