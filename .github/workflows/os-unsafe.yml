@@ -1,0 +1,47 @@
+# KOS-008: unsafe-code policy. The audit checks the allow-list, the lint
+# tables and the committed inventory; the negative cases prove the policy
+# rejects what it must. See docs/UNSAFE-POLICY.md.
+name: os-unsafe
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: os-unsafe-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+
+      - name: Unsafe policy and inventory
+        run: |
+          cargo run -q -p fzkml-unsafe-audit --locked -- check
+          {
+            echo "## Unsafe inventory"
+            echo
+            echo '```'
+            cat unsafe-inventory.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Negative cases
+        run: tools/ci/unsafe-negative.sh
