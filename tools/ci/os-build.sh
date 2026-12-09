@@ -56,7 +56,7 @@ cargo clippy -p fzkml-kernel --target x86_64-unknown-none --locked -- -D warning
 
 # Libraries the kernel and loaders link (KOS-101 onward): lint and build
 # them for the bare-metal target too. They produce no artifact.
-guest_libs=(fzkml-boot-info)
+guest_libs=(fzkml-boot-info fzkml-memory)
 for lib in "${guest_libs[@]}"; do
   step "cargo clippy ($lib on x86_64-unknown-none)"
   cargo clippy -p "$lib" --target x86_64-unknown-none --locked -- -D warnings

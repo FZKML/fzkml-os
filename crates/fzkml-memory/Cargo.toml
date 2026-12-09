@@ -1,0 +1,19 @@
+[package]
+name = "fzkml-memory"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Physical frame allocator (ADR 0006): a buddy allocator over a region list, host-tested"
+
+[lib]
+bench = false
+
+[dependencies]
+# Workspace crate: memory map entry and kind types (ADR 0003).
+fzkml-boot-info = { path = "../fzkml-boot-info" }
+
+[lints]
+workspace = true

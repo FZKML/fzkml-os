@@ -26,6 +26,7 @@ A crate in more than one class is counted once per class.
 | Crate | Role | Target |
 |---|---|---|
 | `fzkml-boot-info` | `guest` | `x86_64-unknown-none` |
+| `fzkml-memory` | `guest` | `x86_64-unknown-none` |
 | `fzkml-kernel` | `guest` | `x86_64-unknown-none` |
 | `fzkml-test-stub-efi` | `guest-test` | `x86_64-unknown-uefi` |
 | `fzkml-qemu` | `host-tool` | `x86_64-unknown-linux-gnu` |

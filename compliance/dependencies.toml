@@ -18,6 +18,11 @@ role = "guest"
 target = "x86_64-unknown-none"
 
 [[workspace]]
+name = "fzkml-memory"
+role = "guest"
+target = "x86_64-unknown-none"
+
+[[workspace]]
 name = "fzkml-kernel"
 role = "guest"
 target = "x86_64-unknown-none"
