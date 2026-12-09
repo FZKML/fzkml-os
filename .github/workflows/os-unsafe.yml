@@ -45,3 +45,6 @@ jobs:
 
       - name: Negative cases
         run: tools/ci/unsafe-negative.sh
+
+      - name: Review gate tests (offline)
+        run: tools/ci/unsafe-review-test.sh

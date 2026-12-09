@@ -149,6 +149,24 @@ fn allowlist() -> Result<(Vec<Allowed>, Vec<String>)> {
             "{ALLOWLIST}: [review] approvals must be at least 1"
         ));
     }
+    // Optional: the GitHub logins whose approvals count. Absent or empty
+    // means any collaborator other than the author.
+    if let Some(r) = t.get("review").and_then(|r| r.get("reviewers")) {
+        let ok = r.as_array().is_some_and(|a| {
+            a.iter().all(|v| {
+                v.as_str().is_some_and(|s| {
+                    !s.is_empty()
+                        && s.len() <= 39
+                        && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+                })
+            })
+        });
+        if !ok {
+            problems.push(format!(
+                "{ALLOWLIST}: [review] reviewers must be a list of GitHub logins"
+            ));
+        }
+    }
     Ok((out, problems))
 }
 
