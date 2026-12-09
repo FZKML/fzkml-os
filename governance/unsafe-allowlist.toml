@@ -23,3 +23,10 @@ path = "tests/stubs/efi"
 owner = "Session D (CI, evidence, drivers and hardware lab)"
 scope = "UEFI entry symbol and COM1 / isa-debug-exit port I/O for the QEMU harness test stub. Test-only; never part of an image."
 admitted = "KOS-008"
+
+[[crate]]
+name = "fzkml-sync"
+path = "crates/fzkml-sync"
+owner = "Session B (kernel core)"
+scope = "Lock primitives: Send/Sync impls and UnsafeCell access for IrqSpinLock and OnceCell; x86_64 inline assembly reading RFLAGS and executing cli/sti (kernel builds only)."
+admitted = "KOS-208"

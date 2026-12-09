@@ -27,6 +27,12 @@ const ROLES: &[&str] = &["guest", "guest-test", "host-tool"];
 const BUILD_HOST: &str = "build-host";
 const DEV: &str = "dev";
 const NOT_BUILT: &str = "not built";
+/// Target conditions under which a crate is built only for host-side tests.
+/// A dependency gated on one of these is classed `dev`, whatever its kind.
+/// `cargo metadata --filter-platform` cannot evaluate such custom cfgs, so it
+/// keeps their edges whenever another kind (e.g. a dev-dependency on the same
+/// crate) keeps the dependency in the graph.
+const TEST_ONLY_CFGS: &[&str] = &["cfg(loom)"];
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -169,7 +175,7 @@ fn metadata(platform: Option<&str>) -> Result<Meta> {
                     .as_array()
                     .into_iter()
                     .flatten()
-                    .map(|k| k["kind"].as_str().unwrap_or("normal").to_string())
+                    .map(|k| edge_kind(k["kind"].as_str(), k["target"].as_str()))
                     .collect();
                 (s(&d["pkg"]), kinds)
             })
@@ -181,6 +187,14 @@ fn metadata(platform: Option<&str>) -> Result<Meta> {
         members,
         edges,
     })
+}
+
+/// Kind of a resolved dependency edge, as `classify` reads it.
+fn edge_kind(kind: Option<&str>, target: Option<&str>) -> String {
+    if target.is_some_and(|t| TEST_ONLY_CFGS.contains(&t)) {
+        return DEV.to_string();
+    }
+    kind.unwrap_or("normal").to_string()
 }
 
 impl Meta {
@@ -830,7 +844,18 @@ fn render(ledger: &Table, meta: &Meta) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::exact_pin;
+    use super::{edge_kind, exact_pin};
+
+    #[test]
+    fn edge_kinds() {
+        assert_eq!(edge_kind(None, None), "normal");
+        assert_eq!(edge_kind(Some("build"), None), "build");
+        assert_eq!(edge_kind(Some("dev"), None), "dev");
+        assert_eq!(edge_kind(None, Some("cfg(unix)")), "normal");
+        // Built only under RUSTFLAGS="--cfg loom", for host tests.
+        assert_eq!(edge_kind(None, Some("cfg(loom)")), "dev");
+        assert_eq!(edge_kind(Some("build"), Some("cfg(loom)")), "dev");
+    }
 
     #[test]
     fn exact_pins() {
