@@ -176,6 +176,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
+name = "fzkml-acpi"
+version = "0.0.0"
+
+[[package]]
 name = "fzkml-boot-bios"
 version = "0.0.0"
 dependencies = [
@@ -219,6 +223,7 @@ version = "0.0.0"
 name = "fzkml-kernel"
 version = "0.0.0"
 dependencies = [
+ "fzkml-acpi",
  "fzkml-boot-info",
 ]
 

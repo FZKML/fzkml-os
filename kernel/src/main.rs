@@ -24,8 +24,11 @@
 #![no_std]
 #![no_main]
 
+mod apic;
 mod arch;
+mod clock;
 mod cpu;
+mod devmap;
 mod diag;
 mod exceptions;
 mod fb;
@@ -33,8 +36,10 @@ mod font;
 #[cfg(feature = "qemu-test")]
 mod ktest;
 // Only the in-kernel tests edit page tables so far.
+mod irq;
 #[cfg(feature = "qemu-test")]
 mod paging;
+mod platform;
 mod serial;
 
 use core::panic::PanicInfo;
@@ -95,6 +100,7 @@ pub extern "sysv64" fn _start(boot_info: *const u8) -> ! {
         h.physmap_virt_base.get() + h.stack_phys.get() + h.stack_size.get(),
     );
     report(&info);
+    platform::init(&info);
     if let Some((what, start, len)) = reservation_overlapping_usable(&info) {
         kprintln!(
             "FZKML-KERNEL-ERROR reservation-overlap: {what} {start:#x}+{len:#x} overlaps usable memory"

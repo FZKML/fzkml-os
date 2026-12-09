@@ -20,6 +20,7 @@ summary="${GITHUB_STEP_SUMMARY:-/dev/null}"
 targets=(
   "crates/fzkml-boot-info validate tests/vectors 65536"
   "crates/fzkml-elf parse tests/corpus 65536"
+  "crates/fzkml-acpi tables tests/corpus 65536"
 )
 
 step() { printf '\n== %s\n' "$*"; }

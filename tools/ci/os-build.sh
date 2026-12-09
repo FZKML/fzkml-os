@@ -69,7 +69,7 @@ cargo clippy -p fzkml-boot-bios --target x86_64-unknown-none --features qemu-tes
 
 # Libraries the kernel and loaders link (KOS-101 onward): lint and build
 # them for the bare-metal target too. They produce no artifact.
-guest_libs=(fzkml-boot-info fzkml-elf)
+guest_libs=(fzkml-acpi fzkml-boot-info fzkml-elf)
 for lib in "${guest_libs[@]}"; do
   step "cargo clippy ($lib on x86_64-unknown-none)"
   cargo clippy -p "$lib" --target x86_64-unknown-none --locked -- -D warnings

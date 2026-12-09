@@ -16,6 +16,8 @@
 #    Tests that must panic or fault run in boots of their own, and one
 #    boot runs a test that fails on purpose: it must fail and name the
 #    test.
+# 4. The nested-fault backtraces symbolise (KOS-210), and the measured
+#    timer rate is collected into OUT_DIR/timer-rate.txt (KOS-206).
 #
 # Evidence records and serial logs go to OUT_DIR. The script fails if any
 # case differs from its expectation or a record fails validation.
@@ -40,6 +42,7 @@ MIRIFLAGS="-Zmiri-disable-isolation" cargo "+$nightly" miri test --locked \
   -p fzkml-boot-info --lib --test vectors
 MIRIFLAGS="-Zmiri-disable-isolation" cargo "+$nightly" miri test --locked \
   -p fzkml-elf --test corpus
+MIRIFLAGS="-Zmiri-disable-isolation" cargo "+$nightly" miri test --locked -p fzkml-acpi --lib --test tables -- --skip fuzz_target
 
 step "build the kernel, both loaders and the test images"
 FZKML_SOURCE_REV="$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)"
@@ -135,6 +138,23 @@ for fw in ovmf seabios; do
   fi
 done
 
+step "measured timer rate (KOS-206)"
+# The evidence for KOS-206: the rate the timer test measured on each boot
+# path, and the platform the kernel found. The test itself enforces the
+# tolerance; this collects the numbers in one file.
+rates="$out/timer-rate.txt"
+: > "$rates"
+for fw in ovmf seabios; do
+  log="$out/$fw-ktest-suite/serial.log"
+  if ! grep -q '^fzkml-timer: ' "$log"; then
+    echo "$fw: no fzkml-timer line in the suite log" >&2
+    failed=1
+    continue
+  fi
+  grep -E '^(acpi|apic|clock|fzkml-timer): |^ktest: (pit says|[0-9]+ reads)' "$log" | sed "s/^/$fw: /" >> "$rates"
+done
+cat "$rates"
+
 {
   echo "## os-kernel"
   echo
@@ -151,6 +171,12 @@ tests = ", ".join(f"{t['name']} {t['outcome']}" for t in r["tests"])
 print(f"| `{r['name']}` | {r['expected_outcome']} | {r['outcome']} | {tests} |")
 PY
   done
+  echo
+  echo "Measured timer rate (KOS-206):"
+  echo
+  echo '```'
+  grep 'fzkml-timer: ' "$rates" || true
+  echo '```'
 } >> "$summary"
 
 exit "$failed"

@@ -14,6 +14,7 @@ description = "FZKML OS microkernel (KOS-103 skeleton)"
 qemu-test = []
 
 [dependencies]
+fzkml-acpi = { path = "../crates/fzkml-acpi" }
 fzkml-boot-info = { path = "../crates/fzkml-boot-info" }
 
 [[bin]]

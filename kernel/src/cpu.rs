@@ -7,7 +7,8 @@
 //! - TSS: interrupt stacks IST1 (double fault), IST2 (NMI) and IST3
 //!   (machine check), 16 KiB each, so those exceptions run on a known-good
 //!   stack even when the current one has overflowed. No I/O bitmap.
-//! - IDT: the 32 exception vectors, to the stubs in `exceptions.rs`.
+//! - IDT: the 32 exception vectors and the 224 interrupt vectors, to the
+//!   stubs in `exceptions.rs`.
 //! - Protection: NX and CR0.WP are required (the loader sets them, ADR
 //!   0003); SMEP and SMAP are enabled when CPUID reports them. What is
 //!   active is recorded in [`features`] and printed at boot.

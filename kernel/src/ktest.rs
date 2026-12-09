@@ -24,7 +24,7 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 
 use fzkml_boot_info::{BootInfo, MemoryKind, PAGE_SIZE};
 
-use crate::{EXIT_FAIL, EXIT_PASS, arch, kprintln};
+use crate::{EXIT_FAIL, EXIT_PASS, apic, arch, clock, devmap, irq, kprintln, serial};
 
 /// What a test must do to pass.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,6 +86,36 @@ pub(crate) static TESTS: &[Test] = &[
         expect: Expect::Pass,
         suite: true,
         run: protection_features,
+    },
+    Test {
+        name: "devmap.reuses-pages",
+        expect: Expect::Pass,
+        suite: true,
+        run: devmap_reuses_pages,
+    },
+    Test {
+        name: "apic.serial-irq",
+        expect: Expect::Pass,
+        suite: true,
+        run: serial_irq,
+    },
+    Test {
+        name: "clock.calibrated",
+        expect: Expect::Pass,
+        suite: true,
+        run: clock_calibrated,
+    },
+    Test {
+        name: "clock.monotonic",
+        expect: Expect::Pass,
+        suite: true,
+        run: clock_monotonic,
+    },
+    Test {
+        name: "timer.tick-rate",
+        expect: Expect::Pass,
+        suite: true,
+        run: timer_tick_rate,
     },
     Test {
         name: "cpu.stack-overflow-double-fault",
@@ -433,4 +463,123 @@ fn diag_inner(x: u64) -> Result<(), &'static str> {
     // page-fault handler ends the run.
     unsafe { p.write_volatile(x) };
     Ok(())
+}
+
+// --- KOS-206: interrupts, timer and clock -------------------------------------
+
+/// The timer test's rate and interval, and the tolerance it allows on the
+/// measured rate (documented in tests/README.md). Under QEMU without KVM
+/// the emulated timer drops a periodic tick whenever the host runs its
+/// callback a whole period late; at 100 Hz that takes a 10 ms stall, which
+/// keeps the loss well inside the tolerance on a loaded CI runner.
+const TICK_HZ: u64 = 100;
+const TICK_WINDOW_NS: u64 = 1_000_000_000;
+const TICK_TOLERANCE_PERCENT: u64 = 10;
+
+/// Mapping a page the device window already maps, even after the CPU has
+/// used it (setting its accessed bit), returns the same address and takes
+/// no new page.
+fn devmap_reuses_pages(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    let before = devmap::pages_used();
+    check(before > 0, "nothing mapped in the device window")?;
+    // The local APIC page, mapped and read at boot.
+    let a = devmap::map(0xFEE0_0000, 4)?;
+    let b = devmap::map(0xFEE0_0010, 4)?;
+    check(b == a + 0x10, "same page mapped at two addresses")?;
+    check(
+        devmap::pages_used() == before,
+        "a mapped page was mapped again",
+    )
+}
+
+/// COM1's IRQ reaches the CPU through the I/O APIC: route ISA IRQ 4, ask
+/// the UART for a transmitter-empty interrupt, and wait up to 100 ms.
+fn serial_irq(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    let vector = apic::ISA_BASE + irq::COM1_IRQ;
+    let before = irq::count(vector);
+    let gsi = apic::route_isa(irq::COM1_IRQ)?;
+    serial::request_tx_interrupt();
+    let start = clock::now_ns();
+    irq::enable();
+    while irq::count(vector) == before && clock::now_ns() - start < 100_000_000 {
+        core::hint::spin_loop();
+    }
+    irq::disable();
+    apic::mask_isa(irq::COM1_IRQ);
+    let taken = irq::count(vector) - before;
+    kprintln!("ktest: com1 irq 4 -> gsi {gsi} -> vector {vector:#x}: {taken} interrupt(s)");
+    check(taken > 0, "no COM1 interrupt within 100 ms")
+}
+
+/// The clock agrees with PIT channel 2, which it is not driven by when the
+/// source is the HPET or the TSC, within 10 %.
+fn clock_calibrated(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    check(
+        clock::lapic_timer_hz() != 0,
+        "local APIC timer not calibrated",
+    )?;
+    let t0 = clock::now_ns();
+    let want = clock::pit_wait_ms(50);
+    let got = clock::now_ns() - t0;
+    kprintln!("ktest: pit says {want} ns, clock says {got} ns");
+    check(
+        got.abs_diff(want) * 100 <= want * TICK_TOLERANCE_PERCENT,
+        "clock and PIT disagree by more than 10 %",
+    )
+}
+
+/// 10^6 reads of the clock never go backwards, nor does the source under
+/// it (so the never-decreases guard in `now_ns` hides nothing).
+fn clock_monotonic(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    const READS: u32 = 1_000_000;
+    let (mut last, mut last_source) = (clock::now_ns(), clock::source_ns());
+    let (mut back, mut source_back) = (0u32, 0u32);
+    let first = last;
+    for _ in 0..READS {
+        let now = clock::now_ns();
+        let source = clock::source_ns();
+        back += u32::from(now < last);
+        source_back += u32::from(source < last_source);
+        last = now;
+        last_source = source;
+    }
+    kprintln!(
+        "ktest: {READS} reads over {} ns; {back} backwards, source {source_back} backwards",
+        last - first
+    );
+    check(back == 0, "clock went backwards")?;
+    check(source_back == 0, "clock source went backwards")?;
+    check(last > first, "clock did not advance")
+}
+
+/// The local APIC timer, programmed at 100 Hz from its calibration, fires
+/// 100 times a second within the tolerance, measured on the clock over
+/// one second.
+fn timer_tick_rate(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    let hz = clock::lapic_timer_hz();
+    check(hz >= TICK_HZ, "local APIC timer not calibrated")?;
+    let count = u32::try_from(hz / TICK_HZ).map_err(|_| "timer period does not fit")?;
+    let before = irq::count(apic::TIMER_VECTOR);
+    apic::timer_periodic(count);
+    let start = clock::now_ns();
+    let mut elapsed = 0;
+    while elapsed < TICK_WINDOW_NS {
+        irq::wait();
+        elapsed = clock::now_ns() - start;
+    }
+    irq::disable();
+    apic::timer_stop();
+    let ticks = irq::count(apic::TIMER_VECTOR) - before;
+    let measured = ticks * 1_000_000_000 / elapsed;
+    // The same rate in hundredths of a hertz, for the log.
+    let centi = ticks * 100_000_000_000 / elapsed;
+    kprintln!(
+        "fzkml-timer: requested {TICK_HZ} Hz (initial count {count} at {hz} Hz), {ticks} ticks in {elapsed} ns, measured {}.{:02} Hz, tolerance {TICK_TOLERANCE_PERCENT} %",
+        centi / 100,
+        centi % 100
+    );
+    check(
+        measured.abs_diff(TICK_HZ) * 100 <= TICK_HZ * TICK_TOLERANCE_PERCENT,
+        "timer rate outside the tolerance",
+    )
 }
