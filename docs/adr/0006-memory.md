@@ -139,9 +139,11 @@ KOS-203 implements this in `crates/fzkml-memory`.
   therefore lasts longest for the devices that need it.
 
 **The crate holds no memory of its own and contains no `unsafe` code.** Its
-state is a set of per-order bitmaps in a `&mut [u64]` the kernel supplies.
-The crate says how many words a given span needs: about two bits per frame
-of span, or 0.006 % of memory. It never reads or writes the frames it
+state is a set of bitmaps in a `&mut [u64]` the kernel supplies: one per
+order, recording which blocks are free, and one recording which frames were
+ever added, so a free of memory the allocator never managed is refused. The
+crate says how many words a given span needs: about three bits per frame of
+span, under 0.01 % of memory. It never reads or writes the frames it
 manages: it hands out physical addresses, and the kernel maps or zeroes
 them. The kernel's only unsafe step is turning the bitmap's frames, taken
 from the physmap, into that slice.
@@ -372,7 +374,7 @@ taken up.
 | Alternative | Why not |
 |---|---|
 | **Bitmap or free-list frame allocator, no buddy** | Simpler, but cannot hand out aligned 2 MiB blocks or contiguous DMA buffers without a separate mechanism, and fragments with no way to merge. |
-| **Intrusive free lists stored in the free frames** (the classic buddy) | Needs the allocator to write through the physmap, so `fzkml-memory` would need `unsafe` code and could not be tested on the host without simulating physical memory. External bitmaps cost two bits per frame and keep the crate safe. |
+| **Intrusive free lists stored in the free frames** (the classic buddy) | Needs the allocator to write through the physmap, so `fzkml-memory` would need `unsafe` code and could not be tested on the host without simulating physical memory. External bitmaps cost about three bits per frame and keep the crate safe. |
 | **seL4-style untyped memory handed to user space** | ADR 0002 already chose kernel allocation with quotas instead. |
 | **Slabs addressed through the physmap** (as Linux does) | Saves a page-table update per slab, but heap and physmap pointers become indistinguishable, and the heap's size is bounded only by bookkeeping. Can be revisited if KOS-207's measurements show the mapping cost matters. |
 | **A dedicated low-memory DMA zone reserved at boot** | Wastes memory on machines with no 32-bit devices. An address limit on the shared allocator, with general allocations taken from the top, serves the same need. |
