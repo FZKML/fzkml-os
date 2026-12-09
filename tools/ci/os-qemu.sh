@@ -28,23 +28,149 @@ step "build BIOS boot-sector stubs"
 "$harness" stub-bios --out "$out/inputs/bios-fail.img" --exit-value 0x11
 "$harness" stub-bios --out "$out/inputs/bios-hang.img" --hang
 
-# name | expected outcome | harness arguments
+step "build a disk image with mkimage (KOS-105)"
+# The EFI stub stands in for the UEFI loader (KOS-104) at
+# \EFI\BOOT\BOOTX64.EFI: OVMF must find and run it from the GPT/FAT32 image.
+# The image (about 133 MiB) stays out of OUT_DIR, which is uploaded; its
+# SHA-256 is in the record and the manifest is kept.
+cargo build -p fzkml-mkimage --locked
+cargo build -p fzkml-kernel --target x86_64-unknown-none --locked
+disk_dir="$(mktemp -d)"
+trap 'rm -rf "$disk_dir"' EXIT
+target/debug/fzkml-mkimage --loader-efi "$efi_stub" \
+  --kernel target/x86_64-unknown-none/debug/fzkml-kernel \
+  --out "$disk_dir/stub-disk.img" --manifest "$out/inputs/stub-disk-manifest.json"
+
+step "build the kernel and the kernel-boot stubs (KOS-103, KOS-107)"
+# The kernel-boot stub embeds the kernel, command line, initramfs and an
+# optional BootInfo fault at build time, so it is built once per variant.
+# The kernel is built with `qemu-test`, which lets `fzkml.test=` and every
+# controlled failure end the run through isa-debug-exit. The stubs stay out
+# of OUT_DIR with the disk image.
+FZKML_SOURCE_REV="$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)"
+export FZKML_SOURCE_REV
+cargo build -p fzkml-kernel --target x86_64-unknown-none --features qemu-test --locked
+cp target/x86_64-unknown-none/debug/fzkml-kernel "$disk_dir/kernel-qemu-test.elf"
+# Until the initramfs format exists (KOS-3xx), the kernel only checks that
+# one was handed over.
+printf 'fzkml test initramfs\n' > "$disk_dir/initrd.img"
+# variant | command line | initramfs | BootInfo fault
+variants=(
+  "banner|fzkml.test=banner|$disk_dir/initrd.img|"
+  "panic|fzkml.test=panic|$disk_dir/initrd.img|"
+  "framebuffer|fzkml.test=framebuffer|$disk_dir/initrd.img|"
+  "reject-magic|fzkml.test=banner|$disk_dir/initrd.img|magic"
+  "reject-version|fzkml.test=banner|$disk_dir/initrd.img|version"
+  "reject-overlap|fzkml.test=banner|$disk_dir/initrd.img|overlap"
+  "no-initramfs|fzkml.test=banner||"
+)
+for v in "${variants[@]}"; do
+  IFS='|' read -r variant cmdline initrd fault <<<"$v"
+  FZKML_STUB_KERNEL="$disk_dir/kernel-qemu-test.elf" FZKML_STUB_CMDLINE="$cmdline" \
+    FZKML_STUB_INITRD="$initrd" FZKML_STUB_CORRUPT="$fault" \
+    cargo build -p fzkml-test-stub-boot --target x86_64-unknown-uefi --locked
+  cp target/x86_64-unknown-uefi/debug/fzkml-test-stub-boot.efi "$disk_dir/kernel-boot-$variant.efi"
+done
+kb() { echo "--payload kernel --firmware ovmf --efi-app $disk_dir/kernel-boot-$1.efi"; }
+
+step "build the UEFI and BIOS loaders and their disk images (KOS-104, KOS-106)"
+# The loaders are built with `qemu-test`, so a loader failure ends the run
+# with the failure code instead of halting until the timeout.
+cargo build -p fzkml-boot-uefi --target x86_64-unknown-uefi --features qemu-test --locked
+cargo build -p fzkml-boot-bios --target x86_64-unknown-none --features qemu-test --locked
+loader="$disk_dir/fzkml-boot-uefi.efi"
+cp target/x86_64-unknown-uefi/debug/fzkml-boot-uefi.efi "$loader"
+stage1=target/x86_64-unknown-none/debug/fzkml-bios-stage1
+stage2=target/x86_64-unknown-none/debug/fzkml-bios-stage2
+kernel_sha256="$(sha256sum "$disk_dir/kernel-qemu-test.elf" | cut -d' ' -f1)"
+# An ELF that fzkml-elf rejects (code 18, W^X); mkimage only checks the magic.
+bad_elf=crates/fzkml-elf/tests/corpus/bad-18-rwx.elf
+# image name | kernel | command line
+images=(
+  "loader-banner|$disk_dir/kernel-qemu-test.elf|fzkml.test=banner"
+  "loader-framebuffer|$disk_dir/kernel-qemu-test.elf|fzkml.test=framebuffer"
+  "loader-invalid-elf|$bad_elf|"
+)
+for i in "${images[@]}"; do
+  IFS='|' read -r image kernel cmdline <<<"$i"
+  printf '%s\n' "$cmdline" > "$disk_dir/$image-cmdline.txt"
+  target/debug/fzkml-mkimage --loader-efi "$loader" --kernel "$kernel" \
+    --initrd "$disk_dir/initrd.img" --cmdline "$disk_dir/$image-cmdline.txt" \
+    --bios-stage1 "$stage1" --bios-stage2 "$stage2" \
+    --out "$disk_dir/$image.img" --manifest "$out/inputs/$image-manifest.json"
+done
+# Damaged copies of the banner image, for the BIOS loader's checks: one
+# kernel byte changed after the boot map was written (its SHA-256 no longer
+# matches), and the boot map's KERNEL.ELF record cleared.
+python3 -I - "$disk_dir/loader-banner.img" "$out/inputs/loader-banner-manifest.json" \
+  "$disk_dir/loader-stale.img" "$disk_dir/loader-no-kernel.img" <<'PY'
+import json, sys
+image, manifest, stale, no_kernel = sys.argv[1:]
+data = bytearray(open(image, "rb").read())
+lba = next(f["first_lba"] for f in json.load(open(manifest))["files"]
+           if f["path"] == "\\FZKML\\KERNEL.ELF")
+s = bytearray(data)
+s[lba * 512 + 4096] ^= 0xFF
+open(stale, "wb").write(s)
+m = bytearray(data)
+m[2048 * 512 + 16:2048 * 512 + 64] = bytes(48)
+open(no_kernel, "wb").write(m)
+PY
+# The records name the kernel ELF and the loader the image was built from,
+# so the dual-boot check below can compare them.
+kernel_elf="$disk_dir/kernel-qemu-test.elf"
+# ld/bd IMAGE [KERNEL]: KERNEL is the ELF the image holds, when not that one.
+ld() { echo "--payload kernel --firmware ovmf --disk $disk_dir/$1.img --artifact kernel=${2:-$kernel_elf} --artifact loader=$loader"; }
+bd() { echo "--payload kernel --firmware seabios --disk $disk_dir/$1.img --artifact kernel=${2:-$kernel_elf} --artifact loader=$stage2"; }
+
+# name | expected outcome | line the serial log must contain (or empty) | harness arguments
 cases=(
-  "ovmf-efi-stub-pass|pass|--firmware ovmf --efi-app $efi_stub"
-  "seabios-boot-sector-pass|pass|--firmware seabios --disk $out/inputs/bios-pass.img"
-  "seabios-boot-sector-fail|fail|--firmware seabios --disk $out/inputs/bios-fail.img"
-  "seabios-boot-sector-timeout|timeout|--firmware seabios --disk $out/inputs/bios-hang.img --timeout-secs 10"
+  "ovmf-efi-stub-pass|pass|fzkml-test: efi-app-serial pass|--payload test-stub --firmware ovmf --efi-app $efi_stub"
+  "ovmf-mkimage-disk-stub-pass|pass|fzkml-test: efi-app-serial pass|--payload test-stub --firmware ovmf --disk $disk_dir/stub-disk.img"
+  "ovmf-kernel-banner|pass|framebuffer: none; serial only|$(kb banner)"
+  "ovmf-kernel-framebuffer|pass|fzkml-test: kernel-framebuffer pass|$(kb framebuffer) --display std-vga --screenshot-on fzkml-fb:"
+  "ovmf-kernel-panic|fail|fzkml-panic: forced by fzkml.test=panic|$(kb panic)"
+  "ovmf-kernel-reject-magic|fail|BOOTINFO-REJECT 2 BadMagic|$(kb reject-magic)"
+  "ovmf-kernel-reject-version|fail|BOOTINFO-REJECT 3 UnsupportedVersion|$(kb reject-version)"
+  "ovmf-kernel-reject-overlap|fail|BOOTINFO-REJECT 13 MemoryMapOverlap|$(kb reject-overlap)"
+  "ovmf-kernel-no-initramfs|fail|FZKML-KERNEL-ERROR no-initramfs|$(kb no-initramfs)"
+  "ovmf-uefi-loader-banner|pass|kernel-sha256 $kernel_sha256|$(ld loader-banner)"
+  "ovmf-uefi-loader-framebuffer|pass|fzkml-test: kernel-framebuffer pass|$(ld loader-framebuffer) --display std-vga --screenshot-on fzkml-fb:"
+  "ovmf-uefi-loader-invalid-elf|fail|FZKML-LOADER-ERROR invalid-elf|$(ld loader-invalid-elf "$bad_elf")"
+  # The firmware's own ESP holds only the loader: no \FZKML\KERNEL.ELF.
+  "ovmf-uefi-loader-missing-kernel|fail|FZKML-LOADER-ERROR missing-kernel|--payload kernel --firmware ovmf --efi-app $loader"
+  "seabios-bios-loader-banner|pass|kernel-sha256 $kernel_sha256|$(bd loader-banner)"
+  "seabios-bios-loader-invalid-elf|fail|FZKML-LOADER-ERROR invalid-elf|$(bd loader-invalid-elf "$bad_elf")"
+  "seabios-bios-loader-stale-boot-map|fail|FZKML-LOADER-ERROR stale-boot-map|$(bd loader-stale)"
+  "seabios-bios-loader-missing-kernel|fail|FZKML-LOADER-ERROR missing-kernel|$(bd loader-no-kernel)"
+  "seabios-boot-sector-pass|pass|fzkml-test: boot-sector-serial pass|--payload test-stub --firmware seabios --disk $out/inputs/bios-pass.img"
+  "seabios-boot-sector-fail|fail||--payload test-stub --firmware seabios --disk $out/inputs/bios-fail.img"
+  "seabios-boot-sector-timeout|timeout||--payload test-stub --firmware seabios --disk $out/inputs/bios-hang.img --timeout-secs 10"
 )
 
 failed=0
 records=()
 for c in "${cases[@]}"; do
-  IFS='|' read -r name expect args <<<"$c"
+  IFS='|' read -r name expect diagnostic args <<<"$c"
   step "run $name (expect $expect)"
   # shellcheck disable=SC2086 # args is a word list on purpose
-  if ! "$harness" run --name "$name" --payload test-stub --expect "$expect" \
+  if ! "$harness" run --name "$name" --expect "$expect" \
       --out "$out/$name" $args; then
     failed=1
+  fi
+  # A panic in a positive case fails it, whatever the exit code says.
+  if [[ "$expect" == pass ]] && grep -qF -- "fzkml-panic:" "$out/$name/serial.log"; then
+    echo "$name: panic marker in a positive case" >&2
+    failed=1
+  fi
+  # The outcome alone does not say why a run failed: check the diagnostic.
+  if [[ -n "$diagnostic" ]] && ! grep -qF -- "$diagnostic" "$out/$name/serial.log"; then
+    echo "$name: serial log lacks: $diagnostic" >&2
+    failed=1
+  fi
+  # A screenshot must show text, not a blank screen; keep a PNG copy.
+  if [[ -f "$out/$name/screenshot.ppm" ]]; then
+    python3 -I tools/ci/screenshot.py "$out/$name/screenshot.ppm" "$out/$name/screenshot.png" || failed=1
   fi
   records+=("$out/$name/record.json")
 done
@@ -52,10 +178,47 @@ done
 step "validate records"
 "$harness" validate "${records[@]}" || failed=1
 
+step "dual boot: one image, one kernel, both loaders (KOS-109)"
+# The OVMF and SeaBIOS banner runs booted the same image. Both records must
+# name that image and the one kernel ELF built above, both must have
+# passed, and both loaders must have printed that ELF's SHA-256.
+python3 -I - "$kernel_sha256" "$out/ovmf-uefi-loader-banner" "$out/seabios-bios-loader-banner" \
+  > "$out/dual-boot.log" <<'PY' || failed=1
+import json, sys
+kernel_sha, dirs = sys.argv[1], sys.argv[2:]
+ok = True
+def check(what, good):
+    global ok
+    print(("ok: " if good else "FAILED: ") + what)
+    ok = ok and good
+images = set()
+for d in dirs:
+    r = json.load(open(f"{d}/record.json"))
+    name = r["name"]
+    roles = {}
+    for a in r["artifacts"]:
+        roles.setdefault(a["role"], []).append(a["sha256"])
+    check(f"{name}: outcome pass", r["outcome"] == "pass")
+    check(f"{name}: record names the kernel ELF {kernel_sha}", roles.get("kernel") == [kernel_sha])
+    serial = open(f"{d}/serial.log", errors="replace").read()
+    check(f"{name}: loader printed kernel-sha256 {kernel_sha}", f"kernel-sha256 {kernel_sha}" in serial)
+    check(f"{name}: no panic marker", "fzkml-panic:" not in serial and not r["panic"]["detected"])
+    images.update(roles.get("disk-image", []))
+check(f"both runs booted one disk image ({', '.join(sorted(images))})", len(images) == 1)
+sys.exit(0 if ok else 1)
+PY
+cat "$out/dual-boot.log"
+
 {
   echo "## os-qemu"
   echo
-  echo "Emulator runs of the harness test stubs. Not kernel results, not hardware results."
+  echo "Emulator runs of the harness test stubs and the kernel skeleton. Not hardware results."
+  echo
+  echo "Dual boot (one image, one kernel, OVMF and SeaBIOS):"
+  echo
+  echo '```'
+  cat "$out/dual-boot.log" 2>/dev/null || echo "not run"
+  echo '```'
   echo
   echo "| Case | Firmware | Expected | Outcome | Debug exit | ms |"
   echo "|---|---|---|---|---|---|"

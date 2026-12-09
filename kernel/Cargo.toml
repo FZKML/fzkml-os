@@ -6,7 +6,17 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
-description = "FZKML OS microkernel (skeleton)"
+description = "FZKML OS microkernel (KOS-103 skeleton)"
+
+[features]
+# QEMU harness conventions (ADR 0005): exit through isa-debug-exit and run
+# the test selected by the command line. Never in a release image.
+qemu-test = []
+
+[dependencies]
+fzkml-boot-info = { path = "../crates/fzkml-boot-info" }
+fzkml-memory = { path = "../crates/fzkml-memory" }
+fzkml-sync = { path = "../crates/fzkml-sync" }
 
 [[bin]]
 name = "fzkml-kernel"
@@ -15,14 +25,17 @@ path = "src/main.rs"
 test = false
 bench = false
 
-# The kernel is on the unsafe allow-list (KOS-008). It may not inherit the
-# workspace `forbid`, so it repeats the workspace lints with
-# `unsafe_code = "deny"`, which individual items may allow with a SAFETY note.
+# On the unsafe allow-list (governance/unsafe-allowlist.toml, KOS-008). It may
+# not inherit the workspace `forbid`, so it repeats the workspace lints with
+# `unsafe_code = "deny"`, allowed on individual items with a SAFETY note, plus
+# the lints docs/UNSAFE-POLICY.md requires of allow-listed crates.
 [lints.rust]
 unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
 missing_debug_implementations = "warn"
 unreachable_pub = "warn"
 
 [lints.clippy]
 undocumented_unsafe_blocks = "deny"
 missing_safety_doc = "deny"
+multiple_unsafe_ops_per_block = "deny"
