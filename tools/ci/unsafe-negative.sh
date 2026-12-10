@@ -98,6 +98,29 @@ fresh
 sed -i 's/^undocumented_unsafe_blocks = "deny"/undocumented_unsafe_blocks = "warn"/' "$work/tree/kernel/Cargo.toml"
 expect_failure "required-lint-weakened" "undocumented_unsafe_blocks must be \"deny\"" audit
 
+# 7. The review policy names reviewers in a form the gate cannot use.
+fresh
+sed -i 's/^reviewers = \[\]/reviewers = "alice"/' "$work/tree/governance/unsafe-allowlist.toml"
+expect_failure "review-reviewers-not-a-list" "[review] reviewers must be a list of GitHub logins" audit
+
+# 8. An allow-list entry with no owner: every exception needs a named owner,
+#    scope and admitting issue.
+fresh
+python3 - "$work/tree/governance/unsafe-allowlist.toml" <<'PY'
+import re, sys
+p = sys.argv[1]
+s = open(p).read()
+s2 = re.sub(r'(?m)^owner = .*\n', '', s, count=1)
+assert s2 != s, "no owner line to remove"
+open(p, "w").write(s2)
+PY
+expect_failure "allowlist-entry-without-owner" "crate #1 has no 'owner'" audit
+
+# 9. An allow-list entry with an empty scope.
+fresh
+sed -i '0,/^scope = .*/s//scope = "  "/' "$work/tree/governance/unsafe-allowlist.toml"
+expect_failure "allowlist-entry-with-empty-scope" "crate #1 has no 'scope'" audit
+
 {
   echo "## Unsafe policy negative cases"
   echo
