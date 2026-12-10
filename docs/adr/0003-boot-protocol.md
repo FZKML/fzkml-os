@@ -311,6 +311,21 @@ produce exactly that code.
 | 24 | `BadFramebuffer` | `FRAMEBUFFER` is set and a dimension is zero, `fb_stride` < `fb_width × 4`, `fb_size` < `fb_stride × fb_height`, `fb_format` is not 1 or 2, or the range overlaps a RAM-set entry; or the flag is clear and any `fb_` field is non-zero |
 | 25 | `BadEntropy` | `entropy_seed_len` is not 0 or 32, or does not match bit 2; bytes of `entropy_seed` past `entropy_seed_len` are non-zero |
 
+**Rules the table does not name** (amended in KOS-101). Three layout rules
+above need a place in the order, and the validator gives them one:
+
+- A memory map entry's `reserved` field is checked after code 9, once the
+  entries are known to be in bounds, and fails with code 6
+  `ReservedNotZero`.
+- A byte of the variable area that lies in neither the memory map nor a
+  string is checked straight after code 16, and fails with code 6
+  `ReservedNotZero`.
+- A validator given a byte slice rather than a pointer fails with code 5
+  `BadTotalSize` when the slice holds fewer than `total_size` bytes. Bytes
+  past `total_size` are ignored.
+
+The `fzkml-boot-info` crate implements these, and its fixtures cover them.
+
 **On rejection,** the kernel writes `BOOTINFO-REJECT <code> <name>` to COM1
 and halts with interrupts masked. It does not touch memory outside its own
 image and stack to report the error. In the QEMU harness's test

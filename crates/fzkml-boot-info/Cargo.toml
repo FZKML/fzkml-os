@@ -1,0 +1,20 @@
+[package]
+name = "fzkml-boot-info"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "BootInfo v1 types and validator (ADR 0003), shared by the kernel and both loaders"
+
+[lib]
+# Host benchmarks are not used; doc tests run with the unit tests.
+bench = false
+
+[dependencies]
+# Ledger: compliance/dependencies.toml. Only `derive`; no `std`, no `alloc`.
+zerocopy = { version = "=0.8.66", default-features = false, features = ["derive"] }
+
+[lints]
+workspace = true

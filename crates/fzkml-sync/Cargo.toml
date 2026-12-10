@@ -1,0 +1,42 @@
+[package]
+name = "fzkml-sync"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Kernel synchronisation primitives: spinlocks, IRQ-safe locks, once-cells (KOS-208)"
+
+[dependencies]
+# Plain spinlock. Only the spin mutex is built: no lock_api, no std.
+spin = { version = "=0.12.3", default-features = false, features = ["spin_mutex"] }
+
+# Loom replaces the atomics and UnsafeCell when the crate is built with
+# RUSTFLAGS="--cfg loom" on the host. Never part of a kernel build.
+[target.'cfg(loom)'.dependencies]
+loom = "=0.7.3"
+
+# The same loom, again as a host test dependency. cargo-deny and
+# fzkml-deps-ledger evaluate `cfg(loom)` as false and would otherwise drop
+# loom and everything it pulls in from their graphs: no licence or advisory
+# check, and the report would call it "not built". Listed here, it is
+# checked and classed `dev`, which is what it is. Keep both pins equal.
+[dev-dependencies]
+loom = "=0.7.3"
+
+# On the unsafe allow-list (governance/unsafe-allowlist.toml, KOS-208). It may
+# not inherit the workspace `forbid`, so it repeats the workspace lints with
+# `unsafe_code = "deny"`, allowed on individual items with a SAFETY note, plus
+# the lints docs/UNSAFE-POLICY.md requires of allow-listed crates.
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)"] }
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+missing_safety_doc = "deny"
+multiple_unsafe_ops_per_block = "deny"

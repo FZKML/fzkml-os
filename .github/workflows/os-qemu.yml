@@ -1,6 +1,8 @@
 # KOS-011: boot test payloads under pinned QEMU and firmware, write and
 # validate evidence records. The steps live in tools/ci/os-qemu.sh.
-# KOS-109 extends this workflow to dual-boot the kernel.
+# KOS-109: one disk image carrying both loaders boots the same kernel ELF
+# under OVMF and SeaBIOS; the negative cases fail in each loader; the
+# records of both banner runs must name that one ELF's digest.
 name: os-qemu
 
 on:
@@ -29,29 +31,37 @@ jobs:
         with:
           persist-credentials: false
 
+      # Diagnostics first, before anything is installed: the manifest means
+      # the upload below always has a file, so an early failure keeps its own
+      # message instead of gaining a "no files found" error.
+      - name: Start diagnostics
+        id: diag
+        run: tools/ci/ci-diag.sh init "$RUNNER_TEMP/diag" os-qemu
+
       - name: Install the pinned Rust toolchain
-        run: rustup toolchain install
+        run: tools/ci/ci-diag.sh run "$RUNNER_TEMP/diag" install-rust -- rustup toolchain install
 
       - name: Install the pinned QEMU and firmware
-        run: |
-          cargo build -p fzkml-qemu --locked
-          packages="$(target/debug/fzkml-qemu apt-packages)"
-          echo "Installing: $packages"
-          sudo apt-get update -q
-          # shellcheck disable=SC2086 # word list of package=version specs
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends $packages
+        run: tools/ci/ci-diag.sh run "$RUNNER_TEMP/diag" install-qemu -- tools/ci/install-qemu.sh
 
       - name: Run harness cases
-        run: tools/ci/os-qemu.sh "$RUNNER_TEMP/os-qemu"
+        run: tools/ci/ci-diag.sh run "$RUNNER_TEMP/diag" os-qemu -- tools/ci/os-qemu.sh "$RUNNER_TEMP/os-qemu"
+
+      - name: Tool versions and failing stage
+        if: always() && steps.diag.outcome == 'success'
+        run: |
+          tools/ci/ci-diag.sh versions "$RUNNER_TEMP/diag"
+          tools/ci/ci-diag.sh summary "$RUNNER_TEMP/diag"
 
       # CI output is untrusted, whatever the trigger. It becomes retained
       # evidence only when committed under evidence/ (docs/adr/0005).
       - name: Upload untrusted records and logs
-        if: always()
+        if: always() && steps.diag.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: untrusted-os-qemu-${{ github.sha }}
           path: |
+            ${{ runner.temp }}/diag
             ${{ runner.temp }}/os-qemu
             !${{ runner.temp }}/os-qemu/**/esp
             !${{ runner.temp }}/os-qemu/**/ovmf-vars.fd
