@@ -175,6 +175,28 @@ for c in "${cases[@]}"; do
   records+=("$out/$name/record.json")
 done
 
+step "kernel diagnostics (KOS-103)"
+# The outcomes alone do not show why a kernel run ended: the banner run
+# must have printed the kernel banner and no panic, and the forced-panic run
+# must have panicked with its message, not stopped for another reason.
+python3 -I - "$out/ovmf-kernel-banner/record.json" "$out/ovmf-kernel-panic/record.json" <<'PY' || failed=1
+import json, sys
+banner, panic = (json.load(open(p)) for p in sys.argv[1:])
+problems = []
+if banner["panic"]["detected"] or [t["name"] for t in banner["tests"]] != ["kernel-banner"]:
+    problems.append("ovmf-kernel-banner: expected one kernel-banner test and no panic")
+msg = panic["panic"]["message"] or ""
+if not panic["panic"]["detected"] or not msg.startswith("forced by fzkml.test=panic at kernel/src/"):
+    problems.append(f"ovmf-kernel-panic: no forced-panic diagnostic (got {msg!r})")
+if panic["exit"]["debug_exit_value"] != 0x11:
+    problems.append("ovmf-kernel-panic: did not exit with the failure code 0x11")
+for p in problems:
+    print(p, file=sys.stderr)
+if not problems:
+    print("kernel diagnostics: banner run clean; panic run panicked with its message and exit 0x11")
+sys.exit(1 if problems else 0)
+PY
+
 step "validate records"
 "$harness" validate "${records[@]}" || failed=1
 

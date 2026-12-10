@@ -75,8 +75,6 @@ CONTRACT: dict[str, dict[str, str]] = {
     "qemu": {"state": "called", "workflow": "os-qemu.yml"},
     "test-matrix": {"state": "called", "workflow": "test-matrix.yml"},
     "fixtures": {"state": "called", "workflow": "os-fixtures.yml"},
-    # The KOS stack brings these workflows; each runs on its own
-    # pull_request trigger until it is converted to workflow_call.
     "deps": {"state": "separate", "workflow": "os-deps.yml", "check": "deps"},
     "unsafe": {"state": "separate", "workflow": "os-unsafe.yml", "check": "audit"},
     "fuzz": {"state": "separate", "workflow": "os-fuzz.yml", "check": "fuzz"},
