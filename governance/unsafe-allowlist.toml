@@ -9,6 +9,10 @@
 # Approvals required at the PR head from people other than the PR author
 # when the inventory or this file changes.
 approvals = 1
+# GitHub logins whose approvals count, for example ["octocat"]. Empty means
+# any repository collaborator, member or owner other than the PR author.
+# The gate reads this from the PR's base branch, never from the PR.
+reviewers = []
 
 [[crate]]
 name = "fzkml-kernel"

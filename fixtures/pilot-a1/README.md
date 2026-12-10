@@ -79,8 +79,12 @@ This was run from a clean target directory on upstream's pinned toolchain
 (Rust 1.85.1) in the Linux cloud container this PR was prepared in (Ubuntu
 24.04.5, x86_64), by `tools/fixtures/hosted-baseline.sh`. It is not a result
 from upstream's own CI. To re-run it on a GitHub runner, start `os-fixtures`
-by hand with **hosted_baseline** checked; that job compares the summary with
-the stored one and warns on a difference.
+by hand with **hosted_baseline** checked (it also runs weekly). That job
+compares the fresh log with the stored one by meaning
+(`tools/fixtures/compare_baseline.py`): timing and host lines are ignored,
+and any change in the result, the counts, a test's outcome, the commit, the
+command or the toolchain fails it. The fresh log is kept as the
+`untrusted-hosted-baseline` artifact for 14 days.
 
 ## Re-pinning
 

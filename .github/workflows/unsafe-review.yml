@@ -1,7 +1,9 @@
-# KOS-008: a PR that changes unsafe-inventory.txt or the unsafe allow-list
-# needs the `unsafe-review` label and approvals of its head commit from people
-# other than its author. Runs again when labels or reviews change, so the
-# latest result reflects the PR's current state. See docs/UNSAFE-POLICY.md.
+# KOS-008: a PR whose merge would change unsafe-inventory.txt or the unsafe
+# allow-list needs the `unsafe-review` label and approvals of its head commit
+# from eligible reviewers other than its author. Runs again when the PR, its
+# base, labels or reviews change; the gate reads the PR's current state from
+# the API, so a re-run of an old event cannot pass on old data. Read-only
+# token. See docs/UNSAFE-POLICY.md.
 name: unsafe-review
 
 on:
@@ -28,11 +30,32 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Require unsafe review when unsafe code changes
+      # The PR's files are data here: the gate and its decision filter come
+      # from the base commit, so a PR cannot change the rules it is judged
+      # by. Only the PR that first adds the gate (the base has none) runs
+      # its own copy; that PR needs a human review in any case.
+      - name: Take the gate from the base commit
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          files=(tools/ci/unsafe-review-gate.sh tools/ci/unsafe-review-decide.jq)
+          from="$BASE_SHA"
+          for f in "${files[@]}"; do
+            git cat-file -e "$BASE_SHA:$f" 2>/dev/null || from="$HEAD_SHA"
+          done
+          mkdir -p "$RUNNER_TEMP/gate"
+          git archive "$from" "${files[@]}" | tar -x -C "$RUNNER_TEMP/gate"
+          if [[ "$from" == "$BASE_SHA" ]]; then
+            echo "Gate from the base commit ${BASE_SHA:0:7}."
+          else
+            echo "::warning::The base has no gate; running the PR's own copy (bootstrap)."
+          fi
+
+      - name: Require unsafe review when merging would change unsafe code
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: tools/ci/unsafe-review-gate.sh
+        run: bash "$RUNNER_TEMP/gate/tools/ci/unsafe-review-gate.sh"
