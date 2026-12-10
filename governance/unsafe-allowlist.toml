@@ -1,0 +1,43 @@
+# Crates allowed to contain unsafe code or assembly (KOS-008).
+# Policy: docs/UNSAFE-POLICY.md. Changing this file needs the `unsafe-review`
+# label and a second reviewer, exactly like a change to unsafe code.
+#
+# Every other workspace crate must use `[lints] workspace = true`, which
+# forbids unsafe code.
+
+[review]
+# Approvals required at the PR head from people other than the PR author
+# when the inventory or this file changes.
+approvals = 1
+# GitHub logins whose approvals count, for example ["octocat"]. Empty means
+# any repository collaborator, member or owner other than the PR author.
+# The gate reads this from the PR's base branch, never from the PR.
+reviewers = []
+
+[[crate]]
+name = "fzkml-kernel"
+path = "kernel"
+owner = "Session B (kernel core)"
+scope = "Kernel entry symbol, COM1 and PIT port I/O, and the framebuffer window (page-table edit, TLB flush, uncached MMIO writes) now; later the x86-64 architecture layer: CPU tables, paging, interrupts, context switch, port and MMIO access."
+admitted = "KOS-008"
+
+[[crate]]
+name = "fzkml-test-stub-efi"
+path = "tests/stubs/efi"
+owner = "Session D (CI, evidence, drivers and hardware lab)"
+scope = "UEFI entry symbol and COM1 / isa-debug-exit port I/O for the QEMU harness test stub. Test-only; never part of an image."
+admitted = "KOS-008"
+
+[[crate]]
+name = "fzkml-test-stub-boot"
+path = "tests/stubs/kernel-boot"
+owner = "Session B (kernel core)"
+scope = "UEFI boot-services calls, firmware table reads, control registers, page-table switch and the jump to the kernel, for the QEMU harness stub that boots the kernel skeleton. Test-only; never part of an image. Superseded by the UEFI loader (KOS-104)."
+admitted = "KOS-103"
+
+[[crate]]
+name = "fzkml-boot-uefi"
+path = "boot/uefi"
+owner = "Session A (boot and platform)"
+scope = "UEFI loader (ADR 0004): firmware calls the uefi crate leaves unsafe (page allocations as slices, GOP and RNG protocol access, the raw GetMemoryMap/ExitBootServices path), RSDP reads, CPUID, COM1 and isa-debug-exit port I/O, control registers, the page-table switch and the jump to the kernel."
+admitted = "KOS-104"
