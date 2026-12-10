@@ -25,7 +25,10 @@
     "environment"
   ],
   "properties": {
-    "schema_version": { "const": "1.0.0" },
+    "schema_version": {
+      "description": "1.1.0 adds the optional `screenshots` array; a 1.0.0 record has none.",
+      "enum": ["1.0.0", "1.1.0"]
+    },
     "record_kind": { "enum": ["emulator", "physical"] },
     "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$" },
     "created_utc": {
@@ -84,6 +87,22 @@
       "description": "Emulator: the exact argument vector. Physical: absent; see machine.procedure.",
       "type": "array",
       "items": { "type": "string" }
+    },
+    "screenshots": {
+      "description": "Display captures the harness took during the run (schema 1.1.0), each after the serial log first showed `after_serial_line`. Emulator records only.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "sha256", "bytes", "format", "after_serial_line"],
+        "properties": {
+          "path": { "type": "string", "minLength": 1 },
+          "sha256": { "$ref": "#/$defs/sha256" },
+          "bytes": { "type": "integer", "minimum": 0 },
+          "format": { "enum": ["ppm", "png"] },
+          "after_serial_line": { "type": "string", "minLength": 1 }
+        }
+      }
     },
     "serial": {
       "type": "object",

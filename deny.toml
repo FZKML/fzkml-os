@@ -1,0 +1,81 @@
+# KOS-009: cargo-deny policy for the OS workspace. Run with
+# `cargo deny --locked check` (CI: .github/workflows/os-deps.yml).
+# compliance/dependencies.md says what each crate is for and who reviewed it.
+
+[graph]
+# Only the platforms we build for. Crates that exist in Cargo.lock only for
+# other platforms (wasm, Windows) are not checked and never built.
+targets = [
+    "x86_64-unknown-linux-gnu", # host tools, build scripts and proc macros
+    "x86_64-unknown-none",      # kernel and BIOS-path code
+    "x86_64-unknown-uefi",      # UEFI loader and test stub
+]
+all-features = false
+
+[output]
+feature-depth = 1
+
+[advisories]
+# Every RustSec advisory (vulnerability, unmaintained, unsound, notice, yanked)
+# is an error. An exception needs an `ignore` entry with the advisory ID and a
+# reason, added in a reviewed PR.
+version = 2
+yanked = "deny"
+unmaintained = "all"
+unsound = "all"
+ignore = []
+
+[licenses]
+version = 2
+# Permissive licences compatible with shipping the OS under Apache-2.0, and
+# only those some crate actually needs (cargo-deny warns about unused ones).
+# Adding one here is a licence review: say why in the PR.
+allow = [
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "MIT",
+    "MIT-0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+confidence-threshold = 0.93
+exceptions = [
+    # libfuzzer-sys bundles LLVM's libFuzzer (NCSA). It appears only in the
+    # fuzz workspaces (crates/*/fuzz), which tools/ci/os-fuzz.sh checks with
+    # this file; it is never linked into an image or a shipped tool (KOS-102).
+    { crate = "libfuzzer-sys", allow = ["NCSA"] },
+    # ucs2 (UCS-2 string conversion) is MPL-2.0 only, and the `uefi` crate,
+    # which ADR 0004 names for the UEFI loader, depends on it. MPL-2.0 is
+    # file-level copyleft: shipping it unmodified in the loader binary asks
+    # only that its source stays available, which crates.io provides. Any
+    # change to ucs2's files would have to be published under MPL-2.0
+    # (KOS-104).
+    { crate = "ucs2", allow = ["MPL-2.0"] },
+]
+
+[licenses.private]
+# Workspace crates are `publish = false`; their licence is the workspace's.
+ignore = true
+
+[bans]
+multiple-versions = "deny"
+wildcards = "deny"
+allow-wildcard-paths = true
+highlight = "all"
+# Duplicates we accept for now. Each needs a reason and is reviewed again when
+# the crates that pull it in are updated.
+skip = [
+    # syn 3 arrives through ref-cast-impl (a proc macro under jsonschema, used
+    # by fzkml-qemu); fzkml-unsafe-audit uses syn 2 (KOS-008). Both are
+    # build-host only and never linked into a guest image. Remove once the
+    # audit tool moves to syn 3.
+    { crate = "syn@2.0.119", reason = "host-only; fzkml-unsafe-audit still on syn 2" },
+]
+deny = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
