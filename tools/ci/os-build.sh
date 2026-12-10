@@ -83,8 +83,9 @@ done
 step "cargo clippy (fzkml-sync on x86_64-unknown-none)"
 cargo clippy -p fzkml-sync --target x86_64-unknown-none --locked -- -D warnings
 
-step "acceptance checker tests (freestanding, boot milestones)"
+step "acceptance checker tests (freestanding, boot milestones, dual boot)"
 python3 -I tools/ci/test_acceptance.py
+python3 -I tools/ci/test_dual_boot.py
 
 step "cargo test (host crates)"
 cargo test --workspace --locked
