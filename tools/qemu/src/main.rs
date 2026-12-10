@@ -454,9 +454,7 @@ fn cmd_run(args: &[String]) -> Result<u8> {
     let mut outcome = decide(timed_out, debug_exit_value, &tests, &panic);
     // The payload kind is the caller's claim; the serial log must back it,
     // so a stub run cannot be recorded as a kernel result (ADR 0005).
-    if let Some(why) = payload_mismatch(&payload, &serial_text)
-        && matches!(outcome, Outcome::Pass | Outcome::Fail)
-    {
+    if let Some(why) = payload_mismatch(&payload, &serial_text, outcome) {
         eprintln!("{name}: {why}; recording outcome error");
         outcome = Outcome::Error;
     }
@@ -595,14 +593,20 @@ fn valid_test_name(name: &str) -> bool {
 
 /// The kernel prints `FZKML kernel <version>` first on serial (KOS-103); a
 /// test stub never does. `Some(reason)` when the log contradicts the
-/// declared payload.
-fn payload_mismatch(payload: &str, serial: &str) -> Option<&'static str> {
+/// declared payload: a kernel run can only pass if the kernel ran (a loader
+/// that refuses the kernel is a legitimate `fail` before the banner), and a
+/// stub run that decided anything must not show a kernel banner.
+fn payload_mismatch(payload: &str, serial: &str, outcome: Outcome) -> Option<&'static str> {
     let kernel_banner = serial
         .lines()
         .any(|l| l.trim_start_matches('\r').starts_with("FZKML kernel "));
-    match (payload, kernel_banner) {
-        ("kernel", false) => Some("payload is kernel but serial has no kernel banner"),
-        ("test-stub", true) => Some("payload is test-stub but serial has a kernel banner"),
+    match (payload, kernel_banner, outcome) {
+        ("kernel", false, Outcome::Pass) => {
+            Some("payload is kernel and passed, but serial has no kernel banner")
+        }
+        ("test-stub", true, Outcome::Pass | Outcome::Fail) => {
+            Some("payload is test-stub but serial has a kernel banner")
+        }
         _ => None,
     }
 }
@@ -823,12 +827,17 @@ mod tests {
         let kernel_log =
             "loader\r\n\r\nFZKML kernel 0.0.0 (source x)\r\nfzkml-test: kernel-banner pass\r\n";
         let stub_log = "fzkml-stub: efi\r\nfzkml-test: efi-app-serial pass\r\n";
-        assert_eq!(payload_mismatch("kernel", kernel_log), None);
-        assert_eq!(payload_mismatch("test-stub", stub_log), None);
-        assert!(payload_mismatch("kernel", stub_log).is_some());
-        assert!(payload_mismatch("test-stub", kernel_log).is_some());
+        let loader_refusal = "FZKML-LOADER-ERROR missing-kernel\r\n";
+        let (pass, fail) = (Outcome::Pass, Outcome::Fail);
+        assert_eq!(payload_mismatch("kernel", kernel_log, pass), None);
+        assert_eq!(payload_mismatch("test-stub", stub_log, pass), None);
+        // A loader that refuses the kernel fails before the banner: allowed.
+        assert_eq!(payload_mismatch("kernel", loader_refusal, fail), None);
+        assert!(payload_mismatch("kernel", stub_log, pass).is_some());
+        assert!(payload_mismatch("test-stub", kernel_log, pass).is_some());
+        assert!(payload_mismatch("test-stub", kernel_log, fail).is_some());
         // Not a banner: the text appears mid-line.
-        assert!(payload_mismatch("kernel", "x FZKML kernel 0.0.0\n").is_some());
+        assert!(payload_mismatch("kernel", "x FZKML kernel 0.0.0\n", pass).is_some());
     }
 
     #[test]
