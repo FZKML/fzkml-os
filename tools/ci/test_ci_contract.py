@@ -21,6 +21,16 @@ import classify  # noqa: E402
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 CALLED = [lane for lane in classify.LANES if classify.CONTRACT[lane]["state"] == "called"]
 PLANNED = [lane for lane in classify.LANES if classify.CONTRACT[lane]["state"] == "planned"]
+
+
+def with_planned(*lanes: str) -> dict:
+    """This branch's contract with LANES declared planned. Tests of planned
+    lanes use it, so they hold on a branch that carries those workflows."""
+    contract = copy.deepcopy(classify.CONTRACT)
+    for lane in lanes:
+        contract[lane] = {"state": "planned", "workflow": classify.CONTRACT[lane]["workflow"],
+                          "tracking": "test"}
+    return contract
 BASE, HEAD = "a" * 40, "b" * 40
 
 
@@ -71,10 +81,10 @@ class Summary(unittest.TestCase):
 
     def test_planned_lanes_are_named_gaps_not_silent(self):
         v = verdict_for(["kernel/src/vm.rs"])
-        s = judge(needs_for(v))
+        s = judge(needs_for(v), contract=with_planned("image", "kernel", "unsafe"))
         self.assertTrue(s["ok"], s["failures"])
         gaps = {g.split(" ")[0] for g in s["gaps"]}
-        self.assertEqual(gaps, {"image", "kernel", "unsafe"} & set(PLANNED))
+        self.assertEqual(gaps, {"image", "kernel", "unsafe"})
         self.assertIn("Coverage gaps", classify.render(s))
 
     def test_push_takes_every_lane(self):
@@ -226,7 +236,9 @@ class RealRun(unittest.TestCase):
         self.needs = needs_for(self.v)
 
     def test_new_summary_names_the_unsafe_gap(self):
-        s = judge(self.needs, event="push", base=None, head=None)
+        # The contract main had then: os-unsafe planned.
+        s = judge(self.needs, event="push", base=None, head=None,
+                  contract=with_planned("unsafe"))
         self.assertIn("unsafe", {g.split(" ")[0] for g in s["gaps"]})
 
     def test_that_branch_cannot_hide_os_unsafe(self):
@@ -238,7 +250,7 @@ class RealRun(unittest.TestCase):
             pathlib.Path(tmp, ".github/workflows/os-unsafe.yml").write_text(
                 "name: os-unsafe\non:\n  pull_request:\n  push:\n    branches: [main]\n"
                 "jobs:\n  audit:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: exit 1\n")
-            errors = classify.check_contract(tmp)
+            errors = classify.check_contract(tmp, with_planned("unsafe"))
             self.assertTrue(any("unsafe: planned, but os-unsafe.yml exists" in e for e in errors),
                             errors)
             # ...as `separate` it passes but names the check to require...
@@ -334,7 +346,7 @@ class Contract(unittest.TestCase):
 
     def test_planned_lane_whose_workflow_exists(self):
         (self.wf / "os-kernel.yml").write_text("name: os-kernel\non:\n  workflow_call:\n")
-        self.assertError("kernel: planned, but os-kernel.yml exists")
+        self.assertError("kernel: planned, but os-kernel.yml exists", with_planned("kernel"))
 
     def test_unknown_workflow(self):
         (self.wf / "surprise.yml").write_text("name: surprise\non:\n  pull_request:\n")
@@ -355,6 +367,7 @@ class Contract(unittest.TestCase):
     def test_separate_lane_needs_a_pull_request_trigger_and_its_check(self):
         contract = copy.deepcopy(classify.CONTRACT)
         contract["deps"] = {"state": "separate", "workflow": "os-deps.yml", "check": "deps"}
+        (self.wf / "os-deps.yml").unlink(missing_ok=True)
         self.assertError("deps: separate, but os-deps.yml does not exist", contract)
         (self.wf / "os-deps.yml").write_text(
             "name: os-deps\non:\n  workflow_dispatch:\njobs:\n  deps:\n    runs-on: x\n")
@@ -458,7 +471,7 @@ class StackedAndRenamed(unittest.TestCase):
         main = self.git("rev-parse", "main")
         v = self.verdict(main, child)
         self.assertTrue(v["lanes"]["build"] and v["lanes"]["kernel"])
-        s = judge(needs_for(v), base=main, head=child)
+        s = judge(needs_for(v), base=main, head=child, contract=with_planned("kernel"))
         self.assertIn("kernel", {g.split(" ")[0] for g in s["gaps"]})
 
     def test_rename_out_of_a_lane_still_selects_it(self):
