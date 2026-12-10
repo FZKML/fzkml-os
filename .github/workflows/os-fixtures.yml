@@ -1,14 +1,27 @@
 # KOS-012: the pilot-a1 fixtures imported from FZKML/fzkml at a pinned
-# commit. Every push and PR checks them byte for byte against the pin and
-# against the upstream commit, and proves any change is rejected. The hosted
-# baseline (the manifest's own check, run upstream) is re-run on demand.
+# commit. Every push to main, and every PR that touches them (ci.yml),
+# checks them byte for byte against the pin and against the upstream
+# commit, and proves any change is rejected. The hosted
+# baseline (the manifest's own check, run upstream) is re-run on demand and
+# weekly, and must mean the same as the stored one: timing is normalized
+# away, a changed result, count, test, commit or toolchain fails
+# (tools/fixtures/compare_baseline.py).
 # See fixtures/pilot-a1/README.md.
 name: os-fixtures
 
 on:
-  push:
-    branches: [main]
-  pull_request:
+  # Pull requests and pushes to main run this through ci.yml, which runs it
+  # only when the changed paths need it (tools/ci/classify.py).
+  # Lane contract (tools/ci/LANES.md): `result` is ok or failed.
+  workflow_call:
+    outputs:
+      result:
+        description: "ok | failed"
+        value: ${{ jobs.fixtures.outputs.result }}
+  # Weekly on the default branch only: the byte checks plus the hosted
+  # baseline, which pull requests never run (it builds upstream, ~2 min).
+  schedule:
+    - cron: "29 5 * * 3"
   workflow_dispatch:
     inputs:
       hosted_baseline:
@@ -27,16 +40,23 @@ jobs:
   fixtures:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    outputs:
+      result: ${{ steps.verify.outputs.result }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Verify, compare with upstream, negative cases
-        run: tools/ci/os-fixtures.sh
+        id: verify
+        run: |
+          status=0
+          tools/ci/os-fixtures.sh || status=$?
+          if [[ $status -eq 0 ]]; then echo "result=ok" >> "$GITHUB_OUTPUT"; else echo "result=failed" >> "$GITHUB_OUTPUT"; fi
+          exit "$status"
 
   hosted-baseline:
-    if: github.event_name == 'workflow_dispatch' && inputs.hosted_baseline
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.hosted_baseline)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -55,8 +75,23 @@ jobs:
       - name: Run the manifest's check on FZKML/fzkml's own toolchain
         run: |
           (cd "$RUNNER_TEMP/fzkml" && rustup toolchain install)
-          tools/fixtures/hosted-baseline.sh "$RUNNER_TEMP/fzkml" "$RUNNER_TEMP/hosted-baseline.txt"
-          diff <(sed -n 's/^summary: //p' fixtures/pilot-a1/baseline/hosted-baseline.txt) \
-               <(sed -n 's/^summary: //p' "$RUNNER_TEMP/hosted-baseline.txt" | sed -E 's/finished in [0-9.]+s/finished in Xs/') \
-            || echo "::warning::test summary differs from the stored baseline (timing differences are expected)"
-          cat "$RUNNER_TEMP/hosted-baseline.txt" >> "$GITHUB_STEP_SUMMARY"
+          mkdir -p "$RUNNER_TEMP/baseline"
+          code=0
+          tools/fixtures/hosted-baseline.sh "$RUNNER_TEMP/fzkml" "$RUNNER_TEMP/baseline/hosted-baseline.txt" || code=$?
+          echo "hosted baseline exit code: $code"
+
+      - name: Same meaning as the stored baseline (timing ignored)
+        run: |
+          set -o pipefail
+          python3 -I tools/fixtures/compare_baseline.py \
+            fixtures/pilot-a1/baseline/hosted-baseline.txt "$RUNNER_TEMP/baseline/hosted-baseline.txt" \
+            --json "$RUNNER_TEMP/baseline/comparison.json" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the fresh baseline
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: untrusted-hosted-baseline
+          path: ${{ runner.temp }}/baseline/
+          retention-days: 14
+          if-no-files-found: warn
