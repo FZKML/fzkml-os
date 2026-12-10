@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["kernel", "tests/stubs/efi", "tools/qemu"]
+members = ["crates/fzkml-boot-info", "crates/fzkml-elf", "kernel", "tests/stubs/efi", "tools/deps-ledger", "tools/mkimage", "tools/qemu", "tools/unsafe-audit"]
 
 [workspace.package]
 version = "0.0.0"
@@ -10,9 +10,10 @@ license = "Apache-2.0"
 repository = "https://github.com/FZKML/fzkml-os"
 publish = false
 
-# Default for every crate: no unsafe code. Only the crates named in
-# docs/UNSAFE-POLICY.md (KOS-008) may define their own [lints] table with
-# `unsafe_code = "deny"` and allow it on individual, justified items.
+# Default for every crate: no unsafe code. Only the crates in
+# governance/unsafe-allowlist.toml may define their own [lints] table, with
+# `unsafe_code = "deny"` and the other lints docs/UNSAFE-POLICY.md requires.
+# `fzkml-unsafe-audit check` enforces this.
 [workspace.lints.rust]
 unsafe_code = "forbid"
 missing_debug_implementations = "warn"
