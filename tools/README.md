@@ -7,11 +7,18 @@ Host-side tools.
   (`schemas/evidence-v1.json`, `docs/adr/0005-testing-and-evidence.md`).
   `pins.json` holds the pinned QEMU, OVMF and SeaBIOS versions and firmware
   digests.
-- `ci/`: the scripts the CI workflows run: `os-build.sh` (KOS-010) and
-  `os-qemu.sh` (KOS-011). Both run the same way locally. `classify.py`
-  picks the lanes a pull request needs from the paths merging it changes;
-  `.github/workflows/ci.yml` runs them and reports one `ci-summary` check.
-  Unknown paths, conflicts and changes to CI itself run every lane.
+- `unsafe-audit/`: `fzkml-unsafe-audit` (KOS-008). It checks the unsafe-code
+  policy and writes `unsafe-inventory.txt` (`docs/UNSAFE-POLICY.md`).
+- `deps-ledger/`: `fzkml-deps-ledger` (KOS-009). It writes and checks the
+  dependency ledger in `compliance/` (`docs/DEPENDENCY-POLICY.md`).
+- `ci/`: the scripts the CI workflows run, among them `os-build.sh`
+  (KOS-010), `os-qemu.sh` (KOS-011), `unsafe-negative.sh`,
+  `unsafe-review-gate.sh` and `unsafe-review-test.sh` (KOS-008), and
+  `os-deps.sh` and `deps-negative.sh` (KOS-009). All but the review gate run
+  the same way locally. `classify.py` picks the lanes a pull request needs
+  from the paths merging it changes; `.github/workflows/ci.yml` runs them and
+  reports one `ci-summary` check. Unknown paths, conflicts and changes to CI
+  itself run every lane.
 - `fixtures/`: import, verification and hosted baseline for the pilot-a1
   fixtures (KOS-012); see `fixtures/pilot-a1/README.md`.
 - `porting/`: `verifier-matrix.sh` regenerates the command outputs behind

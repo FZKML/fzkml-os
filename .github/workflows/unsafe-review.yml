@@ -1,0 +1,52 @@
+# KOS-008, trusted verdict. A pull request into main whose merge would change
+# unsafe-inventory.txt or the unsafe allow-list needs the `unsafe-review`
+# label and approvals of its head from eligible reviewers other than its
+# author (docs/UNSAFE-POLICY.md). This is the check to require on main.
+#
+# Why pull_request_target: GitHub runs this file, and the gate it calls, as
+# they are on the base branch, so a pull request cannot edit the workflow or
+# the gate that judges it. In exchange nothing from the pull request may run
+# here: the checkout is the base commit, the PR head is fetched only as git
+# objects for `git merge-tree` and `git diff`, and the policy is read from the
+# base. The token is read-only.
+#
+# pull_request_target has no review trigger. After a review is submitted or
+# dismissed, re-run this job, or remove and re-add the label; the gate reads
+# the reviews as they are at run time. The advisory workflow
+# (unsafe-review-advisory.yml) reports on review events, without authority.
+name: unsafe-review
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, synchronize, reopened, labeled, unlabeled, edited]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: unsafe-review-trusted-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  unsafe-review:
+    name: unsafe-review
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      # The base commit this run was started for: the workflow's own commit.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Require unsafe review when merging would change unsafe code
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GATE_SHA: ${{ github.sha }}
+        run: bash tools/ci/unsafe-review-gate.sh
