@@ -1,10 +1,10 @@
-# KOS-008: a PR whose merge would change unsafe-inventory.txt or the unsafe
-# allow-list needs the `unsafe-review` label and approvals of its head commit
-# from eligible reviewers other than its author. Runs again when the PR, its
-# base, labels or reviews change; the gate reads the PR's current state from
-# the API, so a re-run of an old event cannot pass on old data. Read-only
-# token. See docs/UNSAFE-POLICY.md.
-name: unsafe-review
+# KOS-008, advisory. The same gate as unsafe-review.yml, run on pull request
+# and review events so that a review shows its effect at once. It has no
+# authority: this file runs as the pull request has it, so a pull request
+# could edit it. Require the trusted `unsafe-review` check, never this one.
+# The gate still comes from the base commit when the base has one, and the
+# token is read-only. See docs/UNSAFE-POLICY.md.
+name: unsafe-review-advisory
 
 on:
   pull_request:
@@ -17,11 +17,12 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: unsafe-review-${{ github.event.pull_request.number }}
+  group: unsafe-review-advisory-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:
-  unsafe-review:
+  unsafe-review-advisory:
+    name: unsafe-review (advisory)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

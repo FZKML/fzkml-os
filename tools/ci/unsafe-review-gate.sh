@@ -1,18 +1,23 @@
 #!/usr/bin/env bash
 # KOS-008: when merging a pull request would change the unsafe inventory or
 # the unsafe allow-list, require the `unsafe-review` label and approvals of
-# the PR head from eligible reviewers other than the author. Run by
-# .github/workflows/unsafe-review.yml, from the base commit's copy of this
-# script whenever the base has one; tested offline by unsafe-review-test.sh.
+# the PR head from eligible reviewers other than the author. Run by the
+# trusted workflow .github/workflows/unsafe-review.yml (pull_request_target:
+# the workflow and this script come from the base branch) and by the advisory
+# workflow unsafe-review-advisory.yml. Tested offline by unsafe-review-test.sh.
 #
 # Environment: GH_TOKEN, REPO (owner/name), PR (number), HEAD_SHA (the head
-# the triggering event was about). Optional: DECIDE (path to the decision
-# filter, default: next to this script), GITHUB_STEP_SUMMARY.
+# the triggering event was about). Optional: GATE_SHA (the commit this script
+# was taken from; when set, the base tip evaluated must carry the same gate),
+# DECIDE (decision filter; default next to this script), MAX_REVIEW_PAGES
+# (default 50, i.e. 5000 reviews), GITHUB_STEP_SUMMARY.
 #
-# Everything about the PR's current state comes from the API at run time,
-# not from the event payload, so a re-run or a run for a stale event cannot
-# pass on old data. The PR's own files are only read as git data, never run.
-# Every unexpected condition fails closed.
+# Exit status: 0 review complete or not needed; 1 a requirement is not met
+# (label, approvals, or the PR does not merge cleanly); 2 no decision could
+# be made: an API or git error, malformed data, or a PR, head or base that
+# changed under the run. Everything about the PR comes from the API and git
+# at run time, never from the event payload, and the PR's files are only
+# read as git data, never executed.
 set -euo pipefail
 
 : "${REPO:?}" "${PR:?}" "${HEAD_SHA:?}"
@@ -21,84 +26,133 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 decide="${DECIDE:-$here/unsafe-review-decide.jq}"
 watched=(unsafe-inventory.txt governance/unsafe-allowlist.toml)
 policy_path=governance/unsafe-allowlist.toml
-# Most review pages read (100 reviews each) before giving up.
+# The files that make up the gate; a base whose copy differs from GATE_SHA's
+# would be judged by rules other than its own.
+gate_files=(tools/ci/unsafe-review-gate.sh tools/ci/unsafe-review-decide.jq
+  .github/workflows/unsafe-review.yml)
 max_pages="${MAX_REVIEW_PAGES:-50}"
+sha_re='^[0-9a-f]{40}$'
 
-fail() {
-  echo "unsafe-review: $*" >&2
-  printf '## Unsafe review\n\n**Failed closed:** %s\n' "$*" >> "$summary"
+# Undecided: infrastructure, malformed data or a moving target. Exit 2.
+undecided() {
+  echo "unsafe-review: NO DECISION: $*" >&2
+  printf '## Unsafe review: no decision\n\n**No decision (exit 2):** %s\n\nThis is not a review verdict. Re-run the job once the cause is fixed.\n' "$*" >> "$summary"
+  exit 2
+}
+# A requirement that no review can satisfy. Exit 1.
+unmet() {
+  echo "unsafe-review: NOT MET: $*" >&2
+  printf '## Unsafe review: not met\n\n**Not met:** %s\n' "$*" >> "$summary"
   exit 1
 }
 
+read_pr() {
+  local j
+  j="$(gh api "repos/$REPO/pulls/$PR")" || undecided "cannot read PR #$PR from the API"
+  jq -e '(.head.sha | type == "string") and (.base.ref | type == "string") and
+         (.user.login | type == "string") and (.state | type == "string") and
+         (.labels | type == "array")' >/dev/null 2>&1 <<<"$j" ||
+    undecided "the API returned malformed data for PR #$PR"
+  printf '%s' "$j"
+}
+
 # 1. The PR as it is now.
-pr_json="$(gh api "repos/$REPO/pulls/$PR")" || fail "cannot read PR #$PR"
+pr_json="$(read_pr)"
 head="$(jq -r .head.sha <<<"$pr_json")"
 base_ref="$(jq -r .base.ref <<<"$pr_json")"
 author="$(jq -r .user.login <<<"$pr_json")"
 state="$(jq -r .state <<<"$pr_json")"
-[[ "$state" == open ]] || fail "PR #$PR is $state"
-if [[ "$head" != "$HEAD_SHA" ]]; then
-  fail "this run is for ${HEAD_SHA:0:7}, but the PR head is now ${head:0:7}; the run for the new head decides"
-fi
+[[ "$head" =~ $sha_re ]] || undecided "PR #$PR head '$head' is not a commit id"
+[[ "$state" == open ]] || undecided "PR #$PR is $state"
+[[ "$head" == "$HEAD_SHA" ]] ||
+  undecided "this run is for ${HEAD_SHA:0:12}, but the PR head is now ${head:0:12}; the run for the new head decides"
 
-# 2. The current base tip and the head, as git data only.
+# 2. One snapshot: the base tip and the head, fetched once as git data. The
+#    policy, the merge result and the gate's own version all come from it.
 git fetch --quiet --no-tags origin \
   "+refs/heads/$base_ref:refs/unsafe-review/base" \
   "+refs/pull/$PR/head:refs/unsafe-review/head" ||
-  fail "cannot fetch $base_ref and the PR head"
+  undecided "cannot fetch $base_ref and the head of PR #$PR"
 base="$(git rev-parse --verify 'refs/unsafe-review/base^{commit}')"
 [[ "$(git rev-parse --verify 'refs/unsafe-review/head^{commit}')" == "$head" ]] ||
-  fail "the fetched PR head is not ${head:0:7}"
+  undecided "the fetched PR head is not ${head:0:12}"
+if [[ -n "${GATE_SHA:-}" && "$GATE_SHA" != "$base" ]]; then
+  git cat-file -e "$GATE_SHA^{commit}" 2>/dev/null || undecided "gate commit ${GATE_SHA:0:12} is not available"
+  git diff --quiet "$GATE_SHA" "$base" -- "${gate_files[@]}" ||
+    undecided "the gate on $base_ref changed between ${GATE_SHA:0:12} (this run) and ${base:0:12} (the base now); start a new run (push, or remove and re-add the label)"
+fi
 
-# 3. What merging would change: the base against the merge result. Unlike
-#    `git diff base...head`, this is right when the histories have several
-#    merge bases. Renames count as a delete plus an add, so moving a watched
-#    file in or out of place is a change.
+# 3. What merging would change: the base against the merge result, which is
+#    right when the histories have several merge bases. Renames count as a
+#    delete plus an add.
+merged=""
 if ! merged="$(git merge-tree --write-tree --no-messages "$base" "$head" | head -1)" ||
   ! git cat-file -e "$merged^{tree}" 2>/dev/null; then
-  fail "PR #$PR conflicts with $base_ref (${base:0:7}); merge $base_ref into it so the change can be evaluated"
+  unmet "PR #$PR conflicts with $base_ref at ${base:0:12}; merge $base_ref into it so the change can be evaluated"
 fi
 changed="$(git diff --name-only --no-renames "$base" "$merged" -- "${watched[@]}")"
+
+evaluated() {
+  echo "| Evaluated | |"
+  echo "|---|---|"
+  echo "| PR | #$PR by @$author |"
+  echo "| Head | \`$head\` |"
+  echo "| Base | \`$base_ref\` at \`$base\` |"
+  echo "| Merge result tree | \`$merged\` |"
+  if [[ -n "${GATE_SHA:-}" ]]; then echo "| Gate | \`$GATE_SHA\` |"
+  else echo "| Gate | this checkout |"; fi
+}
+
 if [[ -z "$changed" ]]; then
-  echo "Merging ${head:0:7} into $base_ref (${base:0:7}) changes neither ${watched[*]}; no unsafe review needed."
-  # shellcheck disable=SC2016 # backticks are Markdown
-  printf '## Unsafe review\n\nNot needed: merging `%s` into `%s` (`%s`) changes neither %s.\n' \
-    "${head:0:7}" "$base_ref" "${base:0:7}" "${watched[*]}" >> "$summary"
+  echo "Merging ${head:0:12} into $base_ref (${base:0:12}) changes neither ${watched[*]}; no unsafe review needed."
+  { echo "## Unsafe review: not needed"; echo
+    echo "Merging changes neither ${watched[*]}."; echo; evaluated; } >> "$summary"
   exit 0
 fi
 echo "Merging changes: $(tr '\n' ' ' <<<"$changed")"
-git --no-pager diff --stat "$base" "$merged" -- "${watched[@]}"
 
-# 4. Policy from the base only, so a PR cannot lower it for itself. A base
-#    without a policy (the PR that introduces it) gets the built-in floor:
-#    one approval from any collaborator other than the author.
+# 4. Policy from the same base snapshot, so a PR cannot lower it for itself.
+#    A base without a policy (the PR that introduces it) gets the built-in
+#    floor: one approval from any collaborator other than the author.
 required=1
 reviewers='[]'
 policy_source="built-in default (the base has no $policy_path)"
 if policy="$(git show "$base:$policy_path" 2>/dev/null)"; then
   read -r n list < <(python3 -I -c '
 import json, sys, tomllib
-review = tomllib.loads(sys.stdin.read()).get("review", {})
+try:
+    review = tomllib.loads(sys.stdin.read()).get("review", {})
+except tomllib.TOMLDecodeError:
+    review = {}
 n, r = review.get("approvals"), review.get("reviewers", [])
 ok = isinstance(n, int) and not isinstance(n, bool) and n >= 1 and isinstance(r, list) and all(isinstance(x, str) and x for x in r)
 print(n if ok else 0, json.dumps(r if ok else None, separators=(",", ":")))
-' <<<"$policy") || fail "cannot parse $policy_path on $base_ref"
-  [[ "$n" -ge 1 && "$list" != null ]] || fail "$policy_path on $base_ref has no valid [review] section"
+' <<<"$policy") || undecided "cannot parse $policy_path on $base_ref"
+  [[ "$n" -ge 1 && "$list" != null ]] || undecided "$policy_path on $base_ref has no valid [review] section"
   required="$n"
   reviewers="$list"
-  policy_source="$base_ref at ${base:0:7}"
+  policy_source="$base_ref at ${base:0:12}"
 fi
 
-# 5. Every review, page by page.
+# 5. Every review. Pages follow the API's Link header, so exactly
+#    max_pages full pages is complete and one review more is an overflow.
 reviews='[]'
 page=1
 while :; do
-  (( page <= max_pages )) || fail "more than $((max_pages * 100)) reviews; refusing to decide on a partial list"
-  batch="$(gh api "repos/$REPO/pulls/$PR/reviews?per_page=100&page=$page")" ||
-    fail "cannot read review page $page"
-  jq -e 'type == "array"' >/dev/null <<<"$batch" || fail "review page $page is not a list"
-  reviews="$(jq -c --argjson b "$batch" '. + $b' <<<"$reviews")"
-  (( $(jq length <<<"$batch") == 100 )) || break
+  resp="$(gh api -i "repos/$REPO/pulls/$PR/reviews?per_page=100&page=$page")" ||
+    undecided "cannot read review page $page"
+  resp="${resp//$'\r'/}"
+  headers="${resp%%$'\n\n'*}"
+  body="${resp#*$'\n\n'}"
+  [[ "$headers" != "$resp" ]] || undecided "review page $page has no HTTP headers"
+  [[ "$(head -1 <<<"$headers")" =~ ^HTTP/[0-9.]+\ 200 ]] ||
+    undecided "review page $page: $(head -1 <<<"$headers")"
+  jq -e 'type == "array" and all(.[]; type == "object")' >/dev/null 2>&1 <<<"$body" ||
+    undecided "review page $page is not a list of reviews"
+  reviews="$(jq -c --argjson b "$body" '. + $b' <<<"$reviews")"
+  grep -qiE '^link:.*rel="next"' <<<"$headers" || break
+  (( page < max_pages )) ||
+    undecided "more than $((max_pages * 100)) reviews; refusing to decide on a partial list"
   page=$((page + 1))
 done
 
@@ -109,33 +163,58 @@ verdict="$(jq -n -c \
   --argjson required "$required" --argjson reviewers "$reviewers" \
   '{author: $author, head: $head, labels: $labels, reviews: $reviews,
     required: $required, reviewers: $reviewers}' |
-  jq -c -f "$decide")" || fail "cannot evaluate the reviews"
+  jq -c -f "$decide")" || undecided "cannot evaluate the reviews"
+
+# 6. The PR and the base must still be what was evaluated.
+now_json="$(read_pr)"
+[[ "$(jq -r .head.sha <<<"$now_json")" == "$head" && "$(jq -r .base.ref <<<"$now_json")" == "$base_ref" ]] ||
+  undecided "PR #$PR changed head or base during evaluation; the run for the new state decides"
+now_base="$(git ls-remote origin "refs/heads/$base_ref" | cut -f1)" || undecided "cannot re-read $base_ref"
+[[ "$now_base" == "$base" ]] ||
+  undecided "$base_ref moved from ${base:0:12} to ${now_base:0:12} during evaluation; re-run this job"
 
 ok="$(jq -r .ok <<<"$verdict")"
 count="$(jq '.approvers | length' <<<"$verdict")"
+label="$(jq -r .label <<<"$verdict")"
+missing=()
+[[ "$label" == true ]] || missing+=("the \`unsafe-review\` label")
+(( count >= required )) ||
+  missing+=("$((required - count)) more approval(s) of \`${head:0:12}\` from eligible reviewers other than @$author")
+joined() { local IFS=';'; printf '%s' "${missing[*]}" | sed 's/;/; /g'; }
 {
-  echo "## Unsafe review"
+  if [[ "$ok" == true ]]; then echo "## Unsafe review: complete"
+  else echo "## Unsafe review: not met"; fi
   echo
-  echo "Merging \`${head:0:7}\` into \`$base_ref\` (\`${base:0:7}\`) changes: $(tr '\n' ' ' <<<"$changed")"
+  echo "Merging changes: $(tr '\n' ' ' <<<"$changed")"
   echo
-  echo "Policy: $policy_source; $(jq length <<<"$reviews") review(s) read."
-  echo
-  echo "| Requirement | Status |"
-  echo "|---|---|"
-  if [[ "$(jq -r .label <<<"$verdict")" == true ]]; then
-    echo "| \`unsafe-review\` label | present |"
-  else
-    echo "| \`unsafe-review\` label | **missing** |"
+  if (( ${#missing[@]} )); then
+    echo "**Missing:** $(joined)."
+    echo
   fi
-  echo "| $required approval(s) of \`${head:0:7}\` from eligible reviewers other than @$author | $(
-    if (( count >= required )); then echo "$count: $(jq -r '.approvers | join(", ")' <<<"$verdict")"
-    else echo "**$count**"; fi) |"
-  jq -r '.ignored[] | "| not counted: @\(.login) | \(.why) |"' <<<"$verdict"
+  evaluated
+  if [[ "$reviewers" == '[]' ]]; then
+    echo "| Policy | $policy_source: $required approval(s) |"
+  else
+    echo "| Policy | $policy_source: $required approval(s) from $(jq -r 'join(", ")' <<<"$reviewers") |"
+  fi
+  echo "| Reviews read | $(jq length <<<"$reviews") on $page page(s) |"
+  if [[ "$label" == true ]]; then echo "| Label | present |"; else echo "| Label | **missing** |"; fi
+  echo
+  echo "| Counted approvals of \`${head:0:12}\` | |"
+  echo "|---|---|"
+  jq -r '.approvers[] | "| @\(.) | approved the head |"' <<<"$verdict"
+  (( count )) || echo "| (none) | |"
+  if [[ "$(jq '.ignored | length' <<<"$verdict")" != 0 ]]; then
+    echo
+    echo "| Not counted | Why |"
+    echo "|---|---|"
+    jq -r '.ignored[] | "| \(if .login then "@" + .login else "(deleted account)" end) | \(.why) |"' <<<"$verdict"
+  fi
 } | tee -a "$summary"
 
 if [[ "$ok" != true ]]; then
   echo
-  echo "Unsafe review incomplete: add the unsafe-review label and get $required approval(s) of the current head from eligible reviewers other than the author (docs/UNSAFE-POLICY.md)."
+  echo "Unsafe review not met: $(joined) (docs/UNSAFE-POLICY.md)."
   exit 1
 fi
 echo "Unsafe review complete."
