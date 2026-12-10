@@ -1,6 +1,8 @@
 # KOS-011: boot test payloads under pinned QEMU and firmware, write and
 # validate evidence records. The steps live in tools/ci/os-qemu.sh.
-# KOS-109 extends this workflow to dual-boot the kernel.
+# KOS-109: one disk image carrying both loaders boots the same kernel ELF
+# under OVMF and SeaBIOS; the negative cases fail in each loader; the
+# records of both banner runs must name that one ELF's digest.
 name: os-qemu
 
 on:
