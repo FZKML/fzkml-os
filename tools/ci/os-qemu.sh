@@ -28,12 +28,43 @@ step "build BIOS boot-sector stubs"
 "$harness" stub-bios --out "$out/inputs/bios-fail.img" --exit-value 0x11
 "$harness" stub-bios --out "$out/inputs/bios-hang.img" --hang
 
+step "build a disk image with mkimage (KOS-105)"
+# The EFI stub stands in for the UEFI loader (KOS-104) at
+# \EFI\BOOT\BOOTX64.EFI: OVMF must find and run it from the GPT/FAT32 image.
+# The image (about 133 MiB) stays out of OUT_DIR, which is uploaded; its
+# SHA-256 is in the record and the manifest is kept.
+cargo build -p fzkml-mkimage --locked
+cargo build -p fzkml-kernel --target x86_64-unknown-none --locked
+disk_dir="$(mktemp -d)"
+trap 'rm -rf "$disk_dir"' EXIT
+target/debug/fzkml-mkimage --loader-efi "$efi_stub" \
+  --kernel target/x86_64-unknown-none/debug/fzkml-kernel \
+  --out "$disk_dir/stub-disk.img" --manifest "$out/inputs/stub-disk-manifest.json"
+
+step "build the kernel and the kernel-boot stub (KOS-103)"
+# The kernel-boot stub embeds the kernel and its command line at build time,
+# so it is built once per case. The kernel is built with `qemu-test`, which
+# lets `fzkml.test=` end the run through isa-debug-exit. The stubs stay out
+# of OUT_DIR with the disk image.
+FZKML_SOURCE_REV="$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)"
+export FZKML_SOURCE_REV
+cargo build -p fzkml-kernel --target x86_64-unknown-none --features qemu-test --locked
+cp target/x86_64-unknown-none/debug/fzkml-kernel "$disk_dir/kernel-qemu-test.elf"
+for t in banner panic; do
+  FZKML_STUB_KERNEL="$disk_dir/kernel-qemu-test.elf" FZKML_STUB_CMDLINE="fzkml.test=$t" \
+    cargo build -p fzkml-test-stub-boot --target x86_64-unknown-uefi --locked
+  cp target/x86_64-unknown-uefi/debug/fzkml-test-stub-boot.efi "$disk_dir/kernel-boot-$t.efi"
+done
+
 # name | expected outcome | harness arguments
 cases=(
-  "ovmf-efi-stub-pass|pass|--firmware ovmf --efi-app $efi_stub"
-  "seabios-boot-sector-pass|pass|--firmware seabios --disk $out/inputs/bios-pass.img"
-  "seabios-boot-sector-fail|fail|--firmware seabios --disk $out/inputs/bios-fail.img"
-  "seabios-boot-sector-timeout|timeout|--firmware seabios --disk $out/inputs/bios-hang.img --timeout-secs 10"
+  "ovmf-efi-stub-pass|pass|--payload test-stub --firmware ovmf --efi-app $efi_stub"
+  "ovmf-mkimage-disk-stub-pass|pass|--payload test-stub --firmware ovmf --disk $disk_dir/stub-disk.img"
+  "ovmf-kernel-banner|pass|--payload kernel --firmware ovmf --efi-app $disk_dir/kernel-boot-banner.efi"
+  "ovmf-kernel-panic|fail|--payload kernel --firmware ovmf --efi-app $disk_dir/kernel-boot-panic.efi"
+  "seabios-boot-sector-pass|pass|--payload test-stub --firmware seabios --disk $out/inputs/bios-pass.img"
+  "seabios-boot-sector-fail|fail|--payload test-stub --firmware seabios --disk $out/inputs/bios-fail.img"
+  "seabios-boot-sector-timeout|timeout|--payload test-stub --firmware seabios --disk $out/inputs/bios-hang.img --timeout-secs 10"
 )
 
 failed=0
@@ -42,12 +73,34 @@ for c in "${cases[@]}"; do
   IFS='|' read -r name expect args <<<"$c"
   step "run $name (expect $expect)"
   # shellcheck disable=SC2086 # args is a word list on purpose
-  if ! "$harness" run --name "$name" --payload test-stub --expect "$expect" \
+  if ! "$harness" run --name "$name" --expect "$expect" \
       --out "$out/$name" $args; then
     failed=1
   fi
   records+=("$out/$name/record.json")
 done
+
+step "kernel diagnostics (KOS-103)"
+# The outcomes alone do not show why a kernel run ended: the banner run
+# must have printed the kernel banner and no panic, and the forced-panic run
+# must have panicked with its message, not stopped for another reason.
+python3 -I - "$out/ovmf-kernel-banner/record.json" "$out/ovmf-kernel-panic/record.json" <<'PY' || failed=1
+import json, sys
+banner, panic = (json.load(open(p)) for p in sys.argv[1:])
+problems = []
+if banner["panic"]["detected"] or [t["name"] for t in banner["tests"]] != ["kernel-banner"]:
+    problems.append("ovmf-kernel-banner: expected one kernel-banner test and no panic")
+msg = panic["panic"]["message"] or ""
+if not panic["panic"]["detected"] or not msg.startswith("forced by fzkml.test=panic at kernel/src/"):
+    problems.append(f"ovmf-kernel-panic: no forced-panic diagnostic (got {msg!r})")
+if panic["exit"]["debug_exit_value"] != 0x11:
+    problems.append("ovmf-kernel-panic: did not exit with the failure code 0x11")
+for p in problems:
+    print(p, file=sys.stderr)
+if not problems:
+    print("kernel diagnostics: banner run clean; panic run panicked with its message and exit 0x11")
+sys.exit(1 if problems else 0)
+PY
 
 step "validate records"
 "$harness" validate "${records[@]}" || failed=1
@@ -55,7 +108,7 @@ step "validate records"
 {
   echo "## os-qemu"
   echo
-  echo "Emulator runs of the harness test stubs. Not kernel results, not hardware results."
+  echo "Emulator runs of the harness test stubs and the kernel skeleton. Not hardware results."
   echo
   echo "| Case | Firmware | Expected | Outcome | Debug exit | ms |"
   echo "|---|---|---|---|---|---|"

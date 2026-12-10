@@ -1,34 +1,153 @@
-//! FZKML OS kernel.
+//! FZKML OS kernel: the KOS-103 skeleton.
 //!
-//! This is the KOS-004 skeleton: a freestanding image for
-//! `x86_64-unknown-none` that links and halts. The boot contract (BootInfo,
-//! KOS-006), serial console and panic diagnostics (KOS-103) come later.
+//! It is entered as ADR 0003 specifies, with `RDI` holding the virtual
+//! address of BootInfo v1. It programs COM1, prints its banner, validates
+//! BootInfo with `fzkml-boot-info` before reading anything from it, reports
+//! what the loader handed over, and halts.
+//!
+//! The `qemu-test` feature adds the harness's conventions (ADR 0005): the
+//! kernel ends the run through `isa-debug-exit`, and the command line
+//! selects a test:
+//!
+//! - `fzkml.test=banner`: print `fzkml-test: kernel-banner pass`, exit 0x10;
+//! - `fzkml.test=panic`: panic on purpose, which prints `fzkml-panic: ...`
+//!   and exits 0x11.
 
 #![no_std]
 #![no_main]
 
+mod arch;
+mod serial;
+
 use core::panic::PanicInfo;
 
-/// Kernel entry point.
-///
-/// The machine state at entry is not specified yet; KOS-006 defines it. Until
-/// then the skeleton only parks the CPU.
-// The linker looks for the entry symbol by its unmangled name.
+use fzkml_boot_info::{
+    BOOT_SOURCE_BIOS, BOOT_SOURCE_UEFI, BootInfo, HEADER_SIZE, MAX_TOTAL_SIZE, MemoryKind,
+};
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// The source revision the build was made from, when the build passes it
+/// in (`FZKML_SOURCE_REV`, set by CI to the commit). The loaders print the
+/// SHA-256 of the kernel ELF they load (ADR 0004); that is the digest that
+/// identifies a kernel. This only says which source it claims to be.
+const SOURCE_REV: &str = match option_env!("FZKML_SOURCE_REV") {
+    Some(r) => r,
+    None => "unrecorded",
+};
+
+/// ADR 0005 exit values.
+const EXIT_PASS: u8 = 0x10;
+const EXIT_FAIL: u8 = 0x11;
+
+/// Kernel entry (ADR 0003, "Machine state at entry").
+// The loader jumps to this symbol, so it keeps its unmangled name.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn _start() -> ! {
-    halt()
+pub extern "sysv64" fn _start(boot_info: *const u8) -> ! {
+    serial::init();
+    kprintln!();
+    kprintln!("FZKML kernel {VERSION} (source {SOURCE_REV})");
+
+    let info = match boot_info_bytes(boot_info).map(fzkml_boot_info::parse) {
+        Some(Ok(info)) => info,
+        Some(Err(e)) => {
+            // ADR 0003: report the code and stop.
+            kprintln!("{e}");
+            arch::exit_qemu(EXIT_FAIL)
+        }
+        None => {
+            kprintln!("BOOTINFO-REJECT 1 TooShort");
+            arch::exit_qemu(EXIT_FAIL)
+        }
+    };
+    report(&info);
+
+    let cmdline = info.cmdline();
+    if cmdline.split(' ').any(|w| w == "fzkml.test=panic") {
+        panic!("forced by fzkml.test=panic");
+    }
+    if cfg!(feature = "qemu-test") && cmdline.split(' ').any(|w| w == "fzkml.test=banner") {
+        kprintln!("fzkml-test: kernel-banner pass");
+        arch::exit_qemu(EXIT_PASS);
+    }
+    kprintln!("kernel: nothing more to do; halting");
+    arch::halt()
+}
+
+/// The BootInfo bytes `RDI` points at, or `None` for a null pointer.
+///
+/// The length read is the header's `total_size`, capped at 64 KiB, so a
+/// corrupt size cannot make the kernel read further than BootInfo's
+/// maximum. Validation then checks every field.
+#[allow(unsafe_code)]
+fn boot_info_bytes(ptr: *const u8) -> Option<&'static [u8]> {
+    if ptr.is_null() {
+        return None;
+    }
+    // SAFETY: ADR 0003 makes the loader map BootInfo, at least
+    // HEADER_SIZE bytes of it, read/write at this address in the physmap
+    // for as long as the kernel does not reclaim the `BootInfo` range,
+    // which the skeleton never does. The loader is in the TCB (ADR 0002).
+    let header = unsafe { core::slice::from_raw_parts(ptr, HEADER_SIZE as usize) };
+    let total = u32::from_le_bytes([header[0x10], header[0x11], header[0x12], header[0x13]]);
+    let len = total.clamp(HEADER_SIZE, MAX_TOTAL_SIZE) as usize;
+    // SAFETY: as above for `len` bytes. A BootInfo whose total_size
+    // exceeds what the loader mapped breaks the ADR's contract; the read
+    // is capped at the protocol's 64 KiB maximum.
+    Some(unsafe { core::slice::from_raw_parts(ptr, len) })
+}
+
+fn report(info: &BootInfo<'_>) {
+    let h = info.header();
+    let source = match h.boot_source.get() {
+        BOOT_SOURCE_UEFI => "uefi",
+        BOOT_SOURCE_BIOS => "bios",
+        _ => "unknown",
+    };
+    kprintln!(
+        "bootinfo: v{} from {source}, {} bytes",
+        h.version.get(),
+        h.total_size.get()
+    );
+    kprintln!("loader: {}", info.loader_name());
+    if !info.firmware_vendor().is_empty() {
+        kprintln!(
+            "firmware: {} rev {:#x}",
+            info.firmware_vendor(),
+            h.firmware_revision.get()
+        );
+    }
+    let usable: u64 = info
+        .memory_map()
+        .iter()
+        .filter(|e| e.memory_kind() == Some(MemoryKind::Usable))
+        .map(|e| e.length.get())
+        .sum();
+    kprintln!(
+        "memory: {} map entries, {} KiB usable",
+        info.memory_map().len(),
+        usable / 1024
+    );
+    kprintln!(
+        "kernel: phys {:#x} virt {:#x} size {:#x}",
+        h.kernel_phys_start.get(),
+        h.kernel_virt_start.get(),
+        h.kernel_size.get()
+    );
+    kprintln!("cmdline: {:?}", info.cmdline());
 }
 
 #[panic_handler]
-fn panic(_info: &PanicInfo<'_>) -> ! {
-    halt()
-}
-
-/// Spin forever. Replaced by `hlt` with interrupts masked once the
-/// architecture layer exists (KOS-204).
-fn halt() -> ! {
-    loop {
-        core::hint::spin_loop();
+fn panic(info: &PanicInfo<'_>) -> ! {
+    match info.location() {
+        Some(l) => kprintln!(
+            "fzkml-panic: {} at {}:{}:{}",
+            info.message(),
+            l.file(),
+            l.line(),
+            l.column()
+        ),
+        None => kprintln!("fzkml-panic: {}", info.message()),
     }
+    arch::exit_qemu(EXIT_FAIL)
 }

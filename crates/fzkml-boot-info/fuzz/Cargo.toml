@@ -1,0 +1,30 @@
+# cargo-fuzz target for the BootInfo validator (KOS-101).
+#
+# A separate workspace with its own committed Cargo.lock, built with the
+# pinned nightly by tools/ci/os-fuzz.sh (os-fuzz workflow) and linked into
+# nothing else. docs/DEPENDENCY-POLICY.md records the exception. Run from
+# crates/fzkml-boot-info:
+#
+#   cargo +nightly fuzz run validate fuzz/corpus/validate ../tests/vectors
+[package]
+name = "fzkml-boot-info-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "=0.4.13"
+fzkml-boot-info = { path = ".." }
+
+[[bin]]
+name = "validate"
+path = "fuzz_targets/validate.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]
