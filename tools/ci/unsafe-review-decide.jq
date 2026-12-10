@@ -3,8 +3,10 @@
 # tools/ci/unsafe-review-test.sh.
 #
 # Input:  {author, head, labels: [name], reviews: [GitHub review objects],
-#          required: N, reviewers: [login]}
-# Output: {label, required, approvers: [login], ignored: [{login, why}], ok}
+#          required: N, reviewers: [login], signoffs: [login],
+#          count_reviews: bool (absent means true)}
+# Output: {label, required, approvers: [login], signed: [login],
+#          ignored: [{login, why}], ok}
 #
 # Rules (docs/UNSAFE-POLICY.md):
 # - Only APPROVED, CHANGES_REQUESTED and DISMISSED reviews are decisive;
@@ -16,10 +18,20 @@
 #   account), is an owner, member or collaborator
 #   of the repository, and, when the base branch's policy names reviewers,
 #   is one of them.
+# - A signed sign-off (signoffs: logins whose SSH signature over this PR's
+#   unsafe change the gate verified against the base's allowed_signers)
+#   counts as that person's approval, also for the PR author: the signature
+#   is the human act that an agent acting as the author cannot produce. When
+#   the policy names reviewers, the signer must be one of them. A person who
+#   both approves and signs counts once.
+# - With count_reviews false, no review counts, only signed sign-offs: while
+#   agents act with the maintainer's account, a review from it shows nothing
+#   about whether a person looked.
 
 def why_not($in):
   (.user.login? // null) as $login
   | if ($login | type) != "string" then "reviewer account no longer exists"
+  elif $in.count_reviews == false then "reviews do not count ([review] count_reviews = false); only signed sign-offs do"
   elif .state != "APPROVED" then "latest review is \(.state | ascii_downcase)"
   elif .commit_id != $in.head then "stale: approved \((.commit_id // "an unknown commit")[0:12]), not the head \($in.head[0:12])"
   elif $login == $in.author then "is the PR author (self-approval)"
@@ -37,11 +49,17 @@ def why_not($in):
 | map(sort_by(.submitted_at // "", .id // 0) | last)
 | map({login: (.user.login? // null), why: why_not($in)}) as $latest
 | ($in.labels | index("unsafe-review") != null) as $label
-| ([ $latest[] | select(.why == null) | .login ]) as $approvers
+| ($in.signoffs // [] | unique) as $signers
+| def listed($s): ($in.reviewers | length) == 0 or ($in.reviewers | index($s) != null);
+  [ $signers[] | select(listed(.)) ] as $signed
+| [ $signers[] | select(listed(.) | not)
+    | {login: ., why: "signed, but is not in [review] reviewers"} ] as $unlisted
+| ([ $latest[] | select(.why == null) | .login ] + $signed | unique) as $approvers
 | {
     label: $label,
     required: $in.required,
     approvers: $approvers,
-    ignored: [ $latest[] | select(.why != null) ],
+    signed: $signed,
+    ignored: ([ $latest[] | select(.why != null) ] + $unlisted),
     ok: ($label and ($approvers | length) >= $in.required)
   }

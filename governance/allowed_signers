@@ -1,0 +1,11 @@
+# Keys that may sign off unsafe changes (KOS-008, docs/UNSAFE-POLICY.md).
+# OpenSSH allowed-signers format, one key per line:
+#
+#   GITHUB-LOGIN namespaces="git" ssh-ed25519 AAAA...
+#
+# The first field must be the maintainer's GitHub login. The unsafe-review
+# gate reads this file from the PR's base branch, never from the PR, and a
+# change to it needs an unsafe review like any unsafe change: a key can only
+# be added with a sign-off from a key already listed (or, for the first key,
+# by the owner merging the PR that adds it). With no key listed, signed
+# sign-offs are off and only reviews from people other than the author count.

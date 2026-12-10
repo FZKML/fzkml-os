@@ -121,6 +121,180 @@ fresh
 sed -i '0,/^scope = .*/s//scope = "  "/' "$work/tree/governance/unsafe-allowlist.toml"
 expect_failure "allowlist-entry-with-empty-scope" "crate #1 has no 'scope'" audit
 
+# 10-17. Ways to compile Rust the scan would not read (docs/UNSAFE-POLICY.md,
+#        "Code the scan must see").
+fresh
+printf '#[allow(dead_code)]\n#[path = "../../outside.txt"]\nmod hidden;\n' >>"$work/tree/tools/qemu/src/main.rs"
+printf 'pub fn f() {}\n' >"$work/tree/outside.txt"
+expect_failure "path-attribute" "forbidden:path-attr is not allowed" audit
+
+fresh
+printf '\ninclude!("../../outside.rs");\n' >>"$work/tree/tools/qemu/src/main.rs"
+printf 'pub fn f() {}\n' >"$work/tree/outside.rs"
+expect_failure "include-macro" "forbidden:include is not allowed" audit
+
+fresh
+printf '\nextern crate prebuilt;\n' >>"$work/tree/tools/qemu/src/main.rs"
+expect_failure "extern-crate-outside-sysroot" "forbidden:extern-crate is not allowed" audit
+
+fresh
+ln -s ../../../kernel/src/main.rs "$work/tree/tools/qemu/src/linked.rs"
+expect_failure "symbolic-link-in-package" "symbolic link in a package" audit
+
+fresh
+mkdir -p "$work/tree/tools/qemu/src/target"
+printf '%s\n' "$unsafe_fn" >"$work/tree/tools/qemu/src/target/mod.rs"
+printf '\nmod target;\n' >>"$work/tree/tools/qemu/src/main.rs"
+expect_failure "unsafe-in-a-directory-named-target" "which is not on the unsafe allow-list" audit
+
+fresh
+printf '\n[[bin]]\nname = "outside"\npath = "../../outside.rs"\n' >>"$work/tree/tools/qemu/Cargo.toml"
+printf 'fn main() {}\n' >"$work/tree/outside.rs"
+expect_failure "target-source-outside-package" "is outside the package's own files" audit
+
+fresh
+mkdir -p "$work/tree/vendored/src"
+printf '[package]\nname = "vendored"\nversion = "0.0.0"\nedition = "2024"\n' >"$work/tree/vendored/Cargo.toml"
+printf '%s\n' "$unsafe_fn" >"$work/tree/vendored/src/lib.rs"
+python3 -I - "$work/tree" <<'EOF'
+import pathlib, sys
+root = pathlib.Path(sys.argv[1])
+ws = root / "Cargo.toml"
+ws.write_text(ws.read_text().replace("[workspace]\n", '[workspace]\nexclude = ["vendored"]\n', 1))
+q = root / "tools/qemu/Cargo.toml"
+q.write_text(q.read_text().replace("[dependencies]\n", '[dependencies]\nvendored = { path = "../../vendored" }\n', 1))
+EOF
+expect_failure "path-dependency-outside-workspace" "is not a workspace member, so it is never scanned" \
+  cargo run -q -p fzkml-unsafe-audit --offline -- check
+
+fresh
+printf '\n[target.x86_64-unknown-linux-gnu]\nrustflags = ["-L", "prebuilt"]\n' >>"$work/tree/.cargo/config.toml"
+expect_failure "cargo-config-library-path" "rustflags: '-L' is not allowed" audit
+
+# 18-23. Round three: renamed built-ins, metavariables in attributes, unsafe
+#        attributes behind cfg_attr, macro bodies, and odd path names.
+fresh
+printf '\nuse core::include as inc;\ninc!("../../outside.rs");\n' >>"$work/tree/kernel/src/main.rs"
+printf 'pub fn f() {}\n' >"$work/tree/outside.rs"
+expect_failure "renamed-include" "forbidden:macro-rename is not allowed" audit
+
+fresh
+cat >>"$work/tree/kernel/src/main.rs" <<'EOF'
+
+macro_rules! hide { ($p:ident) => { #[cfg_attr(all(), $p = "../../outside.txt")] mod hidden; } }
+hide!(path);
+EOF
+expect_failure "metavariable-in-cfg-attr" "forbidden:macro-indirection is not allowed" audit
+
+fresh
+printf '\n#[allow(unsafe_code)]\n#[cfg_attr(all(), unsafe(no_mangle))]\npub extern "C" fn hidden_sym() -> u32 { 7 }\n' \
+  >>"$work/tree/kernel/src/main.rs"
+expect_failure "unsafe-attribute-behind-cfg-attr" "unsafe-inventory.txt is out of date" audit
+
+fresh
+printf '\n#[allow(unused_macros)]\nmacro_rules! poke { () => { core::ptr::write_volatile(0x10 as *mut u8, 1) } }\n' \
+  >>"$work/tree/kernel/src/main.rs"
+expect_failure "new-macro-definition-is-a-site" "unsafe-inventory.txt is out of date" audit
+
+fresh
+mkdir -p "$work/tree/tools/qemu/src/odd"
+printf 'pub fn f() {}\n' >"$work/tree/tools/qemu/src/odd/:(glob)x.rs"
+expect_failure "pathspec-magic-in-a-file-name" "only A-Z a-z 0-9 . _ - / are allowed" audit
+
+# 24-33. Round four: raw identifiers, nightly features and unparsed syntax,
+#        what a site reads in, what an unsafe attribute applies to, macros
+#        defined inside invocations, stray files and cargo-features.
+# changed_after_write NEW_TEXT FILE: write the inventory, then change FILE.
+changed_after_write() {
+  cargo run -q -p fzkml-unsafe-audit --locked -- write >/dev/null &&
+    python3 -I -c 'import sys; open(sys.argv[2], "w").write(sys.argv[1])' "$1" "$2" &&
+    cargo run -q -p fzkml-unsafe-audit --locked -- check
+}
+# prepend TEXT FILE
+prepend() {
+  python3 -I -c 'import sys; t = open(sys.argv[2]).read(); open(sys.argv[2], "w").write(sys.argv[1] + t)' "$1" "$2"
+}
+
+fresh
+printf '\nr#include!("../../outside.txt");\n' >>"$work/tree/kernel/src/main.rs"
+printf 'pub fn f() {}\n' >"$work/tree/outside.txt"
+expect_failure "raw-identifier-include" "forbidden:include is not allowed" audit
+
+fresh
+printf '\n#[r#cfg_attr(all(), r#path = "../../outside.txt")]\nmod viapath;\n' >>"$work/tree/kernel/src/main.rs"
+expect_failure "raw-identifier-path-in-cfg-attr" "forbidden:path-attr is not allowed" audit
+
+fresh
+prepend $'#![feature(decl_macro)]\n' "$work/tree/kernel/src/main.rs"
+expect_failure "nightly-feature" "forbidden:feature is not allowed" audit
+
+fresh
+# shellcheck disable=SC2016 # literal Rust, not shell
+printf '\n#[allow(unsafe_code)]\nmacro poke($v:expr) { unsafe { core::ptr::write_volatile(0xB8000 as *mut u16, $v) } }\n' \
+  >>"$work/tree/kernel/src/main.rs"
+expect_failure "unparsed-macro-2-0" "forbidden:unparsed is not allowed" audit
+
+fresh
+printf '\n#[allow(unsafe_code)]\nmod boot {\n    core::arch::global_asm!(include_str!("boot.s"));\n}\n' >>"$work/tree/kernel/src/main.rs"
+printf 'hlt\n' >"$work/tree/kernel/src/boot.s"
+expect_failure "included-assembly-change" "unsafe-inventory.txt is out of date" \
+  changed_after_write $'wrmsr\n' kernel/src/boot.s
+
+fresh
+printf '\n#[allow(unsafe_code)]\nmod boot {\n    core::arch::global_asm!(env!("BOOT_ASM"));\n}\n' >>"$work/tree/kernel/src/main.rs"
+expect_failure "environment-in-assembly" "forbidden:include is not allowed" audit
+
+fresh
+printf '\n#[allow(unsafe_code)]\n#[unsafe(link_section = ".text.t")]\n#[unsafe(export_name = "trampoline")]\npub static TRAMPOLINE: [u8; 2] = [0xf4, 0xc3];\n' \
+  >>"$work/tree/kernel/src/main.rs"
+expect_failure "link-section-static-bytes-change" "unsafe-inventory.txt is out of date" \
+  changed_after_write "$(sed 's/\[0xf4, 0xc3\]/[0x0f, 0x30]/' "$work/tree/kernel/src/main.rs")" kernel/src/main.rs
+
+fresh
+# shellcheck disable=SC2016 # literal Rust, not shell
+printf '\nmacro_rules! items { ($($i:item)*) => { $($i)* } }\nitems! { macro_rules! poke { () => { core::ptr::write_volatile(0xB8000 as *mut u16, 1) }; } }\n' \
+  >>"$work/tree/kernel/src/main.rs"
+expect_failure "macro-defined-inside-an-invocation-change" "unsafe-inventory.txt is out of date" \
+  changed_after_write "$(sed 's/u16, 1)/u16, 2)/' "$work/tree/kernel/src/main.rs")" kernel/src/main.rs
+
+fresh
+mkdir -p "$work/tree/staging/evil"
+printf '%s\n' "$unsafe_fn" >"$work/tree/staging/evil/lib.rs"
+expect_failure "rust-file-outside-every-package" "Rust file outside every workspace package" audit
+
+fresh
+prepend $'cargo-features = ["profile-rustflags"]\n' "$work/tree/tools/qemu/Cargo.toml"
+# Stable cargo refuses the manifest itself; the audit refuses it on nightly.
+expect_failure "cargo-features" "nightly" \
+  cargo run -q -p fzkml-unsafe-audit --offline -- check
+
+fresh
+# shellcheck disable=SC2016 # literal Rust, not shell
+printf '\n#[allow(unsafe_code)]\nmod hw {\n    macro_rules! io { ($e:expr) => { unsafe { $e } } }\n}\n' >>"$work/tree/kernel/src/main.rs"
+expect_failure "macro-splicing-into-unsafe" "forbidden:macro-fragment is not allowed" audit
+
+fresh
+# shellcheck disable=SC2016 # literal Rust, not shell
+printf '\n#[allow(unsafe_code)]\nmod hw {\n    macro_rules! boot_asm { ($($t:tt)*) => { core::arch::global_asm!($($t)*); } }\n}\n' >>"$work/tree/kernel/src/main.rs"
+expect_failure "assembly-forwarding-macro" "forbidden:macro-fragment is not allowed" audit
+
+fresh
+printf '\nconst OP: u64 = 0x9090;\n#[allow(unsafe_code)]\nmod ga {\n    core::arch::global_asm!(".pushsection .text.g\\n.quad {}\\n.popsection", const super::OP);\n}\n' >>"$work/tree/kernel/src/main.rs"
+expect_failure "named-const-in-assembly" "forbidden:asm-const is not allowed" audit
+
+fresh
+printf '\nconst CODE: [u8; 2] = [0xf4, 0xc3];\n#[allow(unsafe_code)]\n#[unsafe(link_section = ".text.blob")]\npub static BLOB: [u8; 2] = CODE;\n' >>"$work/tree/kernel/src/main.rs"
+expect_failure "link-section-static-from-a-const" "forbidden:static-value is not allowed" audit
+
+fresh
+sed -i 's#^kernel = "build#kernel = "build --manifest-path tools/kbuild/Cargo.toml#' "$work/tree/.cargo/config.toml"
+expect_failure "alias-to-another-manifest" "[alias] kernel: argument '--manifest-path' is not allowed" audit
+
+fresh
+mkdir -p "$work/tree/kernel/.cargo"
+printf '[alias]\nk = "build"\n' >"$work/tree/kernel/.cargo/config.toml"
+expect_failure "cargo-config-below-the-root" "only .cargo/config.toml at the workspace root is allowed" audit
+
 {
   echo "## Unsafe policy negative cases"
   echo
