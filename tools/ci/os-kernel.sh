@@ -1,0 +1,192 @@
+#!/usr/bin/env bash
+# KOS-202: the kernel test checks. Run by .github/workflows/os-kernel.yml
+# and runnable locally from the repository root once the QEMU packages
+# (`cargo run -p fzkml-qemu -- apt-packages`) and the pinned nightly with
+# Miri are installed.
+#
+#   tools/ci/os-kernel.sh [OUT_DIR]        (default: target/os-kernel)
+#
+# 1. Host unit tests of the workspace.
+# 2. Miri, under the nightly the dependency ledger pins, on the
+#    host-testable crates the kernel and loaders link. Their unit, fixture
+#    and corpus tests run; the property and fuzz-smoke tests, too slow
+#    under Miri, run natively in step 1.
+# 3. The in-kernel test suite (kernel/src/ktest.rs) on both boot paths:
+#    one disk image with both loaders, booted under OVMF and SeaBIOS.
+#    Tests that must panic or fault run in boots of their own, and one
+#    boot runs a test that fails on purpose: it must fail and name the
+#    test.
+# 4. The nested-fault backtraces symbolise (KOS-210), and the measured
+#    timer rate is collected into OUT_DIR/timer-rate.txt (KOS-206).
+#
+# Evidence records and serial logs go to OUT_DIR. The script fails if any
+# case differs from its expectation or a record fails validation.
+set -euo pipefail
+
+out="${1:-target/os-kernel}"
+summary="${GITHUB_STEP_SUMMARY:-/dev/null}"
+rm -rf "$out"
+mkdir -p "$out/inputs"
+
+step() { printf '\n== %s\n' "$*"; }
+tool() { cargo run -q -p fzkml-deps-ledger --locked -- tool-version "$1"; }
+
+step "host unit tests"
+cargo test --workspace --locked
+
+nightly="$(tool rust-nightly)"
+step "Miri ($nightly) on host-testable crates"
+rustup toolchain install "$nightly" --profile minimal --component miri,rust-src
+# The fixture and corpus tests read their files from disk.
+MIRIFLAGS="-Zmiri-disable-isolation" cargo "+$nightly" miri test --locked \
+  -p fzkml-boot-info --lib --test vectors
+MIRIFLAGS="-Zmiri-disable-isolation" cargo "+$nightly" miri test --locked \
+  -p fzkml-elf --test corpus
+# The frame allocator's worked examples (KOS-203); its property tests run
+# natively in step 1.
+cargo "+$nightly" miri test --locked -p fzkml-memory --test examples
+cargo "+$nightly" miri test --locked -p fzkml-paging --test model -- --skip random_operations
+MIRIFLAGS="-Zmiri-disable-isolation" cargo "+$nightly" miri test --locked -p fzkml-acpi --lib --test tables -- --skip fuzz_target
+
+step "build the kernel, both loaders and the test images"
+FZKML_SOURCE_REV="$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)"
+export FZKML_SOURCE_REV
+cargo build -p fzkml-qemu -p fzkml-mkimage -p fzkml-symbolize --locked
+cargo build -p fzkml-kernel --target x86_64-unknown-none --features qemu-test --locked
+cargo build -p fzkml-boot-uefi --target x86_64-unknown-uefi --features qemu-test --locked
+cargo build -p fzkml-boot-bios --target x86_64-unknown-none --features qemu-test --locked
+harness=target/debug/fzkml-qemu
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+kernel="$work/kernel.elf"
+cp target/x86_64-unknown-none/debug/fzkml-kernel "$kernel"
+loader=target/x86_64-unknown-uefi/debug/fzkml-boot-uefi.efi
+stage2=target/x86_64-unknown-none/debug/fzkml-bios-stage2
+printf 'fzkml test initramfs\n' > "$work/initrd.img"
+# image | command line
+images=(
+  "suite|fzkml.test=ktest"
+  "should-panic|fzkml.ktest=selftest.should-panic"
+  "double-fault|fzkml.ktest=cpu.stack-overflow-double-fault"
+  "read-only|fzkml.ktest=cpu.write-read-only-faults"
+  "backtrace|fzkml.ktest=diag.nested-fault-backtrace"
+  "guard-page|fzkml.ktest=vm.guard-page-faults"
+  "write-text|fzkml.ktest=vm.write-text-faults"
+  "exec-data|fzkml.ktest=vm.exec-data-faults"
+  "selftest-fail|fzkml.ktest=selftest.fail"
+)
+for i in "${images[@]}"; do
+  IFS='|' read -r image cmdline <<<"$i"
+  printf '%s\n' "$cmdline" > "$work/$image-cmdline.txt"
+  target/debug/fzkml-mkimage --loader-efi "$loader" --kernel "$kernel" \
+    --initrd "$work/initrd.img" --cmdline "$work/$image-cmdline.txt" \
+    --bios-stage1 target/x86_64-unknown-none/debug/fzkml-bios-stage1 \
+    --bios-stage2 "$stage2" \
+    --out "$work/$image.img" --manifest "$out/inputs/$image-manifest.json"
+done
+
+# name | expected outcome | line the serial log must contain | image
+cases=()
+for fw in ovmf seabios; do
+  cases+=(
+    "$fw-ktest-suite|pass| passed, 0 failed|suite"
+    "$fw-ktest-should-panic|pass|fzkml-test: ktest.selftest.should-panic pass|should-panic"
+    "$fw-ktest-double-fault|pass|fzkml-test: ktest.cpu.stack-overflow-double-fault pass|double-fault"
+    "$fw-ktest-read-only|pass|fzkml-test: ktest.cpu.write-read-only-faults pass|read-only"
+    "$fw-ktest-backtrace|pass|fzkml-test: ktest.diag.nested-fault-backtrace pass|backtrace"
+    "$fw-ktest-guard-page|pass|fzkml-test: ktest.vm.guard-page-faults pass|guard-page"
+    "$fw-ktest-write-text|pass|fzkml-test: ktest.vm.write-text-faults pass|write-text"
+    "$fw-ktest-exec-data|pass|fzkml-test: ktest.vm.exec-data-faults pass|exec-data"
+    "$fw-ktest-selftest-fail|fail|fzkml-test: ktest.selftest.fail fail|selftest-fail"
+  )
+done
+
+failed=0
+records=()
+for c in "${cases[@]}"; do
+  IFS='|' read -r name expect diagnostic image <<<"$c"
+  fw="${name%%-*}"
+  l="$loader"
+  [[ "$fw" == seabios ]] && l="$stage2"
+  step "run $name (expect $expect)"
+  if ! "$harness" run --name "$name" --expect "$expect" --out "$out/$name" \
+      --payload kernel --firmware "$fw" --disk "$work/$image.img" \
+      --artifact "kernel=$kernel" --artifact "loader=$l"; then
+    failed=1
+  fi
+  if ! grep -qF -- "$diagnostic" "$out/$name/serial.log"; then
+    echo "$name: serial log lacks: $diagnostic" >&2
+    failed=1
+  fi
+  if [[ "$expect" == pass ]] && grep -qF -- "fzkml-panic:" "$out/$name/serial.log"; then
+    echo "$name: panic marker in a positive case" >&2
+    failed=1
+  fi
+  records+=("$out/$name/record.json")
+done
+
+step "validate records"
+"$harness" validate "${records[@]}" || failed=1
+
+step "symbolise the nested-fault backtraces (KOS-210)"
+# The fault three calls deep must symbolise, against the ELF that was
+# booted (the build IDs must match), to the three test functions, innermost
+# first.
+for fw in ovmf seabios; do
+  log="$out/$fw-ktest-backtrace/serial.log"
+  sym="$out/$fw-ktest-backtrace/backtrace.txt"
+  if ! target/debug/fzkml-symbolize --elf "$kernel" "$log" > "$sym"; then
+    echo "$fw: symbolising the backtrace failed" >&2
+    failed=1
+    continue
+  fi
+  cat "$sym"
+  order="$(grep -oE 'ktest::diag_(inner|middle|outer)' "$sym" | tr '\n' ' ')"
+  if [[ "$order" != "ktest::diag_inner ktest::diag_middle ktest::diag_outer " ]]; then
+    echo "$fw: backtrace does not name diag_inner, diag_middle, diag_outer in order: $order" >&2
+    failed=1
+  fi
+done
+
+step "measured timer rate (KOS-206)"
+# The evidence for KOS-206: the rate the timer test measured on each boot
+# path, and the platform the kernel found. The test itself enforces the
+# tolerance; this collects the numbers in one file.
+rates="$out/timer-rate.txt"
+: > "$rates"
+for fw in ovmf seabios; do
+  log="$out/$fw-ktest-suite/serial.log"
+  if ! grep -q '^fzkml-timer: ' "$log"; then
+    echo "$fw: no fzkml-timer line in the suite log" >&2
+    failed=1
+    continue
+  fi
+  grep -E '^(acpi|apic|clock|fzkml-timer): |^ktest: (pit says|[0-9]+ reads)' "$log" | sed "s/^/$fw: /" >> "$rates"
+done
+cat "$rates"
+
+{
+  echo "## os-kernel"
+  echo
+  echo "Host tests, Miri ($nightly) and the in-kernel suite on both boot paths. Emulator runs, not hardware results."
+  echo
+  echo "| Case | Expected | Outcome | Tests |"
+  echo "|---|---|---|---|"
+  for r in "${records[@]}"; do
+    [[ -f "$r" ]] || continue
+    python3 -I - "$r" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1]))
+tests = ", ".join(f"{t['name']} {t['outcome']}" for t in r["tests"])
+print(f"| `{r['name']}` | {r['expected_outcome']} | {r['outcome']} | {tests} |")
+PY
+  done
+  echo
+  echo "Measured timer rate (KOS-206):"
+  echo
+  echo '```'
+  grep 'fzkml-timer: ' "$rates" || true
+  echo '```'
+} >> "$summary"
+
+exit "$failed"

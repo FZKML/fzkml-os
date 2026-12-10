@@ -13,11 +13,15 @@ out="${1:-target/os-build}"
 summary="${GITHUB_STEP_SUMMARY:-/dev/null}"
 
 # Freestanding and firmware builds: "package target profile".
-# The UEFI loader joins the x86_64-unknown-uefi entries in KOS-104.
 builds=(
   "fzkml-kernel x86_64-unknown-none dev"
   "fzkml-kernel x86_64-unknown-none release"
+  "fzkml-boot-uefi x86_64-unknown-uefi dev"
+  "fzkml-boot-uefi x86_64-unknown-uefi release"
+  "fzkml-boot-bios x86_64-unknown-none dev"
+  "fzkml-boot-bios x86_64-unknown-none release"
   "fzkml-test-stub-efi x86_64-unknown-uefi dev"
+  "fzkml-test-stub-boot x86_64-unknown-uefi dev"
 )
 required_targets=(x86_64-unknown-none x86_64-unknown-uefi)
 
@@ -53,9 +57,46 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 
 step "cargo clippy (fzkml-kernel on x86_64-unknown-none)"
 cargo clippy -p fzkml-kernel --target x86_64-unknown-none --locked -- -D warnings
+cargo clippy -p fzkml-kernel --target x86_64-unknown-none --features qemu-test --locked -- -D warnings
+
+step "cargo clippy (UEFI loader and test stubs on x86_64-unknown-uefi)"
+cargo clippy -p fzkml-boot-uefi -p fzkml-test-stub-efi -p fzkml-test-stub-boot --target x86_64-unknown-uefi --locked -- -D warnings
+cargo clippy -p fzkml-boot-uefi --target x86_64-unknown-uefi --features qemu-test --locked -- -D warnings
+
+step "cargo clippy (BIOS loader on x86_64-unknown-none)"
+cargo clippy -p fzkml-boot-bios --target x86_64-unknown-none --locked -- -D warnings
+cargo clippy -p fzkml-boot-bios --target x86_64-unknown-none --features qemu-test --locked -- -D warnings
+
+# Libraries the kernel and loaders link (KOS-101 onward): lint and build
+# them for the bare-metal target too. They produce no artifact.
+guest_libs=(fzkml-acpi fzkml-boot-info fzkml-elf fzkml-memory fzkml-paging)
+for lib in "${guest_libs[@]}"; do
+  step "cargo clippy ($lib on x86_64-unknown-none)"
+  cargo clippy -p "$lib" --target x86_64-unknown-none --locked -- -D warnings
+  for profile in dev release; do
+    step "cargo build -p $lib --target x86_64-unknown-none --profile $profile"
+    cargo build -p "$lib" --target x86_64-unknown-none --profile "$profile" --locked
+  done
+done
+
+# fzkml-sync's interrupt-masking assembly only exists on this target.
+step "cargo clippy (fzkml-sync on x86_64-unknown-none)"
+cargo clippy -p fzkml-sync --target x86_64-unknown-none --locked -- -D warnings
 
 step "cargo test (host crates)"
 cargo test --workspace --locked
+
+step "BootInfo golden fixtures (KOS-101)"
+python3 -I tools/fixtures/boot_info_vectors.py check
+
+step "ELF corpus (KOS-102)"
+python3 -I tools/fixtures/elf_corpus.py check
+
+# KOS-208: Loom models of IrqSpinLock and OnceCell. Release, as Loom
+# recommends; its own target dir so the cfg does not invalidate the main one.
+step "Loom models (fzkml-sync, --cfg loom)"
+RUSTFLAGS="--cfg loom" CARGO_TARGET_DIR=target/loom \
+  cargo test -p fzkml-sync --release --locked --test loom
 
 # --- Cross-builds -----------------------------------------------------------
 rm -rf "$out"
@@ -66,10 +107,30 @@ for b in "${builds[@]}"; do
   cargo build -p "$pkg" --target "$target" --profile "$profile" --locked
   dir="$profile"
   [[ "$profile" == dev ]] && dir=debug
-  bin="target/$target/$dir/$pkg"
   ext=""
   [[ "$target" == *-uefi ]] && ext=".efi"
-  cp "$bin$ext" "$out/$pkg-$target-$profile$ext"
+  # The BIOS loader is two flat binaries: the boot sector and stage 2.
+  bins=("$pkg")
+  [[ "$pkg" == fzkml-boot-bios ]] && bins=(fzkml-bios-stage1 fzkml-bios-stage2)
+  for name in "${bins[@]}"; do
+    cp "target/$target/$dir/$name$ext" "$out/$name-$target-$profile$ext"
+  done
+done
+
+# --- Kernel link layout -----------------------------------------------------
+# The built kernel, parsed on the host with the loaders' own parser, must
+# have the layout kernel/linker.ld promises: three PT_LOAD segments (text
+# R+X, rodata R, data R+W) at the kernel base, entry at the start of text.
+step "kernel link layout (fzkml-elf, dev and release)"
+cargo run -q -p fzkml-elf --example kernel-layout --locked -- "$out"/fzkml-kernel-x86_64-unknown-none-*
+# Negative controls: a valid ELF with the wrong entry, one with one segment,
+# and a W+X one must each be refused.
+for bad in valid-kernel valid-one-segment bad-18-rwx; do
+  if cargo run -q -p fzkml-elf --example kernel-layout --locked -- \
+      "crates/fzkml-elf/tests/corpus/$bad.elf"; then
+    echo "kernel-layout accepted $bad.elf, which breaks the kernel layout" >&2
+    exit 1
+  fi
 done
 
 # --- Record -----------------------------------------------------------------
