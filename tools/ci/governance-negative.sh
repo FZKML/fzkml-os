@@ -78,5 +78,32 @@ if [[ -n "$issues" ]]; then
     --issues "$work/issues.json" --upstream "$work/upstream.json"
 fi
 
+# Unreadable exports must exit 2 (unreadable), never 0 or 1: a failed download
+# is not a clean result and not a registry violation.
+unreadable() {
+  local name="$1" body="$2" flag="$3" status
+  printf '%s' "$body" > "$work/bad-export.json"
+  set +e
+  "${tool[@]}" check "$flag" "$work/bad-export.json" > "$work/out.txt" 2>&1
+  status=$?
+  set -e
+  if [[ $status -eq 2 ]]; then
+    pass=$((pass + 1))
+    printf 'unreadable %-37s %s\n' "$name" "$(head -1 "$work/out.txt")"
+  else
+    fail=$((fail + 1))
+    printf 'WRONG     %-40s exit %s, expected 2 (unreadable)\n' "$name" "$status"
+    cat "$work/out.txt"
+  fi
+}
+echo "== unreadable exports"
+unreadable issues-api-error '{"message": "Not Found", "status": "404"}' --issues
+unreadable issues-empty '[]' --issues
+unreadable issues-not-json 'Bad Gateway' --issues
+unreadable issues-error-page '[{"message": "API rate limit exceeded"}]' --issues
+unreadable upstream-api-error '{"message": "Resource not accessible by integration"}' --upstream
+unreadable upstream-empty '[[]]' --upstream
+unreadable upstream-not-issues '[{"name": "x"}]' --upstream
+
 echo "KOS registry negative cases: $pass rejected as expected, $fail not"
 [[ $fail -eq 0 ]]

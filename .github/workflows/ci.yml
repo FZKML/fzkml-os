@@ -1,10 +1,13 @@
 # One entry point for pull requests and pushes to main. `classify` always
-# runs and picks the lanes the change needs (tools/ci/classify.py); each lane
-# is an existing workflow called here; `ci-summary` always runs and is the
-# one check to require: it fails unless every selected lane succeeded, and
-# lists the lanes skipped on purpose. Pushes to main and manual runs take
-# every lane. `governance` (registry, DCO) and `unsafe-review` stay separate
-# and run on every pull request.
+# runs: it checks the lane contract against the workflow files and picks the
+# lanes the change needs (tools/ci/classify.py). Each `called` lane is a
+# reusable workflow called here; `ci-summary` always runs and is the one
+# check to require for the lanes. It fails unless every selected called lane
+# succeeded and every other one was skipped, and it refuses a missing,
+# unknown or malformed state. A selected `planned` lane, which has no
+# workflow on this branch yet, is named as a coverage gap. Pushes to main and
+# manual runs take every lane. `governance` (registry, DCO) runs separately
+# on every pull request and is required on its own.
 name: ci
 
 on:
@@ -36,8 +39,13 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Classifier tests
-        run: python3 -I -m unittest discover -s tools/ci -p 'test_classify.py'
+      - name: Classifier and lane-contract tests
+        run: |
+          python3 -I -m unittest discover -s tools/ci -p 'test_classify.py'
+          python3 -I -m unittest discover -s tools/ci -p 'test_ci_contract.py'
+
+      - name: The lane contract matches the workflow files
+        run: python3 -I tools/ci/classify.py --check-contract
 
       - name: Classify the change
         id: classify
@@ -78,42 +86,15 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/ci
+
       - name: Every selected lane must have passed
         env:
           NEEDS: ${{ toJSON(needs) }}
-        run: |
-          python3 -I - <<'EOF'
-          import json, os, sys
-
-          needs = json.loads(os.environ["NEEDS"])
-          out = open(os.environ["GITHUB_STEP_SUMMARY"], "a")
-          ok = True
-          if needs["classify"]["result"] != "success":
-              print(f"classify: {needs['classify']['result']}")
-              out.write("## CI summary\n\n**classify did not succeed**; nothing can be trusted.\n")
-              sys.exit(1)
-          verdict = json.loads(needs["classify"]["outputs"]["lanes"])
-          rows = []
-          for lane, selected in verdict["lanes"].items():
-              why = ", ".join(verdict["why"][lane]) or "-"
-              if lane not in needs:
-                  status = "selected; no workflow on this branch yet" if selected else "not needed"
-              else:
-                  result = needs[lane]["result"]
-                  if selected and result != "success":
-                      ok = False
-                      status = f"**{result}**"
-                  elif not selected and result != "skipped":
-                      ok = False
-                      status = f"**ran unexpectedly: {result}**"
-                  else:
-                      status = "passed" if selected else "skipped: not needed"
-              rows.append(f"| {lane} | {status} | {why} |")
-          scope = ("full coverage: " + "; ".join(verdict["full_reasons"])
-                   if verdict["full"] else f"{verdict['changed']} changed path(s)")
-          out.write(f"## CI summary\n\n{scope}\n\n| Lane | Result | Why |\n|---|---|---|\n")
-          out.write("\n".join(rows) + "\n")
-          print(scope)
-          print("\n".join(rows))
-          sys.exit(0 if ok else 1)
-          EOF
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 -I tools/ci/classify.py --summary
