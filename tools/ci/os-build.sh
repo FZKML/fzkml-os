@@ -117,6 +117,22 @@ for b in "${builds[@]}"; do
   done
 done
 
+# --- Kernel link layout -----------------------------------------------------
+# The built kernel, parsed on the host with the loaders' own parser, must
+# have the layout kernel/linker.ld promises: three PT_LOAD segments (text
+# R+X, rodata R, data R+W) at the kernel base, entry at the start of text.
+step "kernel link layout (fzkml-elf, dev and release)"
+cargo run -q -p fzkml-elf --example kernel-layout --locked -- "$out"/fzkml-kernel-x86_64-unknown-none-*
+# Negative controls: a valid ELF with the wrong entry, one with one segment,
+# and a W+X one must each be refused.
+for bad in valid-kernel valid-one-segment bad-18-rwx; do
+  if cargo run -q -p fzkml-elf --example kernel-layout --locked -- \
+      "crates/fzkml-elf/tests/corpus/$bad.elf"; then
+    echo "kernel-layout accepted $bad.elf, which breaks the kernel layout" >&2
+    exit 1
+  fi
+done
+
 # --- Record -----------------------------------------------------------------
 (cd "$out" && sha256sum -- * > SHA256SUMS)
 {

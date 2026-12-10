@@ -8,6 +8,9 @@
 #      every committed file is byte-identical to it.
 #   3. negative cases: every byte change, deletion, addition, PIN change and a
 #      consistent forgery is rejected (tools/ci/fixtures-negative.sh).
+#   4. hosted-baseline comparison cases: timing noise is ignored, any change
+#      in result, counts, tests, commit or toolchain is rejected
+#      (tools/ci/baseline-negative.sh; offline).
 #
 #   tools/ci/os-fixtures.sh [UPSTREAM_GIT_DIR]
 #
@@ -48,3 +51,6 @@ cat fixtures/pilot-a1/DIGEST-REPORT.md >>"$summary"
 
 echo
 tools/ci/fixtures-negative.sh "$upstream"
+
+echo
+tools/ci/baseline-negative.sh
