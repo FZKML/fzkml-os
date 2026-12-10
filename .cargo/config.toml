@@ -3,3 +3,11 @@
 [alias]
 kernel = "build -p fzkml-kernel --target x86_64-unknown-none --locked"
 kernel-clippy = "clippy -p fzkml-kernel --target x86_64-unknown-none --locked -- -D warnings"
+
+# KOS-103 / ADR 0003: the kernel is ET_EXEC in the top 2 GiB, not static PIE.
+# These flags apply to everything built for x86_64-unknown-none: the kernel
+# and the libraries it links (fzkml-boot-info, fzkml-elf). The linker script
+# is added for the kernel binary only, by kernel/build.rs.
+[target.x86_64-unknown-none]
+# Frame pointers (KOS-210): the panic backtrace walks the RBP chain.
+rustflags = ["-C", "relocation-model=static", "-C", "code-model=kernel", "-C", "force-frame-pointers=yes"]

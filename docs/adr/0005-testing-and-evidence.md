@@ -49,6 +49,10 @@ works.
 - **Observations:** the serial log's path, size and SHA-256; the exit
   (debug-exit value, process exit code, timeout, duration); the test results
   and panic status parsed from serial; and the host environment.
+- **Screenshots** (schema 1.1.0, optional): display captures the harness
+  took, each with its path, format, SHA-256 and the serial line after which
+  it was taken (`fzkml-qemu run --display std-vga --screenshot-on LINE`). A
+  run asked for a screenshot that ends without one is recorded as `error`.
 - **Outcomes:** the outcome and the expected outcome, each one of `pass`,
   `fail`, `timeout` or `error`.
 
@@ -104,3 +108,6 @@ changed. Evidence for a gate is never produced on an unpinned emulator.
 - The harness, the schema and this ADR are versioned together. A change of
   meaning needs a new schema version, and old records stay interpretable
   under the version they name.
+- **Amendment (KOS-108):** schema 1.1.0 adds the optional `screenshots`
+  array and nothing else. The harness writes 1.1.0; 1.0.0 records stay
+  valid, because they have no `screenshots`.
