@@ -23,8 +23,22 @@ reads `pass` only if the record's outcome equals its expected outcome and the
 row's expected outcome, every test the row names passed, and a required panic
 was detected. Otherwise it reads `fail`. With no record it reads `pending`.
 
-Exit codes: 0 ok, 1 violation (bad record, bad definition, stale matrix),
-2 usage. Standard library only.
+`--result FILE` also writes the outcome as JSON for CI (the lane contract in
+tools/ci/LANES.md): `result` is one of
+- `ok`: at least one cell is filled by a record, the matrix is current;
+- `zero-evidence`: no record fills a cell (no kernel record, only test-stub
+  records, or kernel records no row matches), every cell is `pending` or
+  `n/a`, and the matrix is current. This is stated, never folded into `ok`;
+- `absent-artifact`: a record names a serial log that does not exist (an
+  upload or a commit lost the file); nothing else is wrong;
+- `invalid`: a record or the definition breaks a rule (including a serial
+  log that exists but does not match its record);
+- `stale`: the committed matrix differs from what the records generate.
+`--min-records N` turns `zero-evidence` (fewer than N kernel records) into a
+failure, for the point where the matrix must carry evidence.
+
+Exit codes: 0 ok or zero-evidence, 1 invalid or stale (or fewer records than
+--min-records), 2 usage, 3 absent-artifact only. Standard library only.
 """
 
 import argparse
@@ -44,6 +58,16 @@ OUTCOMES = {"pass", "fail", "timeout", "error"}
 
 class Violation(Exception):
     pass
+
+
+class Problem(str):
+    """An error line that also says whether a file is missing (`absent`) or a
+    rule is broken (`invalid`)."""
+
+    def __new__(cls, text, kind="invalid"):
+        problem = super().__new__(cls, text)
+        problem.kind = kind
+        return problem
 
 
 def rel(path):
@@ -98,11 +122,11 @@ def load_records(evidence):
             try:
                 record = json.loads(path.read_text(encoding="utf-8"))
             except ValueError as error:
-                errors.append(f"{rel(path)}: not JSON ({error})")
+                errors.append(Problem(f"{rel(path)}: not JSON ({error})"))
                 continue
             problem = verify_record(record, path, kind)
             if problem:
-                errors.append(f"{rel(path)}: {problem}")
+                errors.append(Problem(f"{rel(path)}: {problem}", getattr(problem, "kind", "invalid")))
                 continue
             records.append((path, record))
     return records, errors
@@ -122,8 +146,10 @@ def verify_record(record, path, kind):
         return "outcome pass with a panic or a timeout"
     serial = record["serial"]
     log = path.parent / serial.get("path", "")
-    if not log.is_file() or log.resolve().parent != path.parent.resolve():
+    if log.resolve().parent != path.parent.resolve():
         return f"serial log {serial.get('path')!r} is not a file next to the record"
+    if not log.is_file():
+        return Problem(f"serial log {serial.get('path')!r} is not a file next to the record (absent)", "absent")
     data = log.read_bytes()
     if len(data) != serial.get("bytes") or hashlib.sha256(data).hexdigest() != serial.get("sha256"):
         return f"serial log {serial['path']} does not match the size and SHA-256 in the record"
@@ -240,12 +266,33 @@ def render(definition, records, evidence, hardware=None):
     return "\n".join(lines) + "\n"
 
 
+def cell_counts(text):
+    counts = {"pass": 0, "fail": 0, "pending": 0, "n/a": 0}
+    for line in text.splitlines():
+        if not (line.startswith("| ") and "(`" in line):
+            continue
+        for cell in line.split(" | ")[1:-1]:
+            cell = cell.strip()
+            key = "pass" if cell.startswith("**pass**") else "fail" if cell.startswith("**fail**") else cell
+            if key in counts:
+                counts[key] += 1
+    return counts
+
+
+def write_result(path, result, **fields):
+    if path is not None:
+        Path(path).write_text(json.dumps({"lane": "test-matrix", "result": result, **fields}, indent=2) + "\n",
+                              encoding="utf-8")
+
+
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("command", choices=["write", "check"])
     parser.add_argument("--evidence", type=Path, default=EVIDENCE)
     parser.add_argument("--definition", type=Path, default=DEFINITION)
     parser.add_argument("--out", type=Path, default=OUT)
+    parser.add_argument("--result", type=Path)
+    parser.add_argument("--min-records", type=int, default=0)
     try:
         args = parser.parse_args(argv)
     except SystemExit as exit_:
@@ -254,15 +301,24 @@ def main(argv):
         definition = json.loads(args.definition.read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
         print(f"error: {args.definition}: {error}", file=sys.stderr)
+        write_result(args.result, "invalid", errors=[f"{args.definition}: {error}"])
         return 2
-    errors = check_definition(definition)
+    errors = [Problem(e) for e in check_definition(definition)]
     records, record_errors = load_records(args.evidence)
     errors += record_errors
+    rows = len(definition.get("rows", []))
     if errors:
         for error in errors:
             print(f"error: {error}")
-        return 1
+        absent = [e for e in errors if e.kind == "absent"]
+        invalid = [e for e in errors if e.kind != "absent"]
+        result = "invalid" if invalid else "absent-artifact"
+        write_result(args.result, result, records=len(records), rows=rows,
+                     absent=list(absent), invalid=list(invalid))
+        print(f"test matrix result: {result} ({len(invalid)} invalid, {len(absent)} absent)")
+        return 1 if invalid else 3
     text = render(definition, records, args.evidence)
+    counts = cell_counts(text)
     if args.command == "write":
         args.out.write_text(text, encoding="utf-8")
         print(f"wrote {rel(args.out)} from {len(records)} record(s)")
@@ -274,8 +330,20 @@ def main(argv):
             current.splitlines(True), text.splitlines(True), rel(args.out), "generated"))
         print(f"error: {rel(args.out)} differs from what the evidence records generate; "
               "run tools/matrix/test_matrix.py write and commit the result (never edit it by hand)")
+        write_result(args.result, "stale", records=len(records), rows=rows, cells=counts)
+        print("test matrix result: stale")
         return 1
-    print(f"test matrix: ok ({len(records)} record(s), {len(definition['rows'])} rows)")
+    kernel = sum(1 for _, r in records if r["payload"] == "kernel")
+    filled = counts["pass"] + counts["fail"]
+    result = "ok" if filled else "zero-evidence"
+    write_result(args.result, result, records=len(records), kernel_records=kernel, filled_cells=filled, rows=rows,
+                 cells=counts, min_records=args.min_records)
+    print(f"test matrix: ok ({len(records)} record(s), {rows} rows)")
+    print(f"test matrix result: {result} ({len(records)} record(s), {kernel} kernel, {rows} rows; "
+          f"cells pass {counts['pass']}, fail {counts['fail']}, pending {counts['pending']}, n/a {counts['n/a']})")
+    if kernel < args.min_records:
+        print(f"error: {kernel} kernel record(s), fewer than --min-records {args.min_records}")
+        return 1
     return 0
 
 
