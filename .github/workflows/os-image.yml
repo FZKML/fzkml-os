@@ -1,0 +1,46 @@
+# KOS-105: fzkml-mkimage builds the same image from the same inputs, and the
+# kernel inside it is the kernel that was built. The steps live in
+# tools/ci/os-image.sh. Booting the image under OVMF and SeaBIOS is in
+# os-qemu (KOS-109).
+name: os-image
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: os-image-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+
+      - name: Build twice and compare
+        run: tools/ci/os-image.sh "$RUNNER_TEMP/os-image"
+
+      - name: Upload manifests and comparison log (untrusted)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: untrusted-os-image-${{ github.sha }}
+          path: ${{ runner.temp }}/os-image
+          if-no-files-found: error
+          retention-days: 14
