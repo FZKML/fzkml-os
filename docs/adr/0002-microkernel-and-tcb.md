@@ -321,7 +321,7 @@ changes it.
 | Does the kernel call UEFI runtime services (time, variables, reset)? | No. The clock comes from the platform timer, and reset uses ACPI or the keyboard controller | ADR 0004 (KOS-007, [#8](https://github.com/FZKML/fzkml-os/issues/8)) | — | G1 |
 | ACPI: static tables only, or an AML interpreter? | Static tables only (MADT, HPET, MCFG); no AML interpreter, so no ACPI power management yet | ADR 0009 (KOS-401) | Boots on the reference board without AML | G1 on hardware |
 | Where does the console live after boot? | Kernel keeps a log ring buffer and serial panic output; an interactive console is a user-space service | ADR 0008 (KOS-302) | — | G2 |
-| Scheduling policy in the kernel? | Yes: fixed priority with round robin; budgets and deadlines are deferred | ADR 0006 (KOS-201, [#32](https://github.com/FZKML/fzkml-os/issues/32)) | Progress measurement in G2 | G2 |
+| Scheduling policy in the kernel? | Yes: fixed priority with round robin; budgets and deadlines are deferred | KOS-209 ([#40](https://github.com/FZKML/fzkml-os/issues/40)) | Progress measurement in G2 | G2 |
 | When is the IOMMU used? | Designed in ADR 0009; implemented before any claim about driver isolation | ADR 0009 (KOS-401) | Negative DMA test on the reference board | First claim of driver isolation |
 | Is the reference board's management controller disabled or isolated? | Record its state; make no claim about it | KOS-003 ([#4](https://github.com/FZKML/fzkml-os/issues/4)) | Board record | G1 on hardware |
 

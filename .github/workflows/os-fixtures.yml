@@ -1,14 +1,15 @@
 # KOS-012: the pilot-a1 fixtures imported from FZKML/fzkml at a pinned
-# commit. Every push and PR checks them byte for byte against the pin and
-# against the upstream commit, and proves any change is rejected. The hosted
+# commit. Every push to main, and every PR that touches them (ci.yml),
+# checks them byte for byte against the pin and against the upstream
+# commit, and proves any change is rejected. The hosted
 # baseline (the manifest's own check, run upstream) is re-run on demand.
 # See fixtures/pilot-a1/README.md.
 name: os-fixtures
 
 on:
-  push:
-    branches: [main]
-  pull_request:
+  # Pull requests and pushes to main run this through ci.yml, which runs it
+  # only when the changed paths need it (tools/ci/classify.py).
+  workflow_call:
   workflow_dispatch:
     inputs:
       hosted_baseline:
