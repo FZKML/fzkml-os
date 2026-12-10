@@ -8,16 +8,16 @@ this file is out of date. The rules are in
 
 ## Summary
 
-90 third-party crates in `Cargo.lock`, 8 of them direct dependencies.
+113 third-party crates in `Cargo.lock`, 10 of them direct dependencies.
 
 | Class | Crates | Meaning |
 |---|---|---|
-| `guest` | 0 | Linked into code that runs on the target machine (kernel, loaders) |
+| `guest` | 1 | Linked into code that runs on the target machine (kernel, loaders) |
 | `guest-test` | 0 | Linked into test images that boot under QEMU; never shipped |
 | `host-tool` | 67 | Linked into a host tool (CI, harness, audits); never in a guest image |
 | `build-host` | 11 | Runs on the build host only: a proc macro, a build script, or their dependencies |
-| `dev` | 0 | Used only by host-side tests |
-| `not built` | 16 | In `Cargo.lock` for other platforms only (e.g. wasm, Windows); never compiled here |
+| `dev` | 21 | Used only by host-side tests |
+| `not built` | 24 | In `Cargo.lock` for other platforms only (e.g. wasm, Windows); never compiled here |
 
 A crate in more than one class is counted once per class.
 
@@ -26,6 +26,7 @@ A crate in more than one class is counted once per class.
 | Crate | Role | Target |
 |---|---|---|
 | `fzkml-kernel` | `guest` | `x86_64-unknown-none` |
+| `fzkml-sync` | `guest` | `x86_64-unknown-none` |
 | `fzkml-test-stub-efi` | `guest-test` | `x86_64-unknown-uefi` |
 | `fzkml-qemu` | `host-tool` | `x86_64-unknown-linux-gnu` |
 | `fzkml-unsafe-audit` | `host-tool` | `x86_64-unknown-linux-gnu` |
@@ -39,11 +40,13 @@ that added its ledger entry.
 | Crate | Version | Used by | Purpose | Admitted |
 |---|---|---|---|---|
 | `jsonschema` | 0.65.0 | `fzkml-qemu` | Validate QEMU evidence records against schemas/evidence-v1.json. Built with default-features = false (no network resolver). | KOS-011 (#12) |
+| `loom` | 0.7.3 | `fzkml-sync` | Permutation testing of IrqSpinLock and OnceCell, host only. Declared twice with the same pin: as a cfg(loom) dependency (the library uses its atomics under RUSTFLAGS="--cfg loom") and as a dev-dependency, so cargo-deny and this ledger see it and its tree. Never in a kernel build. | KOS-208 (#39) |
 | `proc-macro2` | 1.0.107 | `fzkml-unsafe-audit` | Token spans (span-locations) for locating unsafe sites. | KOS-008 (#9) |
 | `quote` | 1.0.47 | `fzkml-unsafe-audit` | Turn syntax back into tokens to digest unsafe sites. | KOS-008 (#9) |
 | `serde` | 1.0.228 | `fzkml-qemu` | Derive serialisation for evidence records. | KOS-011 (#12) |
 | `serde_json` | 1.0.157 | `fzkml-deps-ledger`, `fzkml-qemu`, `fzkml-unsafe-audit` | Read `cargo metadata` and pins.json; write evidence records. | KOS-011 (#12); raised from 1.0.145 in KOS-009 (#10) for RUSTSEC-2026-0649 and RUSTSEC-2026-0650 |
 | `sha2` | 0.10.9 | `fzkml-qemu`, `fzkml-unsafe-audit` | SHA-256 of boot images and firmware; digests of unsafe sites. | KOS-011 (#12) |
+| `spin` | 0.12.3 | `fzkml-sync` | Spin mutex behind fzkml-sync's plain SpinLock. default-features = false, only `spin_mutex`: no lock_api, no std. The first third-party crate in the guest class. | KOS-208 (#39) |
 | `syn` | 2.0.119 | `fzkml-unsafe-audit` | Parse workspace Rust source to inventory unsafe sites. | KOS-008 (#9) |
 | `toml` | 1.2.3 | `fzkml-deps-ledger`, `fzkml-unsafe-audit` | Read Cargo.toml manifests, the unsafe allow-list and this ledger. | KOS-008 (#9) |
 
@@ -52,7 +55,7 @@ that added its ledger entry.
 | Crate | Version | Licence | Class | Direct |
 |---|---|---|---|---|
 | `ahash` | 0.8.16 | MIT OR Apache-2.0 | `host-tool` |  |
-| `aho-corasick` | 1.1.5 | Unlicense OR MIT | `host-tool` |  |
+| `aho-corasick` | 1.1.5 | Unlicense OR MIT | `dev`, `host-tool` |  |
 | `allocator-api2` | 0.2.22 | MIT OR Apache-2.0 | `host-tool` |  |
 | `autocfg` | 1.5.1 | Apache-2.0 OR MIT | `build-host` |  |
 | `bit-set` | 0.8.0 | Apache-2.0 OR MIT | `host-tool` |  |
@@ -62,7 +65,7 @@ that added its ledger entry.
 | `borrow-or-share` | 0.2.4 | MIT-0 | `host-tool` |  |
 | `bumpalo` | 3.20.4 | MIT OR Apache-2.0 | `not built` |  |
 | `bytecount` | 0.6.9 | Apache-2.0/MIT | `host-tool` |  |
-| `cfg-if` | 1.0.5 | MIT OR Apache-2.0 | `host-tool` |  |
+| `cfg-if` | 1.0.5 | MIT OR Apache-2.0 | `dev`, `host-tool` |  |
 | `cpufeatures` | 0.2.17 | MIT OR Apache-2.0 | `host-tool` |  |
 | `crypto-common` | 0.1.7 | MIT OR Apache-2.0 | `host-tool` |  |
 | `data-encoding` | 2.11.1 | MIT | `host-tool` |  |
@@ -72,6 +75,7 @@ that added its ledger entry.
 | `fancy-regex` | 0.20.2 | MIT | `host-tool` |  |
 | `fluent-uri` | 0.4.1 | MIT | `host-tool` |  |
 | `foldhash` | 0.2.0 | Zlib | `host-tool` |  |
+| `generator` | 0.8.13 | MIT/Apache-2.0 | `dev` |  |
 | `generic-array` | 0.14.7 | MIT | `host-tool` |  |
 | `getrandom` | 0.3.4 | MIT OR Apache-2.0 | `not built` |  |
 | `getrandom` | 0.4.4 | MIT OR Apache-2.0 | `host-tool` |  |
@@ -84,18 +88,24 @@ that added its ledger entry.
 | `jsonschema-graph` | 0.65.0 | MIT | `host-tool` |  |
 | `jsonschema-regex` | 0.65.0 | MIT | `host-tool` |  |
 | `jsonschema-value` | 0.65.0 | MIT | `host-tool` |  |
+| `lazy_static` | 1.5.1 | MIT OR Apache-2.0 | `dev` |  |
 | `libc` | 0.2.191 | MIT OR Apache-2.0 | `host-tool` |  |
 | `lock_api` | 0.4.14 | MIT OR Apache-2.0 | `host-tool` |  |
-| `memchr` | 2.8.4 | Unlicense OR MIT | `host-tool` |  |
+| `log` | 0.4.35 | MIT OR Apache-2.0 | `dev` |  |
+| `loom` | 0.7.3 | MIT | `dev` | yes |
+| `matchers` | 0.2.0 | MIT | `dev` |  |
+| `memchr` | 2.8.4 | Unlicense OR MIT | `dev`, `host-tool` |  |
 | `micromap` | 0.3.0 | MIT | `host-tool` |  |
+| `nu-ansi-term` | 0.50.3 | MIT | `dev` |  |
 | `num-bigint` | 0.4.8 | MIT OR Apache-2.0 | `host-tool` |  |
 | `num-integer` | 0.1.47 | MIT OR Apache-2.0 | `host-tool` |  |
 | `num-traits` | 0.2.19 | MIT OR Apache-2.0 | `host-tool` |  |
-| `once_cell` | 1.21.4 | MIT OR Apache-2.0 | `host-tool` |  |
+| `once_cell` | 1.21.4 | MIT OR Apache-2.0 | `dev`, `host-tool` |  |
 | `outref` | 0.5.2 | MIT | `host-tool` |  |
 | `parking_lot` | 0.12.5 | MIT OR Apache-2.0 | `host-tool` |  |
 | `parking_lot_core` | 0.9.12 | MIT OR Apache-2.0 | `host-tool` |  |
 | `percent-encoding` | 2.3.2 | MIT OR Apache-2.0 | `host-tool` |  |
+| `pin-project-lite` | 0.2.19 | Apache-2.0 OR MIT | `dev` |  |
 | `proc-macro2` | 1.0.107 | MIT OR Apache-2.0 | `build-host`, `host-tool` | yes |
 | `quote` | 1.0.47 | MIT OR Apache-2.0 | `build-host`, `host-tool` | yes |
 | `r-efi` | 5.3.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | `not built` |  |
@@ -105,9 +115,10 @@ that added its ledger entry.
 | `ref-cast-impl` | 1.0.27 | MIT OR Apache-2.0 | `build-host` |  |
 | `referencing` | 0.65.0 | MIT | `host-tool` |  |
 | `regex` | 1.13.2 | MIT OR Apache-2.0 | `host-tool` |  |
-| `regex-automata` | 0.4.19 | MIT OR Apache-2.0 | `host-tool` |  |
-| `regex-syntax` | 0.8.12 | MIT OR Apache-2.0 | `host-tool` |  |
+| `regex-automata` | 0.4.19 | MIT OR Apache-2.0 | `dev`, `host-tool` |  |
+| `regex-syntax` | 0.8.12 | MIT OR Apache-2.0 | `dev`, `host-tool` |  |
 | `rustversion` | 1.0.23 | MIT OR Apache-2.0 | `not built` |  |
+| `scoped-tls` | 1.0.1 | MIT/Apache-2.0 | `dev` |  |
 | `scopeguard` | 1.2.0 | MIT OR Apache-2.0 | `host-tool` |  |
 | `serde` | 1.0.228 | MIT OR Apache-2.0 | `host-tool` | yes |
 | `serde_core` | 1.0.228 | MIT OR Apache-2.0 | `host-tool` |  |
@@ -115,19 +126,27 @@ that added its ledger entry.
 | `serde_json` | 1.0.157 | MIT OR Apache-2.0 | `host-tool` | yes |
 | `serde_spanned` | 1.1.3 | MIT OR Apache-2.0 | `host-tool` |  |
 | `sha2` | 0.10.9 | MIT OR Apache-2.0 | `host-tool` | yes |
-| `smallvec` | 1.16.6 | MIT OR Apache-2.0 | `host-tool` |  |
+| `sharded-slab` | 0.1.7 | MIT | `dev` |  |
+| `smallvec` | 1.16.6 | MIT OR Apache-2.0 | `dev`, `host-tool` |  |
+| `spin` | 0.12.3 | MIT | `guest` | yes |
 | `strum` | 0.28.0 | MIT | `host-tool` |  |
 | `strum_macros` | 0.28.0 | MIT | `build-host` |  |
 | `syn` | 2.0.119 | MIT OR Apache-2.0 | `build-host`, `host-tool` | yes |
 | `syn` | 3.0.10 | MIT OR Apache-2.0 | `build-host` |  |
+| `thread_local` | 1.1.10 | MIT OR Apache-2.0 | `dev` |  |
 | `toml` | 1.2.3+spec-1.1.0 | MIT OR Apache-2.0 | `host-tool` | yes |
 | `toml_datetime` | 1.1.3+spec-1.1.0 | MIT OR Apache-2.0 | `host-tool` |  |
 | `toml_parser` | 1.1.7+spec-1.1.0 | MIT OR Apache-2.0 | `host-tool` |  |
 | `toml_writer` | 1.2.0+spec-1.1.0 | MIT OR Apache-2.0 | `host-tool` |  |
+| `tracing` | 0.1.44 | MIT | `dev` |  |
+| `tracing-core` | 0.1.36 | MIT | `dev` |  |
+| `tracing-log` | 0.2.0 | MIT | `dev` |  |
+| `tracing-subscriber` | 0.3.23 | MIT | `dev` |  |
 | `typenum` | 1.20.1 | MIT OR Apache-2.0 | `host-tool` |  |
 | `unicode-general-category` | 1.1.0 | Apache-2.0 | `host-tool` |  |
 | `unicode-ident` | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | `build-host`, `host-tool` |  |
 | `uuid-simd` | 0.8.0 | MIT | `host-tool` |  |
+| `valuable` | 0.1.1 | MIT | `not built` |  |
 | `version_check` | 0.9.5 | MIT/Apache-2.0 | `build-host` |  |
 | `vsimd` | 0.8.0 | MIT | `host-tool` |  |
 | `wasip2` | 1.0.4+wasi-0.2.12 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | `not built` |  |
@@ -135,7 +154,14 @@ that added its ledger entry.
 | `wasm-bindgen-macro` | 0.2.130 | MIT OR Apache-2.0 | `not built` |  |
 | `wasm-bindgen-macro-support` | 0.2.130 | MIT OR Apache-2.0 | `not built` |  |
 | `wasm-bindgen-shared` | 0.2.130 | MIT OR Apache-2.0 | `not built` |  |
+| `windows-core` | 0.100.0 | MIT OR Apache-2.0 | `not built` |  |
+| `windows-implement` | 0.100.0 | MIT OR Apache-2.0 | `not built` |  |
+| `windows-interface` | 0.100.0 | MIT OR Apache-2.0 | `not built` |  |
+| `windows-link` | 0.100.0 | MIT OR Apache-2.0 | `not built` |  |
 | `windows-link` | 0.2.1 | MIT OR Apache-2.0 | `not built` |  |
+| `windows-result` | 0.100.0 | MIT OR Apache-2.0 | `not built` |  |
+| `windows-strings` | 0.100.0 | MIT OR Apache-2.0 | `not built` |  |
+| `windows-sys` | 0.61.2 | MIT OR Apache-2.0 | `not built` |  |
 | `winnow` | 1.0.5 | MIT | `host-tool` |  |
 | `wit-bindgen` | 0.57.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | `not built` |  |
 | `zerocopy` | 0.8.66 | BSD-2-Clause OR Apache-2.0 OR MIT | `host-tool` |  |

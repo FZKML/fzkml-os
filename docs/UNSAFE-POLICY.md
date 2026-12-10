@@ -37,6 +37,7 @@ assembly is covered by the same rule.
 |---|---|---|
 | `fzkml-kernel` | `kernel/` | Kernel entry symbol; later the x86-64 architecture layer |
 | `fzkml-test-stub-efi` | `tests/stubs/efi/` | UEFI entry symbol and port I/O for the QEMU harness stub; test-only |
+| `fzkml-sync` | `crates/fzkml-sync/` | Lock primitives (`Send`/`Sync` impls, `UnsafeCell` access) and interrupt masking (`pushfq`, `cli`, `sti`); admitted in KOS-208 |
 
 ### Expected to join, each by its own reviewed PR
 
@@ -45,7 +46,6 @@ assembly is covered by the same rule.
 | UEFI loader | KOS-104 | UEFI entry, page-table setup, jump to the kernel |
 | BIOS loader | KOS-106 | Real/protected/long-mode assembly, jump to the kernel |
 | `fzkml-memory`, `fzkml-allocator` | KOS-203, KOS-207 | Frame and heap allocation over raw memory |
-| `fzkml-sync` | KOS-208 | Lock primitives, interrupt masking |
 | `fzkml-hal` and driver MMIO shims | KOS-401…404 | Volatile MMIO, DMA buffers |
 
 Everything else stays unsafe-free. That includes services, the protocol and
