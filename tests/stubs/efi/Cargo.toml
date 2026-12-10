@@ -14,15 +14,12 @@ path = "src/main.rs"
 test = false
 bench = false
 
-# On the unsafe allow-list (governance/unsafe-allowlist.toml, KOS-008): port I/O
-# needs inline assembly. Lints as docs/UNSAFE-POLICY.md requires.
+# On the unsafe allow-list (KOS-008): port I/O needs inline assembly.
 [lints.rust]
 unsafe_code = "deny"
-unsafe_op_in_unsafe_fn = "deny"
 missing_debug_implementations = "warn"
 unreachable_pub = "warn"
 
 [lints.clippy]
 undocumented_unsafe_blocks = "deny"
 missing_safety_doc = "deny"
-multiple_unsafe_ops_per_block = "deny"

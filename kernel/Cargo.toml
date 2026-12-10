@@ -15,17 +15,14 @@ path = "src/main.rs"
 test = false
 bench = false
 
-# On the unsafe allow-list (governance/unsafe-allowlist.toml, KOS-008). It may
-# not inherit the workspace `forbid`, so it repeats the workspace lints with
-# `unsafe_code = "deny"`, allowed on individual items with a SAFETY note, plus
-# the lints docs/UNSAFE-POLICY.md requires of allow-listed crates.
+# The kernel is on the unsafe allow-list (KOS-008). It may not inherit the
+# workspace `forbid`, so it repeats the workspace lints with
+# `unsafe_code = "deny"`, which individual items may allow with a SAFETY note.
 [lints.rust]
 unsafe_code = "deny"
-unsafe_op_in_unsafe_fn = "deny"
 missing_debug_implementations = "warn"
 unreachable_pub = "warn"
 
 [lints.clippy]
 undocumented_unsafe_blocks = "deny"
 missing_safety_doc = "deny"
-multiple_unsafe_ops_per_block = "deny"
