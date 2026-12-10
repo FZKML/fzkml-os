@@ -75,10 +75,8 @@ CONTRACT: dict[str, dict[str, str]] = {
     "qemu": {"state": "called", "workflow": "os-qemu.yml"},
     "test-matrix": {"state": "called", "workflow": "test-matrix.yml"},
     "fixtures": {"state": "called", "workflow": "os-fixtures.yml"},
-    "deps": {"state": "planned", "workflow": "os-deps.yml",
-             "tracking": "KOS-009, with the KOS-008 re-land after #148"},
-    "unsafe": {"state": "planned", "workflow": "os-unsafe.yml",
-               "tracking": "KOS-008, re-landing after #148"},
+    "deps": {"state": "separate", "workflow": "os-deps.yml", "check": "deps"},
+    "unsafe": {"state": "separate", "workflow": "os-unsafe.yml", "check": "audit"},
     "fuzz": {"state": "planned", "workflow": "os-fuzz.yml",
              "tracking": "KOS-102, #125"},
     "image": {"state": "planned", "workflow": "os-image.yml",
@@ -93,6 +91,9 @@ STATES = ("called", "planned", "separate")
 # changes, each required on its own. workflow file -> its job (check) names.
 SEPARATE_CHECKS: dict[str, tuple[str, ...]] = {
     "governance.yml": ("registry", "dco"),
+    # KOS-008: the human unsafe-review decision, kept apart from the
+    # os-unsafe inventory check (docs/UNSAFE-POLICY.md).
+    "unsafe-review.yml": ("unsafe-review",),
 }
 
 # The dispatcher itself.
