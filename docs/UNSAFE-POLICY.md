@@ -146,24 +146,65 @@ until they expand.
   - **The policy comes from the base branch**, so a PR cannot lower the
     count or name its own reviewers. A base with no policy (the PR that
     introduces it) gets the built-in floor: one eligible approval.
-  - **The gate itself comes from the base commit.** The workflow runs the
-    base's copy of the script and decision filter, and reads the PR's files
-    only as git data. Only the PR that first adds the gate runs its own
-    copy.
+  - **One snapshot.** The base tip and the PR head are fetched once; the
+    merge result, the policy and (in the trusted check) the gate's own
+    version all come from that snapshot. After deciding, the gate reads the
+    PR and the base again; if the head, the target branch or the base tip
+    moved, the run makes no decision and the run for the new state decides.
   - **Current state, not the event.** The PR's head, base, labels and
-    reviews are read from the API when the check runs. A run for a head that
-    is no longer current fails, so re-running an old run cannot pass. The
-    check runs again on pushes, label and base changes, edits and reviews.
-  - **Anything unexpected fails closed**: an API error, an unreadable
-    policy, more than 5,000 reviews, a closed PR.
+    reviews are read from the API when the check runs, never from the event.
+    A run for a head that is no longer current makes no decision, so
+    re-running an old run cannot pass.
+  - **Reviews are read completely or not at all.** Pages follow the API's
+    `Link: rel="next"` header, so exactly 50 full pages (5,000 reviews) is a
+    complete list and a 51st page is an overflow. A non-200 page, a page that
+    is not a list of review objects, or more than 5,000 reviews makes no
+    decision.
+  - **Three outcomes.** Exit 0: review complete, or not needed. Exit 1:
+    a requirement is not met; the summary names exactly what is missing (the
+    label, how many more approvals of which head) and lists each review that
+    did not count and why (stale, dismissed, self-approval, bot or app,
+    deleted account, not a collaborator, not a listed reviewer). Exit 2: no
+    decision; an API, git or data error, or a PR, head or base that changed
+    under the run. Exit 2 is never a review verdict; re-run once the cause is
+    fixed. Both 1 and 2 fail the check.
 
-  **What the gate cannot do alone.** The workflow file that starts the gate
-  is the PR's own copy, as for every `pull_request` workflow, and the check
-  only blocks a merge if `main` requires it. Enforcement therefore needs two
-  repository settings, which only an administrator can make: `unsafe-review`
-  as a required status check on `main`, and a ruleset or branch protection
-  that requires an approving review of the most recent push from someone
-  other than its author.
+  **Two workflows, one authority.**
+
+  | Workflow | Check | Trigger | Runs | Authority |
+  |---|---|---|---|---|
+  | `unsafe-review.yml` | `unsafe-review` | `pull_request_target` into `main`: opened, synchronize, reopened, labeled, unlabeled, edited (incl. retarget) | the base commit's gate, pinned with `GATE_SHA`; PR files only as git data | **the verdict to require** |
+  | `unsafe-review-advisory.yml` | `unsafe-review (advisory)` | `pull_request` and `pull_request_review` (submitted, edited, dismissed) | the base's gate copy; the workflow file is the PR's | none: feedback only |
+
+  GitHub runs a `pull_request_target` workflow as the base branch has it, so a
+  PR cannot change the workflow or the gate that judges it, or skip the check
+  by deleting the file. A `pull_request` workflow comes from the PR's merge
+  result: a PR that deletes it gets no check at all (#148 is an example).
+  The trusted job checks out only the base commit (`github.sha`) with a
+  read-only token that it does not keep, fetches the head as git objects for
+  `git merge-tree` and `git diff`, and never executes anything from the PR.
+
+  **After a review.** `pull_request_target` has no review event. A submitted
+  or dismissed review updates the advisory check at once; the trusted
+  `unsafe-review` check is refreshed by re-running its job (Actions → the
+  run → *Re-run jobs*), by removing and re-adding the label, or by any push.
+  It reads the reviews as they are at that moment, so a dismissal after a
+  pass turns the next run red. A re-run of an old run for a superseded head
+  makes no decision.
+
+  **Bootstrap.** The trusted check exists only once `unsafe-review.yml` is on
+  `main`; the PR that introduces it gets only the advisory check, which runs
+  the PR's own copy of the gate because the base has none. That PR needs an
+  independent human review in any case.
+
+  **What the gate cannot do alone** (repository settings, administrator
+  only): require the `unsafe-review` check (and `ci-summary`) on `main`;
+  restrict who can push to `main`; require an approving review of the most
+  recent push from someone other than its author, dismissing stale approvals;
+  optionally CODEOWNERS for the watched files with required code-owner
+  review. If a merge queue is enabled, the trusted check needs a
+  `merge_group` design first. `os-unsafe` (inventory validity) is a separate
+  check from this human decision.
 - Reviewers check every changed line of the inventory against the code. For
   each site: is it in a crate whose allow-list scope covers it? Does the
   `SAFETY:` comment state real invariants? Could the operation move behind an
@@ -188,8 +229,8 @@ until they expand.
 | `fzkml-unsafe-audit check` | `os-unsafe` → `audit` | a non-listed crate does not inherit the workspace lints; an allow-listed crate lacks a required lint; a crate-wide `allow(unsafe_code)` appears; an unsafe site is outside an allow-listed crate; the inventory is stale; the allow-list names a missing crate or omits owner, scope or issue |
 | Negative cases (`tools/ci/unsafe-negative.sh`) | `os-unsafe` → `audit` | any of the six deliberate violations is *accepted*, or rejected for the wrong reason |
 | Clippy with `-D warnings` | `os-build` | an unsafe block lacks `SAFETY:`, or an unsafe fn lacks `# Safety` |
-| Review gate (`tools/ci/unsafe-review-gate.sh`) | `unsafe-review` | merging would change the inventory or allow-list, and the PR lacks the label or enough eligible approvals of its head commit |
-| Review gate tests (`tools/ci/unsafe-review-test.sh`) | `audit` | the gate miscounts reviews (stale, dismissed, self, bot, non-collaborator, unlisted, beyond page 1), misreads a criss-cross history, rename, deletion, conflict or moved base, or passes where it must fail closed |
+| Review gate (`tools/ci/unsafe-review-gate.sh`) | `unsafe-review` (trusted; `unsafe-review (advisory)` reports only) | merging would change the inventory or allow-list, and the PR lacks the label or enough eligible approvals of its head commit |
+| Review gate tests (`tools/ci/unsafe-review-test.sh`) | `audit` | the gate miscounts reviews (stale, dismissed, self, bot, app, deleted, non-collaborator, unlisted, beyond page 1, exactly 5,000 vs. more), misreads a criss-cross history, rename, deletion, conflict, stacked or retargeted PR, moved base or changed gate, decides on malformed data or an API error, or a workflow loses its trusted/advisory shape |
 
 The negative cases run on every push and PR. Each CI log therefore shows the
 policy rejecting, among others, an unsafe block in a non-listed crate and an

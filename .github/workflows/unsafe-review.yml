@@ -1,56 +1,46 @@
-# KOS-008: a PR whose merge would change unsafe-inventory.txt or the unsafe
-# allow-list needs the `unsafe-review` label and approvals of its head commit
-# from eligible reviewers other than its author. Runs again when the PR, its
-# base, labels or reviews change; the gate reads the PR's current state from
-# the API, so a re-run of an old event cannot pass on old data. Read-only
-# token. See docs/UNSAFE-POLICY.md.
+# KOS-008, trusted verdict. A pull request into main whose merge would change
+# unsafe-inventory.txt or the unsafe allow-list needs the `unsafe-review`
+# label and approvals of its head from eligible reviewers other than its
+# author (docs/UNSAFE-POLICY.md). This is the check to require on main.
+#
+# Why pull_request_target: GitHub runs this file, and the gate it calls, as
+# they are on the base branch, so a pull request cannot edit the workflow or
+# the gate that judges it. In exchange nothing from the pull request may run
+# here: the checkout is the base commit, the PR head is fetched only as git
+# objects for `git merge-tree` and `git diff`, and the policy is read from the
+# base. The token is read-only.
+#
+# pull_request_target has no review trigger. After a review is submitted or
+# dismissed, re-run this job, or remove and re-add the label; the gate reads
+# the reviews as they are at run time. The advisory workflow
+# (unsafe-review-advisory.yml) reports on review events, without authority.
 name: unsafe-review
 
 on:
-  pull_request:
+  pull_request_target:
+    branches: [main]
     types: [opened, synchronize, reopened, labeled, unlabeled, edited]
-  pull_request_review:
-    types: [submitted, edited, dismissed]
 
 permissions:
   contents: read
   pull-requests: read
 
 concurrency:
-  group: unsafe-review-${{ github.event.pull_request.number }}
+  group: unsafe-review-trusted-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:
   unsafe-review:
+    name: unsafe-review
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
+      # The base commit this run was started for: the workflow's own commit.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-
-      # The PR's files are data here: the gate and its decision filter come
-      # from the base commit, so a PR cannot change the rules it is judged
-      # by. Only the PR that first adds the gate (the base has none) runs
-      # its own copy; that PR needs a human review in any case.
-      - name: Take the gate from the base commit
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          files=(tools/ci/unsafe-review-gate.sh tools/ci/unsafe-review-decide.jq)
-          from="$BASE_SHA"
-          for f in "${files[@]}"; do
-            git cat-file -e "$BASE_SHA:$f" 2>/dev/null || from="$HEAD_SHA"
-          done
-          mkdir -p "$RUNNER_TEMP/gate"
-          git archive "$from" "${files[@]}" | tar -x -C "$RUNNER_TEMP/gate"
-          if [[ "$from" == "$BASE_SHA" ]]; then
-            echo "Gate from the base commit ${BASE_SHA:0:7}."
-          else
-            echo "::warning::The base has no gate; running the PR's own copy (bootstrap)."
-          fi
 
       - name: Require unsafe review when merging would change unsafe code
         env:
@@ -58,4 +48,5 @@ jobs:
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: bash "$RUNNER_TEMP/gate/tools/ci/unsafe-review-gate.sh"
+          GATE_SHA: ${{ github.sha }}
+        run: bash tools/ci/unsafe-review-gate.sh
