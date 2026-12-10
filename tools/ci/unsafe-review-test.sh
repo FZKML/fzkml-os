@@ -18,6 +18,38 @@ results=()
 pass() { results+=("| $1 | ok |"); echo "ok: $1"; }
 bad() { results+=("| $1 | **FAILED** |"); echo "FAILED: $1" >&2; failed=1; }
 
+# ---- the workflow: read-only, re-evaluated on every relevant event -------
+
+wf="$root/.github/workflows/unsafe-review.yml"
+wf_check() { # wf_check NAME PYTHON_EXPRESSION_ON_w
+  if python3 -I - "$wf" "$2" <<'PY'; then pass "workflow: $1"; else bad "workflow: $1"; fi
+import re, sys
+text = open(sys.argv[1]).read()
+w = {"text": text}
+# The few keys checked are simple enough to read without a YAML parser.
+m = re.search(r"(?m)^permissions:\n((?:  .*\n)+)", text)
+w["permissions"] = dict(re.findall(r"^  ([\w-]+): (\w+)", m.group(1), re.M)) if m else None
+w["pr_types"] = re.search(r"(?ms)^  pull_request:\n    types: \[([^\]]*)\]", text)
+w["review_types"] = re.search(r"(?ms)^  pull_request_review:\n    types: \[([^\]]*)\]", text)
+split = lambda m: {t.strip() for t in m.group(1).split(",")} if m else set()
+w["pr_types"], w["review_types"] = split(w["pr_types"]), split(w["review_types"])
+sys.exit(0 if eval(sys.argv[2], {}, {"w": w}) else 1)
+PY
+}
+wf_check "token is read-only (contents, pull-requests)" \
+  'w["permissions"] == {"contents": "read", "pull-requests": "read"}'
+wf_check "never pull_request_target (no privileged token on PR code)" \
+  '"pull_request_target" not in w["text"]'
+wf_check "re-runs on new commits, labels and edits" \
+  '{"opened","synchronize","reopened","labeled","unlabeled","edited"} <= w["pr_types"]'
+wf_check "re-runs when a review is submitted, edited or dismissed" \
+  '{"submitted","edited","dismissed"} <= w["review_types"]'
+# shellcheck disable=SC2016 # a literal GitHub expression, not shell
+wf_check "a newer event cancels an older run for the same PR" \
+  '"group: unsafe-review-${{ github.event.pull_request.number }}" in w["text"] and "cancel-in-progress: true" in w["text"]'
+wf_check "checkout does not keep the token" '"persist-credentials: false" in w["text"]'
+wf_check "the gate comes from the base commit" '"BASE_SHA" in w["text"] and "RUNNER_TEMP/gate" in w["text"]'
+
 # ---- decision rules (pure) ----------------------------------------------
 
 HEAD=1111111111111111111111111111111111111111
