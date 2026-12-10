@@ -71,6 +71,7 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("tools/ci/governance-negative.sh", ()),
     ("tools/ci/os-deps.sh", ("deps",)),
     ("tools/ci/deps-negative.sh", ("deps",)),
+    ("tools/ci/deps-tool-negative.sh", ("deps",)),
     ("tools/ci/unsafe-*", ("unsafe",)),
     ("tools/ci/os-fuzz.sh", ("fuzz",)),
     ("tools/ci/os-image.sh", ("image",)),
