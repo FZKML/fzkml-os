@@ -451,7 +451,15 @@ fn cmd_run(args: &[String]) -> Result<u8> {
     let serial_bytes = fs::read(&serial_path).unwrap_or_default();
     let serial_text = String::from_utf8_lossy(&serial_bytes);
     let (tests, panic) = parse_serial(&serial_text);
-    let outcome = decide(timed_out, debug_exit_value, &tests, &panic);
+    let mut outcome = decide(timed_out, debug_exit_value, &tests, &panic);
+    // The payload kind is the caller's claim; the serial log must back it,
+    // so a stub run cannot be recorded as a kernel result (ADR 0005).
+    if let Some(why) = payload_mismatch(&payload, &serial_text)
+        && matches!(outcome, Outcome::Pass | Outcome::Fail)
+    {
+        eprintln!("{name}: {why}; recording outcome error");
+        outcome = Outcome::Error;
+    }
 
     let mut command = vec![qemu.to_string()];
     command.extend(qemu_args);
@@ -583,6 +591,20 @@ fn valid_test_name(name: &str) -> bool {
         .next()
         .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "._-".contains(c))
+}
+
+/// The kernel prints `FZKML kernel <version>` first on serial (KOS-103); a
+/// test stub never does. `Some(reason)` when the log contradicts the
+/// declared payload.
+fn payload_mismatch(payload: &str, serial: &str) -> Option<&'static str> {
+    let kernel_banner = serial
+        .lines()
+        .any(|l| l.trim_start_matches('\r').starts_with("FZKML kernel "));
+    match (payload, kernel_banner) {
+        ("kernel", false) => Some("payload is kernel but serial has no kernel banner"),
+        ("test-stub", true) => Some("payload is test-stub but serial has a kernel banner"),
+        _ => None,
+    }
 }
 
 fn decide(timed_out: bool, debug_exit: Option<u8>, tests: &[TestResult], panic: &Panic) -> Outcome {
@@ -794,6 +816,19 @@ mod tests {
         assert_eq!(decide(false, Some(EXIT_FAIL), &[], &ok), Outcome::Fail);
         assert_eq!(decide(false, Some(0x20), &[], &ok), Outcome::Error);
         assert_eq!(decide(false, None, &[], &ok), Outcome::Error);
+    }
+
+    #[test]
+    fn payload_must_match_serial() {
+        let kernel_log =
+            "loader\r\n\r\nFZKML kernel 0.0.0 (source x)\r\nfzkml-test: kernel-banner pass\r\n";
+        let stub_log = "fzkml-stub: efi\r\nfzkml-test: efi-app-serial pass\r\n";
+        assert_eq!(payload_mismatch("kernel", kernel_log), None);
+        assert_eq!(payload_mismatch("test-stub", stub_log), None);
+        assert!(payload_mismatch("kernel", stub_log).is_some());
+        assert!(payload_mismatch("test-stub", kernel_log).is_some());
+        // Not a banner: the text appears mid-line.
+        assert!(payload_mismatch("kernel", "x FZKML kernel 0.0.0\n").is_some());
     }
 
     #[test]
