@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""Choose the CI lanes a pull request needs from the files merging it changes.
+"""Choose the CI lanes a pull request needs, and judge whether they ran.
 
-Run by .github/workflows/ci.yml; tested by tools/ci/test_classify.py.
+Run by .github/workflows/ci.yml; tested by tools/ci/test_classify.py and
+tools/ci/test_ci_contract.py.
 
     python3 -I tools/ci/classify.py BASE HEAD [--github-output FILE]
     python3 -I tools/ci/classify.py --all REASON [--github-output FILE]
+    python3 -I tools/ci/classify.py --check-contract [ROOT]
+    python3 -I tools/ci/classify.py --summary
 
 What merging changes is the base tip against `git merge-tree` of base and
 head: right with several merge bases, renames counted as delete plus add,
@@ -13,19 +16,40 @@ PR touching several areas gets the union. Coverage falls back to every lane
 when the answer could be wrong: a path no rule knows, a change to the CI
 definition or this classifier, a merge conflict, or any git error.
 
-Prints a JSON object and, with --github-output, writes `lanes=<json>` and
-one `<lane>=true|false` line per lane for the workflow.
+Classifying prints a JSON verdict and, with --github-output, writes
+`lanes=<json>` and one `<lane>=true|false` line per lane for the workflow.
+
+The lane contract (CONTRACT below) says, for this branch, how each lane is
+carried out:
+
+- `called`: a job of ci.yml calls the lane's reusable workflow. When the
+  lane is selected its result must be `success`; a missing, failed,
+  cancelled or skipped result fails `ci-summary`. When it is not selected
+  it must be `skipped`.
+- `planned`: the branch has no workflow for the lane yet. A selected
+  planned lane is reported as a coverage gap, by name, in every summary.
+- `separate`: the lane's workflow runs on its own trigger and is required
+  as its own named check. `ci-summary` names that check; it cannot see its
+  result.
+
+`--check-contract` refuses a contract that disagrees with the workflow
+files: a called lane without its job, output or `needs` entry, a planned
+lane whose workflow exists, a workflow file no entry accounts for.
+`--summary` is the `ci-summary` job: it reads `needs` (NEEDS) and the
+event (EVENT, BASE_SHA, HEAD_SHA), and refuses a malformed, missing,
+unexpected or unknown lane state.
 """
 
 from __future__ import annotations
 
 import fnmatch
 import json
+import os
+import pathlib
 import subprocess
 import sys
 
-# Every lane, in display order. The workflow runs those it has; a lane the
-# base branch has no workflow for yet is reported as selected but absent.
+# Every lane, in display order. CONTRACT says how this branch runs each.
 LANES = (
     "build",        # os-build: fmt, Clippy, host tests, guest builds
     "qemu",         # os-qemu: boots under QEMU on both firmware paths
@@ -40,6 +64,46 @@ LANES = (
 
 FULL = "*"
 
+# How this branch carries out each lane (see the module docstring). Every
+# lane has exactly one entry. `workflow` names the file in
+# .github/workflows; `check` (separate only) is the job, and so the check
+# name, to require; `tracking` (planned only) says where the workflow is
+# coming from. A branch that adds a lane's workflow changes its entry here
+# in the same commit, or --check-contract fails.
+CONTRACT: dict[str, dict[str, str]] = {
+    "build": {"state": "called", "workflow": "os-build.yml"},
+    "qemu": {"state": "called", "workflow": "os-qemu.yml"},
+    "test-matrix": {"state": "called", "workflow": "test-matrix.yml"},
+    "fixtures": {"state": "called", "workflow": "os-fixtures.yml"},
+    "deps": {"state": "separate", "workflow": "os-deps.yml", "check": "deps"},
+    "unsafe": {"state": "separate", "workflow": "os-unsafe.yml", "check": "audit"},
+    "fuzz": {"state": "planned", "workflow": "os-fuzz.yml",
+             "tracking": "KOS-102, #125"},
+    "image": {"state": "planned", "workflow": "os-image.yml",
+              "tracking": "KOS-105, #126"},
+    "kernel": {"state": "planned", "workflow": "os-kernel.yml",
+               "tracking": "KOS-202, #139"},
+}
+
+STATES = ("called", "planned", "separate")
+
+# Workflows that are not lanes: checks every pull request gets whatever it
+# changes, each required on its own. workflow file -> its job (check) names.
+SEPARATE_CHECKS: dict[str, tuple[str, ...]] = {
+    "governance.yml": ("registry", "dco"),
+    # KOS-008: the human unsafe-review decision, kept apart from the
+    # os-unsafe inventory check (docs/UNSAFE-POLICY.md).
+    "unsafe-review.yml": ("unsafe-review",),
+}
+
+# The dispatcher itself.
+DISPATCHER = "ci.yml"
+
+# Job results GitHub reports in `needs`. Anything else is refused.
+RESULTS = ("success", "failure", "cancelled", "skipped")
+
+VERDICT_VERSION = 2
+
 # (pattern, lanes). fnmatch patterns on repository paths; `*` also matches
 # `/`. Every matching rule adds its lanes. FULL selects every lane.
 RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
@@ -48,6 +112,7 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     (".github/actions/*", (FULL,)),
     ("tools/ci/classify.py", (FULL,)),
     ("tools/ci/test_classify.py", (FULL,)),
+    ("tools/ci/test_ci_contract.py", (FULL,)),
     # Toolchain, workspace manifests and lockfile reach every build.
     ("Cargo.toml", (FULL,)),
     ("Cargo.lock", (FULL,)),
@@ -67,8 +132,10 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("tools/ci/test-matrix.sh", ("test-matrix",)),
     ("tools/ci/os-fixtures.sh", ("fixtures",)),
     ("tools/ci/fixtures-negative.sh", ("fixtures",)),
+    ("tools/ci/baseline-negative.sh", ("fixtures",)),
     ("tools/ci/governance.sh", ()),
     ("tools/ci/governance-negative.sh", ()),
+    ("tools/ci/dco-negative.sh", ()),
     ("tools/ci/os-deps.sh", ("deps",)),
     ("tools/ci/deps-negative.sh", ("deps",)),
     ("tools/ci/unsafe-*", ("unsafe",)),
@@ -155,6 +222,8 @@ def classify(paths: list[str]) -> dict:
 def result(full_reasons: list[str], reasons: dict[str, list[str]], paths: list[str]) -> dict:
     full = bool(full_reasons)
     return {
+        "version": VERDICT_VERSION,
+        "mode": "diff",
         "full": full,
         "full_reasons": full_reasons,
         "changed": len(paths),
@@ -192,8 +261,343 @@ def changed_paths(base: str, head: str) -> list[str] | str:
     return [p for p in diff.split("\0") if p]
 
 
+# ---------------------------------------------------------------------------
+# Workflow files, read just far enough to check them against CONTRACT. Not a
+# YAML parser: it reads the subset these files use (block mappings, inline
+# scalars, `[a, b]` lists) and refuses what it does not understand rather
+# than guess.
+
+
+def _strip(value: str) -> str:
+    value = value.split(" #", 1)[0].strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+        value = value[1:-1]
+    return value
+
+
+def triggers(text: str) -> set[str]:
+    """The event names under the top-level `on:` key."""
+    found: set[str] = set()
+    inside = False
+    for line in text.splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if not line.startswith(" "):
+            inside = line.rstrip() in ("on:", '"on":', "'on':")
+            continue
+        if inside and line.startswith("  ") and not line.startswith("   "):
+            found.add(line.strip().split(":", 1)[0])
+    return found
+
+
+def jobs(text: str) -> dict[str, dict]:
+    """Top-level jobs: id -> {key: scalar, 'outputs': {name: scalar}}."""
+    result: dict[str, dict] = {}
+    inside = False
+    job: dict | None = None
+    block: str | None = None
+    for line in text.splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        if indent == 0:
+            inside = line.rstrip() == "jobs:"
+            job = None
+            continue
+        if not inside:
+            continue
+        key, _, value = line.strip().partition(":")
+        if indent == 2:
+            job = result.setdefault(key, {"outputs": {}})
+            block = None
+        elif indent == 4 and job is not None:
+            block = key if not value.strip() else None
+            if value.strip():
+                job[key] = _strip(value)
+        elif indent == 6 and job is not None and block == "outputs":
+            job["outputs"][key] = _strip(value)
+    return result
+
+
+def needs_list(value: str) -> list[str]:
+    value = value.strip()
+    if value.startswith("[") and value.endswith("]"):
+        return [v.strip() for v in value[1:-1].split(",") if v.strip()]
+    return [value] if value else []
+
+
+def check_contract(root: str | pathlib.Path,
+                   contract: dict[str, dict[str, str]] | None = None) -> list[str]:
+    """Everything on which CONTRACT and the branch's workflows disagree."""
+    contract = CONTRACT if contract is None else contract
+    wf_dir = pathlib.Path(root, ".github", "workflows")
+    errors: list[str] = []
+
+    if set(contract) != set(LANES):
+        errors.append(f"contract lanes {sorted(contract)} differ from LANES {sorted(LANES)}")
+    for lane, entry in contract.items():
+        state = entry.get("state")
+        if state not in STATES:
+            errors.append(f"{lane}: unknown state {state!r}")
+        if not entry.get("workflow", "").endswith(".yml"):
+            errors.append(f"{lane}: no workflow file named")
+        if state == "planned" and not entry.get("tracking"):
+            errors.append(f"{lane}: planned without a tracking reference")
+        if state == "separate" and not entry.get("check"):
+            errors.append(f"{lane}: separate without the check name to require")
+
+    try:
+        dispatcher = (wf_dir / DISPATCHER).read_text(encoding="utf-8")
+    except OSError as e:
+        return errors + [f"cannot read {DISPATCHER}: {e}"]
+    ci_jobs = jobs(dispatcher)
+    called = [lane for lane in LANES if contract.get(lane, {}).get("state") == "called"]
+
+    want_jobs = {"classify", "ci-summary", *called}
+    for extra in sorted(set(ci_jobs) - want_jobs):
+        errors.append(f"{DISPATCHER}: job {extra!r} is not a called lane in the contract")
+    for missing in sorted(want_jobs - set(ci_jobs)):
+        errors.append(f"{DISPATCHER}: no job {missing!r}")
+
+    outputs = ci_jobs.get("classify", {}).get("outputs", {})
+    if outputs.get("lanes") != "${{ steps.classify.outputs.lanes }}":
+        errors.append(f"{DISPATCHER}: classify does not output the verdict as `lanes`")
+    summary = ci_jobs.get("ci-summary", {})
+    if sorted(needs_list(summary.get("needs", ""))) != sorted(["classify", *called]):
+        errors.append(f"{DISPATCHER}: ci-summary needs {needs_list(summary.get('needs', ''))}, "
+                      f"not classify plus the called lanes {called}")
+    if summary.get("if") != "always()":
+        errors.append(f"{DISPATCHER}: ci-summary must run always()")
+
+    for lane in called:
+        wf = contract[lane]["workflow"]
+        job = ci_jobs.get(lane, {})
+        if outputs.get(lane) != f"${{{{ steps.classify.outputs.{lane} }}}}":
+            errors.append(f"{DISPATCHER}: classify does not output {lane!r}")
+        if job and needs_list(job.get("needs", "")) != ["classify"]:
+            errors.append(f"{DISPATCHER}: job {lane!r} must need only classify")
+        if job and job.get("if") != f"needs.classify.outputs.{lane} == 'true'":
+            errors.append(f"{DISPATCHER}: job {lane!r} must run exactly when {lane} is selected")
+        if job and job.get("uses") != f"./.github/workflows/{wf}":
+            errors.append(f"{DISPATCHER}: job {lane!r} must call ./.github/workflows/{wf}")
+        path = wf_dir / wf
+        if not path.is_file():
+            errors.append(f"{lane}: called, but {wf} does not exist")
+            continue
+        on = triggers(path.read_text(encoding="utf-8"))
+        if "workflow_call" not in on:
+            errors.append(f"{lane}: {wf} has no workflow_call trigger")
+        if on & {"pull_request", "pull_request_target", "push"}:
+            errors.append(f"{lane}: {wf} also runs on its own; a called lane runs only via {DISPATCHER}")
+
+    for lane in LANES:
+        entry = contract.get(lane, {})
+        wf, state = entry.get("workflow", ""), entry.get("state")
+        path = wf_dir / wf if wf else None
+        if state == "planned" and path is not None and path.is_file():
+            errors.append(f"{lane}: planned, but {wf} exists on this branch; "
+                          "call it from ci.yml or declare it separate")
+        if state == "separate":
+            if path is None or not path.is_file():
+                errors.append(f"{lane}: separate, but {wf} does not exist")
+                continue
+            text = path.read_text(encoding="utf-8")
+            if "pull_request" not in triggers(text):
+                errors.append(f"{lane}: separate, but {wf} does not run on pull requests")
+            names = {j: d.get("name", j) for j, d in jobs(text).items()}
+            if entry.get("check") not in set(names) | set(names.values()):
+                errors.append(f"{lane}: {wf} has no job {entry.get('check')!r} to require")
+
+    for wf, checks in SEPARATE_CHECKS.items():
+        path = wf_dir / wf
+        if not path.is_file():
+            errors.append(f"separate check workflow {wf} does not exist")
+            continue
+        text = path.read_text(encoding="utf-8")
+        if "pull_request" not in triggers(text):
+            errors.append(f"{wf} does not run on pull requests")
+        found = jobs(text)
+        names = set(found) | {d.get("name", "") for d in found.values()}
+        for check in checks:
+            if check not in names:
+                errors.append(f"{wf} has no job {check!r}")
+
+    known = {DISPATCHER, *SEPARATE_CHECKS, *(e.get("workflow") for e in contract.values()
+                                            if e.get("state") in ("called", "separate"))}
+    if wf_dir.is_dir():
+        for path in sorted(wf_dir.iterdir()):
+            if path.suffix in (".yml", ".yaml") and path.name not in known:
+                errors.append(f"{path.name}: a workflow the lane contract does not account for")
+    return errors
+
+
+# ---------------------------------------------------------------------------
+# ci-summary: the one check to require.
+
+
+def summarize(needs: object, event: str | None, base: str | None, head: str | None,
+              contract: dict[str, dict[str, str]] | None = None) -> dict:
+    """Judge the lanes from `needs` (as toJSON(needs) gives it).
+
+    Returns {"ok", "failures", "gaps", "separate", "rows", "scope"}. Every
+    doubt is a failure: this check must never pass on a state it does not
+    understand.
+    """
+    contract = CONTRACT if contract is None else contract
+    failures: list[str] = []
+    gaps: list[str] = []
+    rows: list[tuple[str, str, str, str]] = []
+    out = {"ok": False, "failures": failures, "gaps": gaps, "rows": rows, "scope": "",
+           "separate": [f"{c} ({wf})" for wf, cs in SEPARATE_CHECKS.items() for c in cs]}
+
+    if not isinstance(needs, dict):
+        failures.append("needs is not an object")
+        return out
+    called = [lane for lane in LANES if contract[lane]["state"] == "called"]
+    for extra in sorted(set(needs) - {"classify", *called}):
+        failures.append(f"job {extra!r} in needs is not a called lane")
+
+    cls = needs.get("classify")
+    if not isinstance(cls, dict) or cls.get("result") != "success":
+        result = cls.get("result") if isinstance(cls, dict) else "missing"
+        failures.append(f"classify did not succeed ({result}); nothing can be trusted")
+        return out
+    outputs = cls.get("outputs")
+    if not isinstance(outputs, dict):
+        failures.append("classify has no outputs")
+        return out
+    try:
+        verdict = json.loads(outputs.get("lanes", ""))
+    except (TypeError, ValueError):
+        failures.append("the classify verdict is not JSON")
+        return out
+    shape = {"version": int, "mode": str, "full": bool, "full_reasons": list,
+             "changed": int, "lanes": dict, "why": dict}
+    for key, kind in shape.items():
+        if not isinstance(verdict, dict) or key not in verdict:
+            failures.append(f"the verdict omits {key!r}")
+        elif not isinstance(verdict[key], kind) or (kind is int and isinstance(verdict[key], bool)):
+            failures.append(f"the verdict's {key!r} is not {kind.__name__}")
+    if failures:
+        return out
+    if verdict["version"] != VERDICT_VERSION:
+        failures.append(f"verdict version {verdict['version']}, expected {VERDICT_VERSION}")
+    lanes, why = verdict["lanes"], verdict["why"]
+    if set(lanes) != set(LANES):
+        failures.append(f"the verdict's lanes {sorted(lanes)} are not {sorted(LANES)}")
+        return out
+    for lane, selected in lanes.items():
+        if not isinstance(selected, bool):
+            failures.append(f"{lane}: selection {selected!r} is not true or false")
+    if failures:
+        return out
+
+    # Base and head: the verdict must be about this event's change.
+    if event == "pull_request":
+        if verdict["mode"] != "diff":
+            failures.append(f"pull request classified in mode {verdict['mode']!r}, not by its diff")
+        elif not base or not head:
+            failures.append("the event has no base or head SHA")
+        elif (verdict.get("base"), verdict.get("head")) != (base, head):
+            failures.append(f"verdict is for {verdict.get('base')}..{verdict.get('head')}, "
+                            f"the event is {base}..{head}")
+    elif event:
+        if verdict["mode"] != "all" or not verdict["full"]:
+            failures.append(f"a {event} run must take every lane")
+    else:
+        failures.append("no event given")
+
+    for lane in LANES:
+        entry, selected = contract[lane], lanes[lane]
+        reason = ", ".join(str(r) for r in why.get(lane, [])) or "-"
+        state = entry["state"]
+        if state == "called":
+            flag = outputs.get(lane)
+            if flag not in ("true", "false"):
+                failures.append(f"{lane}: classify output {flag!r} is not true or false")
+            elif (flag == "true") != selected:
+                failures.append(f"{lane}: classify output {flag} disagrees with the verdict")
+            job = needs.get(lane)
+            result = job.get("result") if isinstance(job, dict) else None
+            if job is None:
+                status = "**missing: no job in needs**"
+                failures.append(f"{lane}: called lane has no job")
+            elif result not in RESULTS:
+                status = f"**unknown result {result!r}**"
+                failures.append(f"{lane}: unknown result {result!r}")
+            elif selected and result != "success":
+                status = f"**{result}**"
+                failures.append(f"{lane}: selected and {result}")
+            elif not selected and result != "skipped":
+                status = f"**ran unexpectedly: {result}**"
+                failures.append(f"{lane}: not selected but {result}")
+            else:
+                status = "passed" if selected else "skipped: not needed"
+        elif state == "planned":
+            if selected:
+                status = f"**coverage gap**: no workflow on this branch ({entry['tracking']})"
+                gaps.append(f"{lane} ({entry['tracking']})")
+            else:
+                status = "not needed (planned lane)"
+        else:  # separate
+            status = (f"selected; required separately as check `{entry['check']}` "
+                      f"({entry['workflow']})" if selected
+                      else f"not needed here (check `{entry['check']}` runs separately)")
+        rows.append((lane, state, status, reason))
+
+    out["scope"] = ("full coverage: " + "; ".join(str(r) for r in verdict["full_reasons"])
+                    if verdict["full"] else f"{verdict['changed']} changed path(s)")
+    out["ok"] = not failures
+    return out
+
+
+def render(s: dict) -> str:
+    lines = ["## CI summary", "", s["scope"] or "(no verdict)", ""]
+    if s["rows"]:
+        lines += ["| Lane | Contract | Result | Why |", "|---|---|---|---|"]
+        lines += [f"| {a} | {b} | {c} | {d} |" for a, b, c, d in s["rows"]]
+        lines.append("")
+    if s["gaps"]:
+        lines.append("**Coverage gaps** (selected, but no workflow on this branch): "
+                     + "; ".join(s["gaps"]))
+    if s["separate"]:
+        lines.append("Required separately, not judged here: " + ", ".join(s["separate"]))
+    lines.append("")
+    if s["failures"]:
+        lines.append("**Failed:**")
+        lines += [f"- {f}" for f in s["failures"]]
+    else:
+        lines.append("Every called lane that was selected passed; every other one was skipped.")
+    return "\n".join(lines) + "\n"
+
+
 def main(argv: list[str]) -> int:
     args = argv[1:]
+    if args[:1] == ["--check-contract"] and len(args) <= 2:
+        root = args[1] if len(args) == 2 else pathlib.Path(__file__).resolve().parents[2]
+        errors = check_contract(root)
+        for e in errors:
+            print(f"lane contract: {e}", file=sys.stderr)
+        if not errors:
+            states = ", ".join(f"{lane}={CONTRACT[lane]['state']}" for lane in LANES)
+            print(f"lane contract: ok ({states})")
+        return 1 if errors else 0
+    if args == ["--summary"]:
+        try:
+            needs = json.loads(os.environ.get("NEEDS", ""))
+        except ValueError:
+            needs = None
+        s = summarize(needs, os.environ.get("EVENT") or None,
+                      os.environ.get("BASE_SHA") or None, os.environ.get("HEAD_SHA") or None)
+        text = render(s)
+        print(text)
+        print("ci-summary: " + json.dumps({"ok": s["ok"], "failures": s["failures"],
+                                            "gaps": s["gaps"]}))
+        if os.environ.get("GITHUB_STEP_SUMMARY"):
+            with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+                f.write(text)
+        return 0 if s["ok"] else 1
+
     output = None
     if "--github-output" in args:
         i = args.index("--github-output")
@@ -201,9 +605,11 @@ def main(argv: list[str]) -> int:
         del args[i : i + 2]
     if len(args) == 2 and args[0] == "--all":
         verdict = everything(args[1])
+        verdict.update(mode="all", base=None, head=None)
     elif len(args) == 2:
         paths = changed_paths(args[0], args[1])
         verdict = everything(paths) if isinstance(paths, str) else classify(paths)
+        verdict.update(base=args[0], head=args[1])
     else:
         print(__doc__, file=sys.stderr)
         return 2

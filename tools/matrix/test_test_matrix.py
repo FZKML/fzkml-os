@@ -189,3 +189,97 @@ class Matrix(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Result(unittest.TestCase):
+    """The --result contract: zero evidence is explicit, a missing file is
+    told apart from a broken rule, and exit codes follow."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.evidence = self.root / "evidence"
+        self.evidence.mkdir()
+        self.out = self.root / "matrix.md"
+        self.result = self.root / "result.json"
+        self.count = 0
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def add(self, r, log=b"fzkml-test: x pass\n", tamper=False, drop_log=False):
+        self.count += 1
+        folder = self.evidence / r["record_kind"] / f"run{self.count}"
+        folder.mkdir(parents=True)
+        r["serial"] = {"path": "serial.log", "bytes": len(log),
+                       "sha256": hashlib.sha256(log + (b"x" if tamper else b"")).hexdigest()}
+        if not drop_log:
+            (folder / "serial.log").write_bytes(log)
+        (folder / "record.json").write_text(json.dumps(r))
+
+    def run_tool(self, command, *extra):
+        script = [sys.executable, "-I", str(HERE / "test_matrix.py"), command,
+                  "--evidence", str(self.evidence), "--out", str(self.out), "--result", str(self.result), *extra]
+        done = subprocess.run(script, capture_output=True, text=True)
+        result = json.loads(self.result.read_text()) if self.result.exists() else None
+        return done.returncode, result, done.stdout
+
+    def write_then_check(self, *extra):
+        code, _, out = self.run_tool("write")
+        self.assertEqual(code, 0, out)
+        return self.run_tool("check", *extra)
+
+    def test_no_records_is_zero_evidence_not_ok(self):
+        code, result, out = self.write_then_check()
+        self.assertEqual((code, result["result"]), (0, "zero-evidence"))
+        self.assertEqual(result["records"], 0)
+        self.assertEqual(result["rows"], len(DEFINITION["rows"]))
+        self.assertEqual(result["cells"]["pass"] + result["cells"]["fail"], 0)
+        self.assertIn("test matrix result: zero-evidence", out)
+
+    def test_stub_records_alone_are_zero_evidence(self):
+        self.add(record("uefi-boot", payload="test-stub"))
+        code, result, _ = self.write_then_check()
+        self.assertEqual((code, result["result"], result["records"]), (0, "zero-evidence", 1))
+
+    def test_kernel_record_is_ok(self):
+        self.add(record("uefi-boot"))
+        code, result, _ = self.write_then_check()
+        self.assertEqual((code, result["result"]), (0, "ok"))
+        self.assertEqual(result["cells"]["pass"] + result["cells"]["fail"], 1)
+
+    def test_kernel_record_matching_no_row_is_zero_evidence(self):
+        self.add(record("no-such-row"))
+        code, result, _ = self.write_then_check()
+        self.assertEqual((code, result["result"], result["kernel_records"], result["filled_cells"]),
+                         (0, "zero-evidence", 1, 0))
+
+    def test_min_records_fails_zero_evidence(self):
+        code, result, out = self.write_then_check("--min-records", "1")
+        self.assertEqual((code, result["result"]), (1, "zero-evidence"))
+        self.assertIn("fewer than --min-records", out)
+
+    def test_missing_serial_log_is_absent_artifact(self):
+        self.add(record("uefi-boot"), drop_log=True)
+        code, result, out = self.run_tool("check")
+        self.assertEqual((code, result["result"]), (3, "absent-artifact"))
+        self.assertEqual((len(result["absent"]), result["invalid"]), (1, []))
+
+    def test_tampered_serial_log_is_invalid_not_absent(self):
+        self.add(record("uefi-boot"), tamper=True)
+        code, result, _ = self.run_tool("check")
+        self.assertEqual((code, result["result"]), (1, "invalid"))
+        self.assertEqual(result["absent"], [])
+
+    def test_absent_and_invalid_together_is_invalid(self):
+        self.add(record("uefi-boot"), drop_log=True)
+        self.add(record("uefi-boot-2", panic={"detected": True, "message": "x"}))
+        code, result, _ = self.run_tool("check")
+        self.assertEqual((code, result["result"]), (1, "invalid"))
+        self.assertEqual((len(result["absent"]), len(result["invalid"])), (1, 1))
+
+    def test_stale_matrix_is_stale(self):
+        self.write_then_check()
+        self.add(record("uefi-boot"))
+        code, result, _ = self.run_tool("check")
+        self.assertEqual((code, result["result"]), (1, "stale"))
