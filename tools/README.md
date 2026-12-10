@@ -11,7 +11,11 @@ Host-side tools.
   `os-qemu.sh` (KOS-011). Both run the same way locally. `classify.py`
   picks the lanes a pull request needs from the paths merging it changes;
   `.github/workflows/ci.yml` runs them and reports one `ci-summary` check.
-  Unknown paths, conflicts and changes to CI itself run every lane.
+  Unknown paths, conflicts and changes to CI itself run every lane. Its lane
+  contract says how this branch runs each lane (called, planned or
+  separate); `--check-contract` holds it to the workflow files, and
+  `ci-summary` fails a selected called lane that is missing, failed,
+  cancelled or skipped, and names every selected planned lane as a gap.
 - `fixtures/`: import, verification and hosted baseline for the pilot-a1
   fixtures (KOS-012); see `fixtures/pilot-a1/README.md`.
 - `porting/`: `verifier-matrix.sh` regenerates the command outputs behind
