@@ -169,22 +169,27 @@ impl Firmware {
 /// (ADR 0003: other formats are reported as no framebuffer).
 #[allow(unsafe_code)]
 fn read_framebuffer(fw: &Firmware, header: &mut BootInfoV1) {
-    let mut gop: *mut c_void = core::ptr::null_mut();
+    let mut gop = core::mem::MaybeUninit::<*mut c_void>::uninit();
     // SAFETY: LocateProtocol with a valid GUID and out pointer, before
     // ExitBootServices.
     let status = unsafe {
         (fw.bs.locate_protocol)(
             &efi::GRAPHICS_OUTPUT_PROTOCOL,
             core::ptr::null_mut(),
-            &mut gop,
+            gop.as_mut_ptr(),
         )
     };
-    if status != efi::SUCCESS || gop.is_null() {
+    if status != efi::SUCCESS {
+        return;
+    }
+    // SAFETY: on success LocateProtocol wrote the out pointer.
+    let gop = unsafe { gop.assume_init() }.cast::<efi::GraphicsOutput>();
+    if gop.is_null() {
         return;
     }
     // SAFETY: LocateProtocol returned a GOP instance, valid until
     // ExitBootServices; the stub reads it before then.
-    let mode = unsafe { (*gop.cast::<efi::GraphicsOutput>()).mode };
+    let mode = unsafe { (*gop).mode };
     if mode.is_null() {
         return;
     }
