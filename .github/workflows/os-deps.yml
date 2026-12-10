@@ -38,5 +38,13 @@ jobs:
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
 
+      # cargo-deny lives in its own root so a cache can restore exactly that
+      # directory; os-deps.sh accepts it only at the ledger's exact version
+      # and reinstalls otherwise. The advisory database is never cached. The
+      # weekly run also fails if the fetched database is more than 14 days
+      # old (the fetch silently did nothing). See tools/ci/LANES.md.
       - name: Dependency checks and negative cases
+        env:
+          CARGO_DENY_ROOT: ${{ runner.temp }}/cargo-deny
+          DEPS_MAX_DB_AGE_DAYS: ${{ github.event_name == 'schedule' && '14' || '' }}
         run: tools/ci/os-deps.sh

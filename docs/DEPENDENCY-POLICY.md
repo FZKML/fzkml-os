@@ -80,11 +80,47 @@ the `guest` class, and it should be visible as such in review.
 | `cargo deny --locked check sources` | a crate comes from anywhere but crates.io (git sources or other registries) |
 | `fzkml-deps-ledger check` | a workspace crate depends on a crate with no `[[crate]]` entry, or not at the listed version; a requirement is not an exact `=x.y.z` pin; `used-by` is wrong; an entry is stale; a workspace crate has no role or target; `rust-toolchain.toml` differs from `[toolchain]`; `pins.json` installs a package version not in `[[package]]`; a workflow `uses:` is not pinned to a full commit SHA, or that SHA is not in `[[action]]`; `compliance/dependencies.md` is out of date |
 | Negative cases (`tools/ci/deps-negative.sh`) | any of the nine deliberate violations is *accepted*, or rejected for the wrong reason |
+| Tool version cases (`tools/ci/deps-tool-negative.sh`) | a `cargo-deny` other than exactly the ledger's version (older, newer, pre-release, another tool, no output, absent) is *accepted* |
 
 `tools/ci/os-deps.sh` runs all of them. The `os-deps` workflow runs it on
 every push to `main`, every PR, and weekly, because new advisories arrive
 without any change to this repository. The weekly run uses the default
 branch.
+
+### cargo-deny install, cache and advisory freshness
+
+Measured on 2026-12-10, on a 4-core Linux host with crate sources already
+downloaded:
+
+| Step | Time |
+|---|---|
+| `cargo install --locked cargo-deny --version 0.22.3` alone | 247.8 s |
+| whole `os-deps.sh`, nothing installed (install 285.3 s, check 0.8 s, ledger and negative cases) | 294.5 s |
+| whole `os-deps.sh`, the exact version already in `CARGO_DENY_ROOT` | 18.8 s |
+| `cargo deny --locked check`, advisory database fetched (empty or present `advisory-dbs`) | 0.7–4.0 s |
+
+The install is nearly all of the job's cost; the check and the fetch are
+not. Two builds of the same version gave different SHA-256s
+(`7fae21cf…`, `acaaf8b7…`): `cargo install` is not bit-reproducible across
+build directories, so the binary is verified by its exact version and its
+digest is reported, not pinned.
+
+So only the binary may be cached, never the database:
+
+- `os-deps.sh` looks for cargo-deny in `CARGO_DENY_ROOT/bin` (the workflow
+  sets `$RUNNER_TEMP/cargo-deny`) and accepts it only if `cargo-deny
+  --version` prints exactly `cargo-deny <ledger version>`. Otherwise it runs
+  `cargo install --locked --force --version =<version> --root
+  CARGO_DENY_ROOT` and verifies again. It prints the binary's SHA-256.
+- A cache for that directory, once `actions/cache` is admitted to the ledger
+  at a full commit SHA, is keyed
+  `cargo-deny-<version>-<runner.os>-<runner.arch>-rust-<toolchain channel>`,
+  restored on every event and saved only on pushes to `main` and the weekly
+  run, never by a pull request.
+- The advisory database is fetched by every run (no `--disable-fetch`, no
+  offline mode, no cache). Its HEAD commit and date go in the summary; the
+  weekly run sets `DEPS_MAX_DB_AGE_DAYS=14` and fails (exit 5) if the
+  fetched database is older, which would mean the fetch silently did nothing.
 
 ### Negative cases
 
