@@ -1,0 +1,56 @@
+# KOS-102: run every cargo-fuzz target (crates/*/fuzz) for a fixed budget
+# under the nightly toolchain and cargo-fuzz versions the dependency ledger
+# pins. A crash, leak or timeout fails the job; the reproducer and logs are
+# uploaded as an untrusted artifact. See tools/ci/os-fuzz.sh.
+name: os-fuzz
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: "Seconds per target"
+        default: "600"
+  # A longer weekly run on the default branch.
+  schedule:
+    - cron: "41 3 * * 2"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: os-fuzz-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+
+      - name: Fuzz every target for a fixed budget
+        env:
+          # 120 s per target on pushes and PRs, 900 s weekly, or as asked.
+          SECONDS_PER_TARGET: ${{ inputs.seconds || (github.event_name == 'schedule' && '900') || '120' }}
+        run: tools/ci/os-fuzz.sh "$SECONDS_PER_TARGET" "$RUNNER_TEMP/os-fuzz"
+
+      - name: Upload logs and any reproducer (untrusted)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: untrusted-os-fuzz
+          path: ${{ runner.temp }}/os-fuzz
+          retention-days: 14
+          if-no-files-found: warn

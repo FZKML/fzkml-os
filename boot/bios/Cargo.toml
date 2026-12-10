@@ -1,0 +1,52 @@
+[package]
+name = "fzkml-boot-bios"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "FZKML BIOS loader: boot sector and stage 2, loads the kernel per ADR 0003 and ADR 0004 (KOS-106)"
+
+# Stage 1, the 440-byte boot sector, as a flat binary (stage1.ld).
+[[bin]]
+name = "fzkml-bios-stage1"
+path = "src/stage1.rs"
+test = false
+bench = false
+
+# Stage 2, real-mode assembly and the 64-bit Rust part, as one flat
+# binary loaded at 0x10000 (stage2.ld).
+[[bin]]
+name = "fzkml-bios-stage2"
+path = "src/main.rs"
+test = false
+bench = false
+
+[features]
+# QEMU harness build: a loader failure also ends the run through
+# isa-debug-exit with the failure code (ADR 0005).
+qemu-test = []
+
+[dependencies]
+fzkml-boot-info = { path = "../../crates/fzkml-boot-info" }
+fzkml-elf = { path = "../../crates/fzkml-elf" }
+# `force-soft`: the same portable code on both loaders, and no SIMD state
+# to set up before stage 2 runs.
+sha2 = { version = "=0.10.9", default-features = false, features = ["force-soft"] }
+zerocopy = { version = "=0.8.66", default-features = false }
+
+# On the unsafe allow-list (governance/unsafe-allowlist.toml, KOS-008):
+# real-mode and long-mode assembly, physical memory at fixed addresses,
+# page tables, control registers and the jump to the kernel. Lints as
+# docs/UNSAFE-POLICY.md requires.
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+missing_safety_doc = "deny"
+multiple_unsafe_ops_per_block = "deny"
