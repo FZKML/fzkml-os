@@ -54,8 +54,26 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 step "cargo clippy (fzkml-kernel on x86_64-unknown-none)"
 cargo clippy -p fzkml-kernel --target x86_64-unknown-none --locked -- -D warnings
 
+# Libraries the kernel and loaders link (KOS-101 onward): lint and build
+# them for the bare-metal target too. They produce no artifact.
+guest_libs=(fzkml-boot-info fzkml-elf)
+for lib in "${guest_libs[@]}"; do
+  step "cargo clippy ($lib on x86_64-unknown-none)"
+  cargo clippy -p "$lib" --target x86_64-unknown-none --locked -- -D warnings
+  for profile in dev release; do
+    step "cargo build -p $lib --target x86_64-unknown-none --profile $profile"
+    cargo build -p "$lib" --target x86_64-unknown-none --profile "$profile" --locked
+  done
+done
+
 step "cargo test (host crates)"
 cargo test --workspace --locked
+
+step "BootInfo golden fixtures (KOS-101)"
+python3 -I tools/fixtures/boot_info_vectors.py check
+
+step "ELF corpus (KOS-102)"
+python3 -I tools/fixtures/elf_corpus.py check
 
 # --- Cross-builds -----------------------------------------------------------
 rm -rf "$out"
