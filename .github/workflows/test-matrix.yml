@@ -4,9 +4,15 @@
 name: test-matrix
 
 on:
-  push:
-    branches: [main]
-  pull_request:
+  # Pull requests and pushes to main run this through ci.yml, which runs it
+  # only when the changed paths need it (tools/ci/classify.py).
+  # Lane contract (tools/ci/LANES.md): `result` is ok, zero-evidence,
+  # absent-artifact, invalid or stale.
+  workflow_call:
+    outputs:
+      result:
+        description: "ok | zero-evidence | absent-artifact | invalid | stale"
+        value: ${{ jobs.test-matrix.outputs.result }}
   workflow_dispatch:
 
 permissions:
@@ -20,13 +26,27 @@ jobs:
   test-matrix:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    outputs:
+      result: ${{ steps.matrix.outputs.result }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Generate the matrix from evidence records and compare
-        run: tools/ci/test-matrix.sh target/test-matrix
+        id: matrix
+        run: |
+          status=0
+          tools/ci/test-matrix.sh target/test-matrix || status=$?
+          result="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["result"])' \
+            target/test-matrix/result.json 2>/dev/null || echo error)"
+          echo "result=$result" >> "$GITHUB_OUTPUT"
+          case "$result" in
+            zero-evidence) echo "::notice::test matrix: zero evidence records; every cell is pending" ;;
+            absent-artifact) echo "::error::test matrix: a record names a serial log that is missing (absent artifact)" ;;
+            invalid|stale) echo "::error::test matrix: $result" ;;
+          esac
+          exit "$status"
 
       - name: Keep the generated matrix
         if: always()

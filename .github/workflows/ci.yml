@@ -1,0 +1,100 @@
+# One entry point for pull requests and pushes to main. `classify` always
+# runs: it checks the lane contract against the workflow files and picks the
+# lanes the change needs (tools/ci/classify.py). Each `called` lane is a
+# reusable workflow called here; `ci-summary` always runs and is the one
+# check to require for the lanes. It fails unless every selected called lane
+# succeeded and every other one was skipped, and it refuses a missing,
+# unknown or malformed state. A selected `planned` lane, which has no
+# workflow on this branch yet, is named as a coverage gap. Pushes to main and
+# manual runs take every lane. `governance` (registry, DCO) runs separately
+# on every pull request and is required on its own.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  classify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      lanes: ${{ steps.classify.outputs.lanes }}
+      build: ${{ steps.classify.outputs.build }}
+      qemu: ${{ steps.classify.outputs.qemu }}
+      test-matrix: ${{ steps.classify.outputs.test-matrix }}
+      fixtures: ${{ steps.classify.outputs.fixtures }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Classifier and lane-contract tests
+        run: |
+          python3 -I -m unittest discover -s tools/ci -p 'test_classify.py'
+          python3 -I -m unittest discover -s tools/ci -p 'test_ci_contract.py'
+
+      - name: The lane contract matches the workflow files
+        run: python3 -I tools/ci/classify.py --check-contract
+
+      - name: Classify the change
+        id: classify
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [[ "$EVENT" == pull_request ]]; then
+            python3 -I tools/ci/classify.py "$BASE_SHA" "$HEAD_SHA" --github-output "$GITHUB_OUTPUT"
+          else
+            python3 -I tools/ci/classify.py --all "$EVENT runs every lane" --github-output "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: classify
+    if: needs.classify.outputs.build == 'true'
+    uses: ./.github/workflows/os-build.yml
+
+  qemu:
+    needs: classify
+    if: needs.classify.outputs.qemu == 'true'
+    uses: ./.github/workflows/os-qemu.yml
+
+  test-matrix:
+    needs: classify
+    if: needs.classify.outputs.test-matrix == 'true'
+    uses: ./.github/workflows/test-matrix.yml
+
+  fixtures:
+    needs: classify
+    if: needs.classify.outputs.fixtures == 'true'
+    uses: ./.github/workflows/os-fixtures.yml
+
+  ci-summary:
+    needs: [classify, build, qemu, test-matrix, fixtures]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/ci
+
+      - name: Every selected lane must have passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 -I tools/ci/classify.py --summary
