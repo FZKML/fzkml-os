@@ -18,9 +18,18 @@ Host-side tools.
   cancelled or skipped, and names every selected planned lane as a gap.
 - `fixtures/`: import, verification and hosted baseline for the pilot-a1
   fixtures (KOS-012); see `fixtures/pilot-a1/README.md`.
+  `compare_baseline.py` compares a fresh hosted baseline with the stored one
+  by meaning (timing ignored; result, counts, tests, commit and toolchain
+  must match).
 - `porting/`: `verifier-matrix.sh` regenerates the command outputs behind
   `docs/porting/verifier-matrix.md` (KOS-013), and `verifier-probe/` is the
   no_std dependency probe it builds. The probe is its own workspace, not a
   member of this one.
+
+- CI maintenance: `governance.sh`, `os-fixtures.sh`, and
+  `test-matrix.sh`, with the offline checks `governance-negative.sh`,
+  `dco-negative.sh`, `fixtures-negative.sh`, and `baseline-negative.sh`.
+  `ci/LANES.md` describes the result contract, the scheduled jobs, and
+  the default-branch requirements.
 
 Planned: image builder (KOS-105).
