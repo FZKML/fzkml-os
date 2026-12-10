@@ -182,31 +182,9 @@ step "dual boot: one image, one kernel, both loaders (KOS-109)"
 # The OVMF and SeaBIOS banner runs booted the same image. Both records must
 # name that image and the one kernel ELF built above, both must have
 # passed, and both loaders must have printed that ELF's SHA-256.
-python3 -I - "$kernel_sha256" "$out/ovmf-uefi-loader-banner" "$out/seabios-bios-loader-banner" \
-  > "$out/dual-boot.log" <<'PY' || failed=1
-import json, sys
-kernel_sha, dirs = sys.argv[1], sys.argv[2:]
-ok = True
-def check(what, good):
-    global ok
-    print(("ok: " if good else "FAILED: ") + what)
-    ok = ok and good
-images = set()
-for d in dirs:
-    r = json.load(open(f"{d}/record.json"))
-    name = r["name"]
-    roles = {}
-    for a in r["artifacts"]:
-        roles.setdefault(a["role"], []).append(a["sha256"])
-    check(f"{name}: outcome pass", r["outcome"] == "pass")
-    check(f"{name}: record names the kernel ELF {kernel_sha}", roles.get("kernel") == [kernel_sha])
-    serial = open(f"{d}/serial.log", errors="replace").read()
-    check(f"{name}: loader printed kernel-sha256 {kernel_sha}", f"kernel-sha256 {kernel_sha}" in serial)
-    check(f"{name}: no panic marker", "fzkml-panic:" not in serial and not r["panic"]["detected"])
-    images.update(roles.get("disk-image", []))
-check(f"both runs booted one disk image ({', '.join(sorted(images))})", len(images) == 1)
-sys.exit(0 if ok else 1)
-PY
+python3 -I tools/ci/dual_boot.py --kernel-sha256 "$kernel_sha256" \
+  "$out/ovmf-uefi-loader-banner" "$out/seabios-bios-loader-banner" \
+  > "$out/dual-boot.log" || failed=1
 cat "$out/dual-boot.log"
 
 {
