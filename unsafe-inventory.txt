@@ -101,10 +101,11 @@ fzkml-test-stub-boot	tests/stubs/kernel-boot/src/main.rs	inb	asm	4ac62a5eeff2
 fzkml-test-stub-boot	tests/stubs/kernel-boot/src/main.rs	inb	unsafe-block	eccb472d2321
 fzkml-test-stub-boot	tests/stubs/kernel-boot/src/main.rs	outb	asm	ae7db18db4e1
 fzkml-test-stub-boot	tests/stubs/kernel-boot/src/main.rs	outb	unsafe-block	ea13cda33494
+fzkml-test-stub-boot	tests/stubs/kernel-boot/src/main.rs	read_framebuffer	unsafe-block	10eb71e04c44
 fzkml-test-stub-boot	tests/stubs/kernel-boot/src/main.rs	read_framebuffer	unsafe-block	50103a996fed
 fzkml-test-stub-boot	tests/stubs/kernel-boot/src/main.rs	read_framebuffer	unsafe-block	53fe99b79845
-fzkml-test-stub-boot	tests/stubs/kernel-boot/src/main.rs	read_framebuffer	unsafe-block	67020421fa00
-fzkml-test-stub-boot	tests/stubs/kernel-boot/src/main.rs	read_framebuffer	unsafe-block	cdfc879aaad0
+fzkml-test-stub-boot	tests/stubs/kernel-boot/src/main.rs	read_framebuffer	unsafe-block	6dcf620e82ba
+fzkml-test-stub-boot	tests/stubs/kernel-boot/src/main.rs	read_framebuffer	unsafe-block	ecbf8372c21f
 fzkml-test-stub-boot	tests/stubs/kernel-boot/src/main.rs	read_rsdp	unsafe-block	6db240b096b9
 fzkml-test-stub-boot	tests/stubs/kernel-boot/src/main.rs	read_rsdp	unsafe-block	b1e891f11f38
 fzkml-test-stub-efi	tests/stubs/efi/src/main.rs	efi_main	unsafe-attr:export_name	8ecd24714313
