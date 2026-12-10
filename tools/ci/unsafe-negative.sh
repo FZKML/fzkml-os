@@ -98,6 +98,11 @@ fresh
 sed -i 's/^undocumented_unsafe_blocks = "deny"/undocumented_unsafe_blocks = "warn"/' "$work/tree/kernel/Cargo.toml"
 expect_failure "required-lint-weakened" "undocumented_unsafe_blocks must be \"deny\"" audit
 
+# 7. The review policy names reviewers in a form the gate cannot use.
+fresh
+sed -i 's/^reviewers = \[\]/reviewers = "alice"/' "$work/tree/governance/unsafe-allowlist.toml"
+expect_failure "review-reviewers-not-a-list" "[review] reviewers must be a list of GitHub logins" audit
+
 {
   echo "## Unsafe policy negative cases"
   echo
