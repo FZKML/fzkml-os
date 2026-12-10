@@ -144,7 +144,16 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
     Ok(o)
 }
 
-fn read(path: &str) -> Result<Vec<u8>, String> {
+/// Read an input, refusing one larger than `cap` bytes before reading it:
+/// no input can be bigger than the ESP that must hold it, so an oversized
+/// or mistaken path fails at once instead of being loaded into memory.
+fn read(path: &str, cap: u64) -> Result<Vec<u8>, String> {
+    let len = std::fs::metadata(path)
+        .map_err(|e| format!("{path}: {e}"))?
+        .len();
+    if len > cap {
+        return Err(format!("{path}: {len} bytes, more than the {cap} allowed"));
+    }
     std::fs::read(path).map_err(|e| format!("{path}: {e}"))
 }
 
@@ -176,13 +185,28 @@ struct Inputs {
 }
 
 fn run(o: &Options) -> Result<(), String> {
+    check_esp_mib(o.esp_mib)?;
+    let esp_bytes = o.esp_mib * 1024 * 1024;
     let inputs = Inputs {
-        loader_efi: read(&o.loader_efi)?,
-        kernel: read(&o.kernel)?,
-        initrd: o.initrd.as_deref().map(read).transpose()?,
-        cmdline: o.cmdline.as_deref().map(read).transpose()?,
+        loader_efi: read(&o.loader_efi, esp_bytes)?,
+        kernel: read(&o.kernel, esp_bytes)?,
+        initrd: o
+            .initrd
+            .as_deref()
+            .map(|p| read(p, esp_bytes))
+            .transpose()?,
+        // One byte over the limit still reaches build(), which names it.
+        cmdline: o
+            .cmdline
+            .as_deref()
+            .map(|p| read(p, MAX_CMDLINE as u64 + 1))
+            .transpose()?,
+        // Likewise for the BIOS stages: build() reports the exact limit.
         bios: match (&o.bios_stage1, &o.bios_stage2) {
-            (Some(a), Some(b)) => Some((read(a)?, read(b)?)),
+            (Some(a), Some(b)) => Some((
+                read(a, STAGE1_MAX as u64 + 1)?,
+                read(b, STAGE2_MAX_SECTORS * SECTOR as u64 + 1)?,
+            )),
             _ => None,
         },
         esp_mib: o.esp_mib,
@@ -199,6 +223,13 @@ fn run(o: &Options) -> Result<(), String> {
         built.image.len(),
         built.manifest["image"]["sha256"].as_str().unwrap_or("?")
     );
+    Ok(())
+}
+
+fn check_esp_mib(esp_mib: u64) -> Result<(), String> {
+    if esp_mib == 0 || esp_mib > 64 * 1024 {
+        return Err("--esp-mib must be 1 to 65536".into());
+    }
     Ok(())
 }
 
@@ -237,9 +268,7 @@ fn build(i: &Inputs) -> Result<Built, String> {
             sectors
         }
     };
-    if i.esp_mib == 0 || i.esp_mib > 64 * 1024 {
-        return Err("--esp-mib must be 1 to 65536".into());
-    }
+    check_esp_mib(i.esp_mib)?;
 
     let esp_sectors = i.esp_mib * 1024 * 1024 / SECTOR as u64;
     let esp_last = ESP_FIRST + esp_sectors - 1;
@@ -567,6 +596,46 @@ mod tests {
         let mut i = inputs();
         i.esp_mib = 16; // too few clusters for FAT32
         assert!(build(&i).is_err());
+    }
+
+    #[test]
+    fn oversized_inputs() {
+        // A kernel that does not fit the ESP.
+        let mut i = inputs();
+        i.kernel.resize(65 * 1024 * 1024, 0);
+        assert_eq!(
+            build(&i).err().as_deref(),
+            Some("ESP is full; raise its size")
+        );
+        // An ESP size outside 1 to 65536 MiB.
+        for mib in [0, 64 * 1024 + 1] {
+            let mut i = inputs();
+            i.esp_mib = mib;
+            assert_eq!(
+                build(&i).err().as_deref(),
+                Some("--esp-mib must be 1 to 65536")
+            );
+        }
+        // A command line one byte over the limit.
+        let mut i = inputs();
+        i.cmdline = Some(vec![b'a'; MAX_CMDLINE + 1]);
+        assert!(build(&i).err().unwrap().contains("more than 4096"));
+        // An input file larger than its cap is refused before it is read.
+        let dir = std::env::temp_dir().join(format!("mkimage-oversize-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("big");
+        std::fs::File::create(&f)
+            .unwrap()
+            .set_len(1024 * 1024 + 1)
+            .unwrap();
+        let p = f.to_str().unwrap();
+        assert!(
+            read(p, 1024 * 1024)
+                .unwrap_err()
+                .contains("more than the 1048576 allowed")
+        );
+        assert_eq!(read(p, 1024 * 1024 + 1).unwrap().len(), 1024 * 1024 + 1);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

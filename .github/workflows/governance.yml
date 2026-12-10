@@ -37,13 +37,23 @@ jobs:
         run: |
           gh api "repos/${GITHUB_REPOSITORY}/issues?state=all&per_page=100" --paginate --slurp \
             > "$RUNNER_TEMP/issues.json"
-          if ! gh api "repos/FZKML/fzkml/issues?state=all&per_page=100" --paginate --slurp \
-              > "$RUNNER_TEMP/upstream.json"; then
-            echo "::warning::could not read FZKML/fzkml issues; the upstream check is skipped"
+          if gh api "repos/FZKML/fzkml/issues?state=all&per_page=100" --paginate --slurp \
+              > "$RUNNER_TEMP/upstream.json" 2> "$RUNNER_TEMP/upstream.err"; then
+            echo "upstream export: ok"
+          else
+            # Kept apart from a registry failure: governance.sh reports it as
+            # `unavailable` with this reason.
+            reason="$(head -c 300 "$RUNNER_TEMP/upstream.err" | tr '\n' ' ')"
+            echo "UPSTREAM_STATUS=gh api exited non-zero: ${reason:-no message}" >> "$GITHUB_ENV"
             rm -f "$RUNNER_TEMP/upstream.json"
           fi
 
+      # Pull requests and pushes: an unavailable upstream is a warning. The
+      # weekly run exists to catch upstream drift, so there it fails (exit 3).
       - name: Registry, against GitHub, and negative cases
+        env:
+          GOVERNANCE_REQUIRE_UPSTREAM: ${{ github.event_name == 'schedule' && '1' || '0' }}
+          GOVERNANCE_RESULT: ${{ runner.temp }}/governance.json
         run: |
           upstream=""
           [ -f "$RUNNER_TEMP/upstream.json" ] && upstream="$RUNNER_TEMP/upstream.json"
@@ -63,9 +73,21 @@ jobs:
       # (CONTRIBUTING.md, "Sign-off enforcement").
       - name: Check every author and co-author sign-off
         env:
+          MODE: ${{ vars.DCO_ENFORCE == 'true' && 'enforce' || 'report' }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           ENFORCE: ${{ vars.DCO_ENFORCE == 'true' && '--enforce' || '' }}
         run: |
           set -o pipefail
-          python3 -I tools/governance/dco.py "$BASE_SHA" "$HEAD_SHA" $ENFORCE | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "## DCO sign-offs (mode: $MODE)" >> "$GITHUB_STEP_SUMMARY"
+          status=0
+          python3 -I tools/governance/dco.py "$BASE_SHA" "$HEAD_SHA" $ENFORCE | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
+          # 0: all signed, or report mode; 1: enforce mode and a sign-off is
+          # missing; 2: git error (never a pass in either mode).
+          case "$status" in
+            0) grep -q ', 0 missing' "$GITHUB_STEP_SUMMARY" \
+                 || echo "::warning::DCO report only: sign-offs are missing (DCO_ENFORCE is not true)" ;;
+            1) echo "::error::DCO enforced: sign-offs are missing" ;;
+            *) echo "::error::DCO check could not run (exit $status)" ;;
+          esac
+          exit "$status"
