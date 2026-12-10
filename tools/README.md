@@ -12,18 +12,35 @@ Host-side tools.
 - `mkimage/`: `fzkml-mkimage` (KOS-105). It writes the GPT disk image with
   the FAT32 ESP and BIOS boot partition that both boot paths use
   (ADR 0004), deterministically, with a manifest.
+- `deps-ledger/`: `fzkml-deps-ledger` (KOS-009). It writes and checks the
+  dependency ledger in `compliance/` (`docs/DEPENDENCY-POLICY.md`).
+- `ci/`: the scripts the CI workflows run, among them `os-build.sh`
+  (KOS-010), `os-qemu.sh` (KOS-011), `unsafe-negative.sh`,
+  `unsafe-review-gate.sh` and `unsafe-review-test.sh` (KOS-008), `os-deps.sh`
+  and `deps-negative.sh` (KOS-009), `os-fuzz.sh` (KOS-102) and `os-image.sh`
+  (KOS-105). All but the review gate run the same way locally. `classify.py`
+  picks the lanes a pull request needs from the paths merging it changes;
+  `.github/workflows/ci.yml` runs them and reports one `ci-summary` check.
+  Unknown paths, conflicts and changes to CI itself run every lane. Its lane
+  contract says how this branch runs each lane (called, planned or separate);
+  `--check-contract` holds it to the workflow files, and `ci-summary` fails a
+  selected called lane that is missing, failed, cancelled or skipped, and
+  names every selected planned lane as a gap.
 - `fixtures/`: `boot_info_vectors.py` writes and checks the BootInfo v1
   golden fixtures in `crates/fzkml-boot-info/tests/vectors/` (KOS-101), by
   hand from ADR 0003's offsets. `elf_corpus.py` does the same for the
   `fzkml-elf` corpus in `crates/fzkml-elf/tests/corpus/` (KOS-102).
-- `ci/`: the scripts the CI workflows run: `os-build.sh` (KOS-010),
-  `os-qemu.sh` (KOS-011), `unsafe-negative.sh` and `unsafe-review-gate.sh`
-  (KOS-008), `os-fuzz.sh` (KOS-102) and `os-image.sh` (KOS-105). All but the
-  review gate run the same way locally.
 - `fixtures/pilot-a1/`: import, verification and hosted baseline for the
   pilot-a1 fixtures (KOS-012); see `fixtures/pilot-a1/README.md`.
+  `compare_baseline.py` compares a fresh hosted baseline with the stored one
+  by meaning (timing ignored; result, counts, tests, commit and toolchain
+  must match).
 - `porting/`: `verifier-matrix.sh` regenerates the command outputs behind
   `docs/porting/verifier-matrix.md` (KOS-013), and `verifier-probe/` is the
   no_std dependency probe it builds. The probe is its own workspace, not a
   member of this one.
-
+- CI maintenance: `governance.sh`, `os-fixtures.sh`, and `test-matrix.sh`,
+  with the offline checks `governance-negative.sh`, `dco-negative.sh`,
+  `fixtures-negative.sh`, and `baseline-negative.sh`. `ci/LANES.md` describes
+  the result contract, the scheduled jobs, and the default-branch
+  requirements.

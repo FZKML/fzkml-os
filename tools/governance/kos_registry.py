@@ -19,7 +19,9 @@ reserved list.
 `write` adds issues titled with an unregistered KOS ID to the registry. It
 never renumbers or removes an entry.
 
-Exit codes: 0 ok, 1 violation, 2 usage or unreadable input.
+Exit codes: 0 ok, 1 violation (invalid registry, or the registry disagrees
+with an export), 2 usage or unreadable input (including an export that is
+an API error body or empty, which must never count as zero issues).
 Standard library only.
 """
 
@@ -49,21 +51,35 @@ def load_json(path):
         raise Usage(f"{path}: {error}") from error
 
 
-def issues_from(export):
+def issues_from(export, what="export"):
     """Flattens a REST export (a list, or a list of pages from --slurp) or a
     search result ({"items": [...]}, or a list of such pages). Pull requests
-    are dropped."""
+    are dropped. An API error body ({"message": ...}), an empty export or an
+    item that is not an issue is a Usage error, never zero issues: a failed
+    download must not read as a clean result."""
     if isinstance(export, dict):
-        export = export.get("items", [])
+        if "items" not in export:
+            message = export.get("message", "no `items` key")
+            raise Usage(f"{what} is not an issue export: {message}")
+        export = export["items"]
+    if not isinstance(export, list):
+        raise Usage(f"{what} is not an issue export: {type(export).__name__}")
     flat = []
     for item in export:
         if isinstance(item, list):
             flat.extend(item)
         elif isinstance(item, dict) and "items" in item:
             flat.extend(item["items"])
+        elif isinstance(item, dict) and "message" in item and "number" not in item:
+            raise Usage(f"{what} contains an API error: {item['message']}")
         else:
             flat.append(item)
-    return [i for i in flat if isinstance(i, dict) and "pull_request" not in i]
+    for item in flat:
+        if not isinstance(item, dict) or not isinstance(item.get("number"), int) or "title" not in item:
+            raise Usage(f"{what} has an item that is not an issue: {str(item)[:80]}")
+    if not flat:
+        raise Usage(f"{what} is empty; an issue export always has at least one issue")
+    return [i for i in flat if "pull_request" not in i]
 
 
 def check_registry(registry):
@@ -209,15 +225,15 @@ def main(argv):
         return 2 if exit_.code else 0
     try:
         if args.command == "write":
-            write(args.registry, issues_from(load_json(args.issues)))
+            write(args.registry, issues_from(load_json(args.issues), "issue export"))
             return 0
         registry = load_json(args.registry)
         errors = check_registry(registry)
         warnings = []
         if not errors and args.issues:
-            errors += check_issues(registry, issues_from(load_json(args.issues)))
+            errors += check_issues(registry, issues_from(load_json(args.issues), "issue export"))
         if not errors and args.upstream:
-            upstream_errors, warnings = check_upstream(registry, issues_from(load_json(args.upstream)))
+            upstream_errors, warnings = check_upstream(registry, issues_from(load_json(args.upstream), "upstream export"))
             errors += upstream_errors
     except Usage as error:
         print(f"usage error: {error}", file=sys.stderr)

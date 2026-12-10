@@ -124,15 +124,47 @@ until they expand.
   the source produces. Regenerate it with
   `cargo run -p fzkml-unsafe-audit -- write`, and commit it in the same PR as
   the code.
-- When a PR changes `unsafe-inventory.txt` or
+- When merging a PR would change `unsafe-inventory.txt` or
   `governance/unsafe-allowlist.toml`, the `unsafe-review` check requires:
   1. the **`unsafe-review` label** on the PR; and
   2. **approvals of the PR's current head commit** from at least
-     `[review] approvals` people (1 today) **other than the PR author**.
+     `[review] approvals` people (1 today) who are **eligible**: not the PR
+     author, not a bot, an owner, member or collaborator of the repository,
+     and, when `[review] reviewers` lists logins, one of them.
 
-  An approval of an earlier commit does not count, so changing unsafe code
-  after approval needs a fresh approval. The required number is read from the
-  base branch, so a PR cannot lower it for itself.
+  How the gate decides (`tools/ci/unsafe-review-gate.sh`, tested offline by
+  `tools/ci/unsafe-review-test.sh`):
+  - **What merging would change.** It compares the current tip of the base
+    branch with the result of merging the PR into it (`git merge-tree`).
+    This stays right when the histories have several merge bases, as stacked
+    PRs do, where `git diff base...head` can pick a stale one. A rename or
+    deletion of a watched file is a change. A PR that conflicts with its
+    base fails until the base is merged into it.
+  - **Every review counts once.** All review pages are read. Each reviewer's
+    latest approve, request-changes or dismissal decides; comments do not.
+    An approval of an earlier commit does not count, so changing the PR
+    after approval needs a fresh approval.
+  - **The policy comes from the base branch**, so a PR cannot lower the
+    count or name its own reviewers. A base with no policy (the PR that
+    introduces it) gets the built-in floor: one eligible approval.
+  - **The gate itself comes from the base commit.** The workflow runs the
+    base's copy of the script and decision filter, and reads the PR's files
+    only as git data. Only the PR that first adds the gate runs its own
+    copy.
+  - **Current state, not the event.** The PR's head, base, labels and
+    reviews are read from the API when the check runs. A run for a head that
+    is no longer current fails, so re-running an old run cannot pass. The
+    check runs again on pushes, label and base changes, edits and reviews.
+  - **Anything unexpected fails closed**: an API error, an unreadable
+    policy, more than 5,000 reviews, a closed PR.
+
+  **What the gate cannot do alone.** The workflow file that starts the gate
+  is the PR's own copy, as for every `pull_request` workflow, and the check
+  only blocks a merge if `main` requires it. Enforcement therefore needs two
+  repository settings, which only an administrator can make: `unsafe-review`
+  as a required status check on `main`, and a ruleset or branch protection
+  that requires an approving review of the most recent push from someone
+  other than its author.
 - Reviewers check every changed line of the inventory against the code. For
   each site: is it in a crate whose allow-list scope covers it? Does the
   `SAFETY:` comment state real invariants? Could the operation move behind an
@@ -157,7 +189,8 @@ until they expand.
 | `fzkml-unsafe-audit check` | `os-unsafe` → `audit` | a non-listed crate does not inherit the workspace lints; an allow-listed crate lacks a required lint; a crate-wide `allow(unsafe_code)` appears; an unsafe site is outside an allow-listed crate; the inventory is stale; the allow-list names a missing crate or omits owner, scope or issue |
 | Negative cases (`tools/ci/unsafe-negative.sh`) | `os-unsafe` → `audit` | any of the six deliberate violations is *accepted*, or rejected for the wrong reason |
 | Clippy with `-D warnings` | `os-build` | an unsafe block lacks `SAFETY:`, or an unsafe fn lacks `# Safety` |
-| Review gate (`tools/ci/unsafe-review-gate.sh`) | `unsafe-review` | the inventory or allow-list changed without the label and enough approvals of the head commit from non-authors |
+| Review gate (`tools/ci/unsafe-review-gate.sh`) | `unsafe-review` | merging would change the inventory or allow-list, and the PR lacks the label or enough eligible approvals of its head commit |
+| Review gate tests (`tools/ci/unsafe-review-test.sh`) | `audit` | the gate miscounts reviews (stale, dismissed, self, bot, non-collaborator, unlisted, beyond page 1), misreads a criss-cross history, rename, deletion, conflict or moved base, or passes where it must fail closed |
 
 The negative cases run on every push and PR. Each CI log therefore shows the
 policy rejecting, among others, an unsafe block in a non-listed crate and an
