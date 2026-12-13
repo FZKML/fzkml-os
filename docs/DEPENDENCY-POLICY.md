@@ -112,11 +112,13 @@ So only the binary may be cached, never the database:
   --version` prints exactly `cargo-deny <ledger version>`. Otherwise it runs
   `cargo install --locked --force --version =<version> --root
   CARGO_DENY_ROOT` and verifies again. It prints the binary's SHA-256.
-- A cache for that directory, once `actions/cache` is admitted to the ledger
-  at a full commit SHA, is keyed
-  `cargo-deny-<version>-<runner.os>-<runner.arch>-rust-<toolchain channel>`,
-  restored on every event and saved only on pushes to `main` and the weekly
-  run, never by a pull request.
+- The `os-deps` workflow caches that directory with `actions/cache/restore`
+  and `actions/cache/save` (v6.1.0, pinned in the ledger), keyed
+  `cargo-deny-<version>-<runner.os>-<runner.arch>-rust-<toolchain channel>`.
+  It restores on every event, and saves only on `main` (pushes, the weekly
+  run, manual runs), never from a pull request, only after every check
+  passed, and only on a miss. A restored binary is still only a candidate:
+  the exact-version check above decides.
 - The advisory database is fetched by every run (no `--disable-fetch`, no
   offline mode, no cache). Its HEAD commit and date go in the summary; the
   weekly run sets `DEPS_MAX_DB_AGE_DAYS=14` and fails (exit 5) if the
