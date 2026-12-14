@@ -266,7 +266,9 @@ cat >"$work/bin/fake-audit" <<'AUDIT'
 [[ "$1" == check || "$1" == sites ]] || exit 2
 [[ -z "${GH_TOKEN:-}" && "$CARGO" == /bin/true && "$RUSTC" == /bin/true &&
    -n "${RUSTC_WRAPPER:-}" && -n "${RUSTC_WORKSPACE_WRAPPER:-}" &&
-   "${CARGO_NET_OFFLINE:-}" == true ]] || {
+   "${CARGO_NET_OFFLINE:-}" == true && -n "${HOME:-}" && -n "${CARGO_HOME:-}" &&
+   "$HOME" != "$CARGO_HOME" && -d "$HOME" && -d "$CARGO_HOME" &&
+   -z "$(ls -A "$HOME")" && -z "$(ls -A "$CARGO_HOME")" ]] || {
   echo "fake audit: environment not cleaned"; exit 2; }
 [[ -z "$(find . -type l)" ]] || { echo "fake audit: symbolic link in the tree"; exit 1; }
 [[ -e AUDIT-BROKEN ]] && { echo "fake audit: cannot run"; exit 2; }
@@ -710,6 +712,14 @@ git checkout -q main && commit docs.md "unrelated" docs && git push -q origin HE
 git checkout -q pr
 AUDIT=skip GATE_SHA="$g" run_gate "base moved, gate unchanged: an advisory run decides" 0 "| Gate | \`$g\` |"
 GATE_SHA="$g" run_gate "base moved: a run whose audit was built from an older base decides nothing" 2 "this run's audit was built from"
+mark='<img/src=x/onerror=alert(1)>'
+git push -q origin "origin/main:refs/heads/$mark"
+publish '[]' open "$mark" >/dev/null
+GATE_SHA="$g" run_gate "a base branch named with markup decides nothing" 2 "this run's audit was built from"
+if grep -qF '<img' "$work/summary"; then bad "gate: the base branch's name reached the summary as markup"
+else pass "gate: the base branch's name is escaped in the summary"; fi
+git push -q origin --delete "refs/heads/$mark"
+h="$(publish)"
 GATE_SHA="$(git rev-parse origin/main)" run_gate "a run built from the current base decides" 0 "| Gate | \`$(git rev-parse origin/main)\` |"
 git checkout -q main && commit tools/ci/unsafe-review-decide.jq "v2" gate2 && git push -q origin HEAD:main
 git checkout -q pr
@@ -824,6 +834,22 @@ want="$(printf 'a<TAB>b<U+000D>\n%s\n  %s\n  %s' "${x100:0:40}" "${x100:0:38}" "
 if [[ "$(printf 'a\tb\r\n%s\n' "$x100" | ch sanitize 40)" == "$want" ]]; then
   pass "sanitize: tabs shown, long lines cut with the rest indented"
 else bad "sanitize: tabs and long lines (got $(printf 'a\tb\r\n%s\n' "$x100" | ch sanitize 40 | tr '\n\t' '|>'))"; fi
+if [[ "$(printf 'a\nb\000c\nd\ne\n' | ch sanitize 40 2 3)" == "$(printf '     2  b<U+0000>c\n     3  d')" &&
+  "$(printf 'a\nb' | ch sanitize 40 1 0)" == "$(printf '     1  a\n     2  b')" ]]; then
+  pass "sanitize: numbers a range of lines itself, a NUL included"
+else bad "sanitize: numbered range (got $(printf 'a\nb\000c\nd\ne\n' | ch sanitize 40 2 3 | tr '\n' '|'))"; fi
+signoff_src="$root/tools/ci/unsafe-signoff.sh"
+if grep -nE ',,}|\^\^}|\bmapfile\b|\breadarray\b|declare -A|\$\{[A-Za-z_]+@' "$signoff_src"; then
+  bad "signoff: uses syntax macOS bash 3.2 lacks"
+else pass "signoff: no syntax macOS bash 3.2 lacks"; fi
+# shellcheck disable=SC2016 # a pattern, not an expansion
+if grep -nE '\b(awk|sed|grep|cut|tr|head|tail)\b[^|]*"\$work/tree/' "$signoff_src"; then
+  bad "signoff: a line tool reads the merge result's raw bytes"
+else pass "signoff: only Python reads the merge result's raw bytes for display"; fi
+# shellcheck disable=SC2016 # a pattern, not an expansion
+if grep -nE 'echo "[^"]*\$\{?(entry|file|inc|principals|ktype|name)\b' "$signoff_src"; then
+  bad "signoff: a line with PR-chosen text is printed without the width cut"
+else pass "signoff: lines with PR-chosen text go through the width cut"; fi
 fresh
 commit unsafe-inventory.txt "$(printf '# header\na\nb\nd')" inv0 && git push -q origin HEAD:main
 b0="$(git rev-parse HEAD)"
@@ -1224,7 +1250,7 @@ if command -v ssh-keygen >/dev/null; then
   else bad "signoff command: a stacked PR is shown against main:"$'\n'"$out"; fi
   sed -i "s#signingkey = .*#signingkey = $work/keys/maint#" "$work/hostile/.gitconfig"
   # A NUL byte in a site's line does not hide the rest of it (BSD awk stops
-  # a line at NUL; the text is escaped before awk reads it).
+  # a line at NUL; the sign-off script numbers and escapes lines in Python).
   base_with_signers
   printf 'fn f() {} \000 unsafe { HIDDEN_WRITE() }\n' >nul.rs
   git add nul.rs && commit unsafe-inventory.txt "$(printf 'k\tnul.rs\tf\tunsafe-block\t00000000000b')" nul && publish >/dev/null
@@ -1248,7 +1274,7 @@ if command -v ssh-keygen >/dev/null; then
   commit governance/allowed_signers "$(printf '%s\n%s' "$(signer_line author maint)" "$(signer_line author other)")" addkey
   publish >/dev/null
   fp="$(ssh-keygen -lf "$work/keys/other.pub" | awk '{ print $2 }')"
-  out="$(HOME="$work/hostile" PATH="$work/bin:$PATH" FAKE="$work/fake" REPO=o/r \
+  out="$(COLUMNS=200 HOME="$work/hostile" PATH="$work/bin:$PATH" FAKE="$work/fake" REPO=o/r \
     UNSAFE_SIGNOFF_YES=1 bash "$work/signoff-main.sh" 7 main 2>&1)" || true
   if grep -qF -- "-- author: ssh-ed25519 $fp, NOT your key" <<<"$out" &&
     grep -qF "WARNING: this gives YOUR login author a key other than the one main lists for you" <<<"$out"; then

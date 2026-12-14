@@ -129,18 +129,15 @@ one needs a review. These two are the only kinds allowed outside
 allow-listed crates.
 
 The other direction, a macro whose body holds the unsafe code, is closed by
-a rule rather than a kind: a call records nothing, so a body that holds
-unsafe code (anything `unsafe-in-macro` looks for) may not take the
-caller's tokens (no `$x` or `$(..)*` other than `$crate`). Every call of
-such a macro then expands to code the signed body already shows. For the
-same reason, such a body names everything outside itself by an anchored
-path, `$crate::cpu::hlt()` or `::core::ptr::write_volatile(..)`: a plain
-`hlt()`, `crate::`, `self::` or `super::` path resolves where the macro is
-called, so the code a signed body runs could differ from call site to call
-site. Names the body itself binds (`let`, parameters, items it defines),
-keywords and primitive types are fine; a name after a lone `:` (a field
-value, `S { f: g() }`) or after `..` is not a path segment and must be
-anchored too.
+a rule rather than a kind: a `macro_rules!` definition may not contain unsafe
+code at all (anything `unsafe-in-macro` looks for: `forbidden:unsafe-in-macro-rules`).
+A call records nothing, and what a body expands to depends on where it is
+called: the caller's tokens (`$x`), plain names, method calls and
+`Type::item` paths all resolve at the call site (only local variables,
+labels and `$crate` are hygienic), so the unsafe code a signed body runs
+could differ from call site to call site with no inventory change. Put the
+unsafe code in a function, recorded like any other site, and have the
+macro call it (`$crate::cpu::hlt()`).
 
 ### Code the scan must see
 
