@@ -314,13 +314,19 @@ printf 'pub fn run() {}\n' >"$work/tree/kernel/gen.rs"
 expect_failure "build-script-loading-a-module" "a build script may not load modules from other files" audit
 
 fresh
+# Resolving the changed manifest offline needs every locked package in the
+# cache; a fresh runner has only the audit's after the cases above.
+(cd "$work/tree" && cargo fetch --locked >/dev/null)
 mkdir -p "$work/tree/kernel/helper/src"
 printf '[package]\nname = "helper"\nversion = "0.1.0"\nedition = "2021"\n\n[lints]\nworkspace = true\n' >"$work/tree/kernel/helper/Cargo.toml"
 printf 'pub fn run() {}\n' >"$work/tree/kernel/helper/src/lib.rs"
 printf 'fn main() {}\n' >"$work/tree/kernel/build.rs"
 printf '\n[build-dependencies]\nhelper = { path = "helper" }\n' >>"$work/tree/kernel/Cargo.toml"
 # The lock is brought up to date, as a PR would commit it.
-(cd "$work/tree" && cargo metadata --offline --format-version 1 >/dev/null 2>&1)
+if ! (cd "$work/tree" && cargo metadata --offline --format-version 1 >/dev/null); then
+  echo "FAILED: path-build-dependency: cannot bring Cargo.lock up to date" >&2
+  exit 1
+fi
 expect_failure "path-build-dependency" "build-dependency 'helper' is a path or workspace crate" audit
 
 fresh
