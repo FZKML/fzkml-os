@@ -438,6 +438,33 @@ fresh
 printf '\nconst FW_IMAGE: [u8; 1] = [0x90];\nmacro_rules! place { ($h:tt $b:tt $u:tt $n:tt) => { $h [$u($n = ".text.fw")] #[used] static FW: [u8; 1] = crate::FW_IMAGE; }; }\n#[allow(unsafe_code)]\nmod blob { place!(# [] unsafe link_section); }\n' >>"$work/tree/kernel/src/main.rs"
 expect_failure "attribute-hash-from-a-tt" "forbidden:macro-tt is not allowed" audit
 
+# An `ident` fragment takes keywords as well: `extern` and `crate` from the
+# call make `extern crate` in the body, which neither half holds.
+fresh
+# shellcheck disable=SC2016 # literal macro metavariables
+printf '\nmacro_rules! ec { ($e:ident, $c:ident, $n:ident) => { $e $c $n; }; }\nec!(extern, crate, alloc);\n' >>"$work/tree/kernel/src/main.rs"
+expect_failure "extern-crate-from-idents" "forbidden:macro-ident is not allowed" audit
+fresh
+# shellcheck disable=SC2016 # literal macro metavariables
+printf '\nmacro_rules! w { ($u:ident, $a:expr) => { $u { core::ptr::write_volatile($a as *mut u8, 1) } }; }\n' >>"$work/tree/kernel/src/main.rs"
+expect_failure "unsafe-keyword-from-an-ident" "forbidden:macro-ident is not allowed" audit
+# A `use` built from a metavariable renames an assembly macro to a name no
+# check knows; later calls under that name would be read as plain macros.
+fresh
+# shellcheck disable=SC2016 # literal macro metavariables
+printf '\nmacro_rules! alias { ($p:path) => { pub(crate) use $p as fwasm; }; }\nalias!(core::arch::global_asm);\n' >>"$work/tree/kernel/src/main.rs"
+expect_failure "assembly-macro-renamed-by-a-use" "forbidden:macro-rename is not allowed" audit
+fresh
+# shellcheck disable=SC2016 # literal macro metavariables
+printf '\nmacro_rules! emit { ($p:path) => { use core::arch::{$p as fwasm}; }; }\n' >>"$work/tree/kernel/src/main.rs"
+expect_failure "assembly-macro-renamed-in-a-use-group" "forbidden:macro-rename is not allowed" audit
+# A `!` in a matcher takes `global_asm!()` apart, so the call looks like a
+# call and the name alone reaches the body.
+fresh
+# shellcheck disable=SC2016 # literal macro metavariables
+printf '\nmacro_rules! take { ($p:path ! ()) => {}; }\ntake!(core::arch::global_asm!());\n' >>"$work/tree/kernel/src/main.rs"
+expect_failure "macro-call-taken-apart-by-a-matcher" "forbidden:macro-indirection is not allowed" audit
+
 # Members are package directories spelled exactly: a pattern part with no
 # wildcard is looked up through the file system, which on macOS folds case
 # (`tools/*/Q/..` matches tools/evil/q there), and '..' or a glob can name
