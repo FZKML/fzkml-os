@@ -1085,6 +1085,22 @@ mod tests {
     }
 
     #[test]
+    fn root_patch_and_replace_are_refused() {
+        for key in ["patch", "replace"] {
+            let root: Table =
+                format!("[workspace]\nmembers = []\n[{key}.crates-io]\nx = {{ path = \"v\" }}\n")
+                    .parse()
+                    .unwrap();
+            let problems = build_input_problems(&root, &[]).unwrap();
+            let want = format!("Cargo.toml: [{key}] is not allowed");
+            assert!(
+                problems.iter().any(|p| p.starts_with(&want)),
+                "{key}: {problems:?}"
+            );
+        }
+    }
+
+    #[test]
     fn cargo_config_allows_aliases_and_codegen_flags() {
         assert!(
             config(

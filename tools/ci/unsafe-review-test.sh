@@ -148,6 +148,34 @@ wf_check $A "check name differs from the trusted one" \
   '"name: unsafe-review (advisory)" in w["text"] and not re.search(r"(?m)^    name: unsafe-review$", w["text"])'
 wf_check $A "a newer event cancels an older run for the same PR" \
   '"group: unsafe-review-advisory-${{ github.event.pull_request.number }}" in w["text"] and "cancel-in-progress: true" in w["text"]'
+wf_check $A "report-only mode is switched only by the repository variable" \
+  '"ENFORCE: ${{ vars.UNSAFE_REVIEW_ENFORCE == \x27true\x27 && \x27true\x27 || \x27false\x27 }}" in w["text"] and w["text"].count("ENFORCE:") == 1'
+wf_check $A "the gate step's result is not hidden by continue-on-error" \
+  '"continue-on-error" not in w["text"]'
+# The gate step's own script, run against a stub gate: exit 1 passes only
+# in report mode, and every other failure (2, no decision) still fails.
+adv_run() { # adv_run GATE_EXIT ENFORCE -> prints "STEP_EXIT OUTPUT"
+  local d="$work/adv" code=0
+  rm -rf "$d" && mkdir -p "$d/gate/tools/ci"
+  printf 'exit %s\n' "$1" >"$d/gate/tools/ci/unsafe-review-gate.sh"
+  python3 -I - "$wfdir/$A" >"$d/step.sh" <<'PY' || return 1
+import re, sys
+t = open(sys.argv[1]).read()
+m = re.search(r"(?m)^        id: gate\n(?:        (?!run:).*\n|          .*\n)*?        run: \|\n((?:          .*\n|\n)+)", t)
+if not m:
+    sys.exit(1)
+print("\n".join(l[10:] for l in m.group(1).splitlines()))
+PY
+  : >"$d/out"
+  (cd "$d" && RUNNER_TEMP="$d" GITHUB_OUTPUT="$d/out" ENFORCE="$2" bash -e "$d/step.sh") >/dev/null 2>&1 || code=$?
+  echo "$code $(cat "$d/out")"
+}
+for c in "0 false:0 status=0" "1 false:0 status=1" "2 false:2 status=2" "124 false:124 status=124" \
+  "0 true:0 status=0" "1 true:1 status=1" "2 true:2 status=2"; do
+  got="$(adv_run "${c%% *}" "$(cut -d' ' -f2 <<<"${c%%:*}")")"
+  if [[ "$got" == "${c#*:}" ]]; then pass "workflow $A: gate exit ${c%%:*} (ENFORCE) gives step exit and output ${c#*:}"
+  else bad "workflow $A: gate exit ${c%%:*} (ENFORCE) gave '$got', wanted '${c#*:}'"; fi
+done
 }
 
 # ---- decision rules (pure) ----------------------------------------------
