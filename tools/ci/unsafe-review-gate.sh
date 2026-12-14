@@ -171,7 +171,7 @@ else
   python3 -I "$change" extract "$merged" "$tmp/tree" || ex_code=$?
   case "$ex_code" in
     0) ;;
-    3) unmet "the merge result has a .gitattributes line (text, eol, working-tree-encoding, filter, ident, merge), a file mode that can make a checkout differ from the committed files, committed build output (target/, compiled crates) cargo would use instead of the code, or a file name a checkout on another system can read as another file (two names that differ only in case, Cargo.toml or build.rs in another case, a character outside [A-Za-z0-9._/-]), so the audit would not read the code that is built; the job log names it" ;;
+    3) unmet "the merge result has a .gitattributes line (text, eol, working-tree-encoding, filter, ident, merge), a file mode that can make a checkout differ from the committed files, committed build output (target/, compiled crates) cargo would use instead of the code, or a file name a checkout on another system can read as another file (two names that differ only in case, Cargo.toml or build.rs in another case, a Rust file with a capital letter in its path, a character outside [A-Za-z0-9._/-]), so the audit would not read the code that is built; the job log names it" ;;
     *) undecided "cannot write out the merge result for the unsafe audit" ;;
   esac
   printf '#!/bin/sh\nexec "$@"\n' >"$tmp/passthrough"

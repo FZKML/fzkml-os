@@ -892,7 +892,10 @@ done
 # cargo there builds kernel/cargo.toml as the manifest, or one of two files
 # differing in case, while the audit here reads the other.
 for pair in "kernel/cargo.toml" "src/a.rs src/A.rs" "src/x.rs Src/y.rs" ".cargo/Config" \
-  "Rust-Toolchain" "kernel/Build.rs" "kernel/.CARGO/config.toml"; do
+  "Rust-Toolchain" "kernel/Build.rs" "kernel/.CARGO/config.toml" "kernel/cargo.lock" \
+  ".cargo/CONFIG.toml" "Rust-Toolchain.toml" "sub/.GitAttributes" "kernel/Target/x" \
+  "tools/qemu/src/Lib.rs" "tools/qemu/SRC/lib.rs" "kernel/src/main.RS" "kernel/tests/T.rs" \
+  "docs/x." "docs./y" "docs/a~b"; do
   git checkout -q -B cased main
   for f in $pair; do mkdir -p "$(dirname "$f")" && printf '// x\n' >"$f" && git add -f "$f"; done
   git commit -q -m "cased $pair"

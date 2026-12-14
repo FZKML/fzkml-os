@@ -542,6 +542,10 @@ def name_problem(path: bytes, seen: dict[str, str]) -> str | None:
     if not PLAIN_PATH.fullmatch(name) or any(p.endswith(".") for p in name.split("/")):
         return ("has a name with a character outside [A-Za-z0-9._/-] or a part ending in "
                 "'.', which some file systems read as another name")
+    if name.lower().endswith(".rs") and name != name.lower():
+        return ("is a Rust file with a capital letter in its path: cargo and rustc find "
+                "src/lib.rs, src/main.rs, src/bin, tests, build.rs and modules by name, "
+                "so a case-insensitive checkout can build it as a file the audit here never treats as one")
     parts = name.split("/")
     for p in parts:
         exact = READ_NAMES.get(p.lower())

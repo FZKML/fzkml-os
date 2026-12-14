@@ -486,6 +486,7 @@ pub(crate) const FORBIDDEN_KINDS: &[&str] = &[
     "forbidden:static-value",
     "forbidden:unsafe-in-macro-rules",
     "forbidden:asm-file-directive",
+    "forbidden:mod-in-macro",
 ];
 
 /// Macros that read a file or the build environment into the code. Inside a
@@ -686,14 +687,18 @@ fn has_path_assign(tokens: &TokenStream) -> bool {
 }
 
 /// What a macro's tokens may hide from the scanner: an `include` anywhere,
-/// a macro called through a metavariable (`$m!`), or an attribute built from
-/// one (`#[$a]`).
+/// a `mod` anywhere (syn leaves macro tokens unparsed, so a `mod x;` there
+/// would load a file no module rule sees), a macro called through a
+/// metavariable (`$m!`), or an attribute built from one (`#[$a]`).
 fn macro_hazard(tokens: &TokenStream) -> Option<&'static str> {
     let tts: Vec<TokenTree> = tokens.clone().into_iter().collect();
     for (i, t) in tts.iter().enumerate() {
         match t {
             TokenTree::Ident(id) if ident_name(id) == "include" => {
                 return Some("forbidden:include");
+            }
+            TokenTree::Ident(id) if ident_name(id) == "mod" => {
+                return Some("forbidden:mod-in-macro");
             }
             TokenTree::Ident(id) if ident_name(id) == "extern" => {
                 if matches!(tts.get(i + 1), Some(TokenTree::Ident(c)) if ident_name(c) == "crate") {
@@ -1196,6 +1201,16 @@ mod tests {
             ),
             ("fn f() { #[path = \"x\"] mod m; }", "forbidden:path-attr"),
             ("include!(\"x.rs\");", "forbidden:include"),
+            (
+                "macro_rules! id { ($($t:tt)*) => { $($t)* } } id! { mod helper; }",
+                "forbidden:mod-in-macro",
+            ),
+            ("m! { pub(crate) mod gen; }", "forbidden:mod-in-macro"),
+            (
+                "macro_rules! m { ($n:ident) => { mod $n; } }",
+                "forbidden:mod-in-macro",
+            ),
+            ("fn f() { m!([{ mod x; }]); }", "forbidden:mod-in-macro"),
             ("fn f() { std::include!(\"x.rs\") }", "forbidden:include"),
             (
                 "macro_rules! m { () => { include!(\"x\") } }",
