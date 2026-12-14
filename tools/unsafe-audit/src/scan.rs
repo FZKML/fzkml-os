@@ -7,7 +7,6 @@
 use proc_macro2::{Span, TokenStream, TokenTree};
 use quote::ToTokens;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
 use syn::visit::{self, Visit};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -409,303 +408,6 @@ fn plain_data(tokens: &TokenStream) -> bool {
     })
 }
 
-/// A metavariable other than `$crate`: a macro body using one splices the
-/// caller's tokens into what it expands to.
-fn has_fragment(tokens: &TokenStream) -> bool {
-    let tts: Vec<TokenTree> = tokens.clone().into_iter().collect();
-    tts.iter().enumerate().any(|(i, t)| match t {
-        TokenTree::Punct(p) if p.as_char() == '$' => {
-            !matches!(tts.get(i + 1), Some(TokenTree::Ident(c)) if c == "crate")
-        }
-        TokenTree::Group(g) => has_fragment(&g.stream()),
-        _ => false,
-    })
-}
-
-/// Words a macro body may use bare: keywords and primitive types. Every
-/// other name in a `macro_rules!` body resolves where the macro is called
-/// (only local variables, labels and `$crate` are hygienic), so in a body
-/// that holds unsafe code it would let each call site decide what the
-/// signed unsafe code calls.
-const BARE_WORDS: &[&str] = &[
-    "as", "async", "await", "break", "const", "continue", "dyn", "else", "enum", "extern", "false",
-    "fn", "for", "if", "impl", "in", "let", "loop", "match", "move", "mut", "pub", "ref", "return",
-    "static", "struct", "trait", "true", "type", "unsafe", "where", "while", "u8", "u16", "u32",
-    "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128", "isize", "f32", "f64", "bool",
-    "char", "str",
-];
-
-fn punct(t: Option<&TokenTree>, c: char) -> bool {
-    matches!(t, Some(TokenTree::Punct(p)) if p.as_char() == c)
-}
-
-/// Item keywords: the name after one is defined for the whole block.
-const ITEM_KEYWORDS: &[&str] = &[
-    "fn", "struct", "enum", "union", "const", "static", "type", "trait", "mod",
-];
-
-fn ident_at(tts: &[TokenTree], i: usize) -> Option<String> {
-    match tts.get(i) {
-        Some(TokenTree::Ident(id)) => Some(ident_name(id)),
-        _ => None,
-    }
-}
-
-fn lone(t: Option<&TokenTree>, c: char) -> bool {
-    matches!(t, Some(TokenTree::Punct(p)) if p.as_char() == c && p.spacing() == proc_macro2::Spacing::Alone)
-}
-
-/// The names a pattern binds: identifiers that are not a path start or a
-/// later segment, a constructor (`Some(..)`, `S { .. }`), a macro, a keyword
-/// or a field name before `:`.
-fn pattern_names(tts: &[TokenTree], out: &mut BTreeSet<String>) {
-    for (i, t) in tts.iter().enumerate() {
-        match t {
-            TokenTree::Ident(id) => {
-                let name = ident_name(id);
-                let next = tts.get(i + 1);
-                let prev = i.checked_sub(1).and_then(|j| tts.get(j));
-                let path_or_call = punct(next, ':') && !lone(next, ':')
-                    || punct(prev, ':')
-                    || punct(next, '!')
-                    || matches!(next, Some(TokenTree::Group(g)) if g.delimiter() != proc_macro2::Delimiter::None);
-                let field = lone(next, ':');
-                if !path_or_call && !field && !BARE_WORDS.contains(&name.as_str()) {
-                    out.insert(name);
-                }
-            }
-            TokenTree::Group(g) => {
-                let inner: Vec<TokenTree> = g.stream().into_iter().collect();
-                pattern_names(&inner, out);
-            }
-            _ => {}
-        }
-    }
-}
-
-/// The first name in TTS (one token group, bindings of the enclosing groups
-/// in OUTER) that resolves where the macro is called: not bound before it
-/// in this group or an enclosing one, not a keyword, a member after a lone
-/// `.`, a later `::` segment, a field name or `$crate`. Bindings follow
-/// Rust's scopes closely enough to err on the strict side: `let` binds for
-/// the rest of the block; `if let`, `while let` and `for` only in the block
-/// that follows; a function's parameters only in its body; a closure's
-/// parameters up to the next `,` or `;`; items for the whole block. Match
-/// arms bind nothing, so their bindings read as free names.
-fn free_in(tts: &[TokenTree], outer: &BTreeSet<String>) -> Option<String> {
-    let mut bound = outer.clone();
-    for i in 0..tts.len() {
-        let kw = ident_at(tts, i);
-        if kw.as_deref().is_some_and(|k| ITEM_KEYWORDS.contains(&k))
-            && let Some(name) = ident_at(tts, i + 1)
-        {
-            bound.insert(name);
-        }
-        if kw.as_deref() == Some("macro_rules")
-            && punct(tts.get(i + 1), '!')
-            && let Some(name) = ident_at(tts, i + 2)
-        {
-            bound.insert(name);
-        }
-    }
-    // Names bound only in the `{ }` group at one index of this level (the
-    // body of an `if let`, `while let`, `for` or `fn`), names a `let` binds
-    // from its `;` on, and closure parameters up to the next `,`/`;`.
-    let mut for_block: Option<(usize, BTreeSet<String>)> = None;
-    let mut after_semi: BTreeSet<String> = BTreeSet::new();
-    let mut until_sep: BTreeSet<String> = BTreeSet::new();
-    let mut i = 0;
-    while i < tts.len() {
-        let prev = i.checked_sub(1).and_then(|j| tts.get(j));
-        match &tts[i] {
-            // Attributes (and doc comments) name no code the body calls.
-            TokenTree::Punct(p) if p.as_char() == '#' => {
-                let mut j = i + 1;
-                if punct(tts.get(j), '!') {
-                    j += 1;
-                }
-                if matches!(tts.get(j), Some(TokenTree::Group(g)) if g.delimiter() == proc_macro2::Delimiter::Bracket)
-                {
-                    i = j + 1;
-                    continue;
-                }
-            }
-            TokenTree::Punct(p) if p.as_char() == ',' || p.as_char() == ';' => {
-                until_sep.clear();
-                if p.as_char() == ';' {
-                    bound.append(&mut after_semi);
-                }
-            }
-            // A closure's parameters, where an expression starts.
-            TokenTree::Punct(p)
-                if p.as_char() == '|'
-                    && (prev.is_none()
-                        || matches!(prev, Some(TokenTree::Punct(q)) if matches!(q.as_char(), '=' | ',' | ';' | '('))
-                        || matches!(prev, Some(TokenTree::Ident(k)) if ident_name(k) == "move")) =>
-            {
-                if let Some(end) = (i + 1..tts.len()).find(|&j| punct(tts.get(j), '|')) {
-                    pattern_names(&tts[i + 1..end], &mut until_sep);
-                    let mut scope = bound.clone();
-                    scope.extend(until_sep.iter().cloned());
-                    if let Some(n) = free_in(&tts[i + 1..end], &scope) {
-                        return Some(n);
-                    }
-                    i = end + 1;
-                    continue;
-                }
-            }
-            TokenTree::Ident(id) => {
-                let name = ident_name(id);
-                if name == "let" || name == "for" {
-                    // The pattern runs to `=` (`let`) or `in` (`for`).
-                    let end = (i + 1..tts.len())
-                        .find(|&j| {
-                            (name == "let" && (lone(tts.get(j), '=') || punct(tts.get(j), ';')))
-                                || (name == "for" && ident_at(tts, j).as_deref() == Some("in"))
-                        })
-                        .unwrap_or(tts.len());
-                    let mut names = BTreeSet::new();
-                    pattern_names(&tts[i + 1..end], &mut names);
-                    let conditional = name == "for"
-                        || matches!(prev, Some(TokenTree::Ident(k)) if matches!(ident_name(k).as_str(), "if" | "while"));
-                    let mut scope = bound.clone();
-                    scope.extend(names.iter().cloned());
-                    // Paths and types in the pattern are checked with its
-                    // own names bound.
-                    if let Some(n) = free_in(&tts[i + 1..end], &scope) {
-                        return Some(n);
-                    }
-                    if conditional {
-                        // The body is the first `{ }` at this level; a head
-                        // that could hold a block of its own (`= unsafe {..}`,
-                        // `match`, a closure) is refused rather than guessed.
-                        let body = (end + 1..tts.len()).find(|&j| {
-                            matches!(&tts[j], TokenTree::Group(g) if g.delimiter() == proc_macro2::Delimiter::Brace)
-                        });
-                        let head_ok = body.is_some_and(|b| {
-                            b > end + 1
-                                && tts[end + 1..b].iter().all(|t| match t {
-                                    TokenTree::Ident(k) => !matches!(
-                                        ident_name(k).as_str(),
-                                        "unsafe"
-                                            | "match"
-                                            | "if"
-                                            | "loop"
-                                            | "while"
-                                            | "async"
-                                            | "const"
-                                            | "else"
-                                            | "move"
-                                    ),
-                                    TokenTree::Punct(q) => q.as_char() != '|',
-                                    _ => true,
-                                })
-                        });
-                        match body {
-                            Some(b) if head_ok => for_block = Some((b, names)),
-                            _ => return Some(format!("{name} (a head this check cannot scope)")),
-                        }
-                    } else {
-                        // Not in its own initializer: from the `;` on.
-                        after_semi.extend(names);
-                    }
-                    i = end;
-                    continue;
-                }
-                if name == "fn" {
-                    // fn NAME (params) ... { body }: parameters bind in the body.
-                    if let Some(TokenTree::Group(params)) = tts.get(i + 2) {
-                        let ptts: Vec<TokenTree> = params.stream().into_iter().collect();
-                        let mut names = BTreeSet::new();
-                        for (k, t) in ptts.iter().enumerate() {
-                            if lone(ptts.get(k + 1), ':')
-                                && let TokenTree::Ident(p) = t
-                            {
-                                names.insert(ident_name(p));
-                            }
-                        }
-                        let mut scope = bound.clone();
-                        scope.extend(names.iter().cloned());
-                        if let Some(n) = free_in(&ptts, &scope) {
-                            return Some(n);
-                        }
-                        let body = (i + 3..tts.len()).find(|&j| {
-                            matches!(&tts[j], TokenTree::Group(g) if g.delimiter() == proc_macro2::Delimiter::Brace)
-                        });
-                        if let Some(b) = body {
-                            for_block = Some((b, names));
-                        }
-                        i += 3;
-                        continue;
-                    }
-                }
-                let path_segment = punct(prev, ':')
-                    && matches!(i.checked_sub(2).and_then(|j| tts.get(j)), Some(TokenTree::Punct(p))
-                        if p.as_char() == ':' && p.spacing() == proc_macro2::Spacing::Joint);
-                let member = punct(prev, '.')
-                    && !matches!(i.checked_sub(2).and_then(|j| tts.get(j)), Some(TokenTree::Punct(p)) if p.as_char() == '.');
-                let field = lone(tts.get(i + 1), ':');
-                let ok = path_segment
-                    || member
-                    || field
-                    || punct(prev, '\'')
-                    || (punct(prev, '$') && name == "crate")
-                    || BARE_WORDS.contains(&name.as_str())
-                    || bound.contains(&name)
-                    || until_sep.contains(&name);
-                if !ok {
-                    return Some(name);
-                }
-            }
-            TokenTree::Group(g) => {
-                let inner: Vec<TokenTree> = g.stream().into_iter().collect();
-                let mut scope = bound.clone();
-                scope.extend(until_sep.iter().cloned());
-                if let Some((b, names)) = &for_block
-                    && *b == i
-                {
-                    scope.extend(names.iter().cloned());
-                    for_block = None;
-                }
-                if let Some(n) = free_in(&inner, &scope) {
-                    return Some(n);
-                }
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-    None
-}
-
-/// The bodies of the rules of every `macro_rules!` in TOKENS, or of TOKENS
-/// itself when it is the rules of one (`(..) => {..}; ...`).
-fn rule_bodies(tokens: &TokenStream, out: &mut Vec<TokenStream>) {
-    let tts: Vec<TokenTree> = tokens.clone().into_iter().collect();
-    for (i, t) in tts.iter().enumerate() {
-        match t {
-            TokenTree::Punct(p) if p.as_char() == '>' && i >= 1 && punct(tts.get(i - 1), '=') => {
-                if let Some(TokenTree::Group(g)) = tts.get(i + 1) {
-                    out.push(g.stream());
-                }
-            }
-            TokenTree::Group(g) => rule_bodies(&g.stream(), out),
-            _ => {}
-        }
-    }
-}
-
-/// A name in an unsafe-holding `macro_rules!` body that the call site
-/// resolves (see `BARE_WORDS`).
-fn macro_free_name(rules: &TokenStream) -> Option<String> {
-    let mut bodies = Vec::new();
-    rule_bodies(rules, &mut bodies);
-    bodies.iter().filter(|b| contains_unsafe(b)).find_map(|b| {
-        let tts: Vec<TokenTree> = b.clone().into_iter().collect();
-        free_in(&tts, &BTreeSet::new())
-    })
-}
-
 const ASM_MACROS: &[&str] = &["asm", "global_asm", "naked_asm"];
 
 /// A `const` operand of an assembly macro that is not a literal. Its value
@@ -762,10 +464,9 @@ pub(crate) const FORBIDDEN_KINDS: &[&str] = &[
     "forbidden:macro-rename",
     "forbidden:feature",
     "forbidden:unparsed",
-    "forbidden:macro-fragment",
     "forbidden:asm-const",
     "forbidden:static-value",
-    "forbidden:macro-free-name",
+    "forbidden:unsafe-in-macro-rules",
     "forbidden:asm-file-directive",
 ];
 
@@ -1022,21 +723,21 @@ fn macro_hazard(tokens: &TokenStream) -> Option<&'static str> {
 /// `unsafe`), or a `macro_rules` (a macro defined inside an invocation gets
 /// no `macro-def` site of its own), anywhere in a macro's tokens.
 fn contains_unsafe(tokens: &TokenStream) -> bool {
-    contains_ident(
-        tokens,
-        &[
-            "unsafe",
-            "asm",
-            "global_asm",
-            "naked_asm",
-            "no_mangle",
-            "export_name",
-            "link_section",
-            "naked",
-            "macro_rules",
-        ],
-    )
+    contains_ident(tokens, UNSAFE_CODE) || contains_ident(tokens, &["macro_rules"])
 }
+
+/// What makes code unsafe in a macro's tokens: the `unsafe` keyword, an
+/// assembly macro or an unsafe attribute's name.
+const UNSAFE_CODE: &[&str] = &[
+    "unsafe",
+    "asm",
+    "global_asm",
+    "naked_asm",
+    "no_mangle",
+    "export_name",
+    "link_section",
+    "naked",
+];
 
 fn type_name(t: &syn::Type) -> String {
     t.to_token_stream().to_string().replace(' ', "")
@@ -1270,23 +971,15 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
         if let Some(kind) = macro_hazard(&m.tokens) {
             self.push(kind, m.span_start(), m.to_token_stream());
         }
-        // A macro whose body holds unsafe code and takes the caller's tokens
-        // would let every call put new code into that unsafe code, and a
-        // call is no site of its own: such a body may take no fragments.
-        if contains_unsafe(&m.tokens) && has_fragment(&m.tokens) {
-            self.push(
-                "forbidden:macro-fragment",
-                m.span_start(),
-                m.to_token_stream(),
-            );
-        }
-        // In a macro body that holds unsafe code, every name must be fixed
-        // where the macro is defined: `$crate::..` or `::core::..`.
+        // A macro call records nothing, and a macro_rules body's names, method
+        // calls and the caller's tokens resolve or arrive where it is called:
+        // the unsafe code it expands to would differ from call site to call
+        // site. Unsafe code goes in a `$crate::` function the macro calls.
         if (name == "macro_rules" || contains_ident(&m.tokens, &["macro_rules"]))
-            && macro_free_name(&m.tokens).is_some()
+            && contains_ident(&m.tokens, UNSAFE_CODE)
         {
             self.push(
-                "forbidden:macro-free-name",
+                "forbidden:unsafe-in-macro-rules",
                 m.span_start(),
                 m.to_token_stream(),
             );
@@ -1351,7 +1044,8 @@ mod tests {
             unsafe trait T {}
             unsafe extern "C" { fn ext(); }
             static mut G: u8 = 0;
-            macro_rules! m { () => { unsafe { } } }
+            macro_rules! m { () => {} }
+            items! { unsafe fn h() {} }
             mod inner { fn f() { let _ = unsafe { 1 }; } }
         "#;
         let k = kinds(src);
@@ -1521,60 +1215,60 @@ mod tests {
             // A macro that splices the caller's tokens into unsafe code.
             (
                 "macro_rules! io { ($e:expr) => { unsafe { $e } } }",
-                "forbidden:macro-fragment",
+                "forbidden:unsafe-in-macro-rules",
             ),
             (
                 "macro_rules! ga { ($($t:tt)*) => { core::arch::global_asm!($($t)*); } }",
-                "forbidden:macro-fragment",
+                "forbidden:unsafe-in-macro-rules",
             ),
             (
                 "macro_rules! s { ($n:ident) => { #[unsafe(no_mangle)] pub extern \"C\" fn $n() {} } }",
-                "forbidden:macro-fragment",
+                "forbidden:unsafe-in-macro-rules",
             ),
             (
                 "macro_rules! m { ($t:ty) => { unsafe impl Send for $t {} } }",
-                "forbidden:macro-fragment",
+                "forbidden:unsafe-in-macro-rules",
             ),
             (
                 "items! { macro_rules! io { ($e:expr) => { unsafe { $e } } } }",
-                "forbidden:macro-fragment",
+                "forbidden:unsafe-in-macro-rules",
             ),
             // Names in an unsafe macro body resolve where it is called.
             (
                 "macro_rules! park { () => { unsafe { hlt() } } }",
-                "forbidden:macro-free-name",
+                "forbidden:unsafe-in-macro-rules",
             ),
             (
                 "macro_rules! p { () => { unsafe { core::ptr::write_volatile(0 as *mut u8, 1) } } }",
-                "forbidden:macro-free-name",
+                "forbidden:unsafe-in-macro-rules",
             ),
             (
                 "macro_rules! p { () => { unsafe { *P = 1 } } }",
-                "forbidden:macro-free-name",
+                "forbidden:unsafe-in-macro-rules",
             ),
             (
                 "macro_rules! p { () => { unsafe { crate::cpu::hlt() } } }",
-                "forbidden:macro-free-name",
+                "forbidden:unsafe-in-macro-rules",
             ),
             (
                 "macro_rules! p { () => { unsafe { self::hlt() } } }",
-                "forbidden:macro-free-name",
+                "forbidden:unsafe-in-macro-rules",
             ),
             (
                 "items! { macro_rules! p { () => { unsafe { hlt() } } } }",
-                "forbidden:macro-free-name",
+                "forbidden:unsafe-in-macro-rules",
             ),
             (
                 "macro_rules! p { () => { let _r = unsafe { ..park() }; } }",
-                "forbidden:macro-free-name",
+                "forbidden:unsafe-in-macro-rules",
             ),
             (
                 "macro_rules! p { () => { let _r = unsafe { 0..=park() }; } }",
-                "forbidden:macro-free-name",
+                "forbidden:unsafe-in-macro-rules",
             ),
             (
                 "macro_rules! p { () => { unsafe { $crate::Entry { v: f(1usize) } } } }",
-                "forbidden:macro-free-name",
+                "forbidden:unsafe-in-macro-rules",
             ),
             // Renaming a file-reading macro hides it from every rule.
             ("use core::include_str as data;", "forbidden:macro-rename"),
@@ -1634,24 +1328,36 @@ mod tests {
             ),
             // Names an inner binding does not cover.
             (
+                "macro_rules! p { () => { unsafe { 0u8.cpu_park() } } }",
+                "forbidden:unsafe-in-macro-rules",
+            ),
+            (
+                "macro_rules! p { () => { unsafe { <u8>::cpu_park() } } }",
+                "forbidden:unsafe-in-macro-rules",
+            ),
+            (
+                "macro_rules! p { () => { #[unsafe(no_mangle)] extern \"C\" fn e() {} } }",
+                "forbidden:unsafe-in-macro-rules",
+            ),
+            (
                 "macro_rules! p { () => { fn g(hlt: u8) -> u8 { hlt } unsafe { hlt() } } }",
-                "forbidden:macro-free-name",
+                "forbidden:unsafe-in-macro-rules",
             ),
             (
                 "macro_rules! p { () => { { let hlt = 1; } unsafe { hlt() } } }",
-                "forbidden:macro-free-name",
+                "forbidden:unsafe-in-macro-rules",
             ),
             (
                 "macro_rules! p { () => { let x = unsafe { x() }; } }",
-                "forbidden:macro-free-name",
+                "forbidden:unsafe-in-macro-rules",
             ),
             (
                 "macro_rules! p { () => { if let ::core::option::Option::Some(v) = unsafe { v() } { 0 } else { 0 } } }",
-                "forbidden:macro-free-name",
+                "forbidden:unsafe-in-macro-rules",
             ),
             (
                 "macro_rules! p { () => { let c = |hlt: u8| hlt; unsafe { hlt() } } }",
-                "forbidden:macro-free-name",
+                "forbidden:unsafe-in-macro-rules",
             ),
             // Values pasted into assembly or into a symbol through a name.
             (
@@ -1857,21 +1563,15 @@ mod tests {
             "#[cfg(feature = \"x\")] fn f() {} #[cfg_attr(feature = \"x\", derive(Debug))] struct S;",
             "const V: &str = env!(\"CARGO_PKG_VERSION\"); static F: &[u8] = include_bytes!(\"f.bin\");",
             "fn r#match() {} fn f(r#type: u8) -> u8 { r#type }",
-            "macro_rules! io { () => { unsafe { $crate::f() } } }",
             "fn f() { unsafe { core::arch::asm!(\"mov rax, {}\", const 4096, sym g) } }",
             "core::arch::global_asm!(\".quad {}\", const -1);",
             "#[unsafe(no_mangle)] static mut STACK: [u8; 4096] = [0; 4096];",
             "#[unsafe(export_name = \"v\")] static V: &'static str = \"1\";",
             "static NAMED: [u8; N] = CODE;",
-            "macro_rules! park { () => { unsafe { $crate::cpu::hlt() } } }",
-            "macro_rules! p { () => {\n /// Doc.\n #[allow(unsafe_code)]\n unsafe { let mut x = 0u8; ::core::ptr::write_volatile(&mut x as *mut u8, 1); x.wrapping_add(1) } } }",
-            "macro_rules! p { () => { fn f(a: u8) -> u8 { a } unsafe { $crate::g(f(1)) } } }",
             "macro_rules! safe { () => { hlt() } }",
-            "macro_rules! p { () => { if let ::core::option::Option::Some(v) = $crate::get() { unsafe { $crate::g(v) } } else { 0 } } }",
-            "macro_rules! p { () => { let v = 1u8; unsafe { $crate::g(v) } } }",
-            "macro_rules! p { () => { for i in 0..2 { unsafe { $crate::g(i) } } } }",
+            "macro_rules! park { () => { $crate::cpu::park() } }",
+            "macro_rules! p { () => { let x = hlt(); x.f() } }",
             "fn f() { unsafe { core::arch::asm!(\"call {f}\", \"lea rax, [rip + {s}]\", f = sym g, s = sym h) } }",
-            "macro_rules! p { () => { unsafe { $crate::S { v: 1 }.run(0..2) } } }",
             "core::arch::global_asm!(\".pushsection .text.f, \\\"a\\\"\", \"F: .byte {q}\", \".popsection\", q = const cfg!(feature = \"x\") as u8);",
             "core::arch::global_asm!(include_str!(\"boot.s\"), options(att_syntax, raw));",
             "fn f() { unsafe { core::arch::asm!(\"mov rax, [rip + .Lmacro_label]\") } }",
