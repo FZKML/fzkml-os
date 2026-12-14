@@ -879,6 +879,27 @@ git checkout -q -B attrs main && printf '*.rs -text diff=rust linguist-generated
   git add .gitattributes && git commit -q -m harmless-attrs
 publish '[]' >/dev/null
 run_gate "harmless .gitattributes lines are allowed" 0 "no unsafe review needed"
+# Committed build output: a fresh checkout makes it newer than the sources,
+# so cargo links it instead of compiling the code the audit reads.
+for out in target/debug/k Target/x86_64-unknown-none/debug/k kernel/deps/libx.rlib \
+  sub/.fingerprint/k/out sub/libx.rmeta; do
+  git checkout -q -B built main && mkdir -p "$(dirname "$out")" && printf 'elf' >"$out" &&
+    git add -f "$out" && git commit -q -m "built $out"
+  publish '[]' >/dev/null
+  run_gate "committed build output $out is refused" 1 "committed build output"
+done
+# A file the extract cannot write (a name over 255 bytes) stops the check
+# before the audit runs on a partly written tree.
+# Made with plumbing and a separate index: git cannot stat such a name here.
+git checkout -q main
+GIT_INDEX_FILE="$work/long.idx" git read-tree main
+GIT_INDEX_FILE="$work/long.idx" git update-index --add \
+  --cacheinfo "100644,$(git hash-object -w README),$(printf 'a%.0s' $(seq 300)).rs"
+long="$(git commit-tree "$(GIT_INDEX_FILE="$work/long.idx" git write-tree)" -p main -m longname)"
+git update-ref --no-deref HEAD "$long"
+publish '[]' >/dev/null
+run_gate "a file the extract cannot write is no decision" 2 "cannot write out the merge result for the unsafe audit"
+git symbolic-ref HEAD refs/heads/main
 git checkout -q -B mode main
 git update-index --add --cacheinfo "100664,$(git hash-object -w README),old-mode.rs" && git commit -q -m mode
 publish '[]' >/dev/null
@@ -1117,6 +1138,24 @@ if command -v ssh-keygen >/dev/null; then
   entries_of origin/parent >"$work/e" && sign maint "$work/e" >/dev/null
   publish >/dev/null
   run_gate "sign-off: a stack signed PR by PR covers the combined change" 0 "| Signed sign-off | signed by @author |"
+  # The child signed with its parent's entries (against main) still counts
+  # once the parent has merged: those entries now hold on the base.
+  entries_of origin/main >"$work/e" && sign maint "$work/e" >/dev/null
+  git checkout -q main && git merge -q --no-edit parent && git push -q origin HEAD:main
+  git checkout -q child
+  # Drop the child's own delta tag, so only the combined one can count.
+  d="$(entries_of origin/main | sha256sum | cut -d' ' -f1)"
+  git push -q origin --delete "refs/tags/unsafe-review/$d/author"
+  publish >/dev/null
+  run_gate "sign-off: a tag with the merged parent's entries still covers the child" 0 "| Signed sign-off | signed by @author |"
+
+  # A tag counts only whole: part of a signed change is not signed.
+  base_with_signers
+  commit unsafe-inventory.txt "$(printf 'kernel x unsafe-block 1\nhalf one\nhalf two')" halves && publish >/dev/null
+  signoff maint >/dev/null
+  run_gate "sign-off: the whole signed change passes" 0 "| Signed sign-off | signed by @author |"
+  commit unsafe-inventory.txt "$(printf 'kernel x unsafe-block 1\nhalf one')" one-half && publish >/dev/null
+  run_gate "sign-off: part of a signed change is not covered by it" 1 "@author covers 0 of 2 entries"
 
   base_with_signers
   signoff other >/dev/null
@@ -1221,12 +1260,15 @@ if command -v ssh-keygen >/dev/null; then
     xargs -r -n1 git push -q origin --delete
   git push -q origin "$(git rev-parse HEAD):refs/tags/unsafe-review"
   git tag unsafe-review
-  # On macOS's file system UNSAFE-REVIEW is the same ref file.
+  # On macOS's file system UNSAFE-REVIEW, and unſafe-review (long s, which
+  # Unicode case folding makes an s), are the same ref file.
   git tag UNSAFE-REVIEW
+  git tag "un$(printf '\305\277')afe-review"
   if out="$(HOME="$work/hostile" PATH="$work/bin:$PATH" FAKE="$work/fake" REPO=o/r \
     COLUMNS=200 UNSAFE_SIGNOFF_YES=1 bash "$work/signoff-main.sh" 7 main 2>&1)" &&
     grep -qF "Removed the local refs/tags/unsafe-review: it blocked" <<<"$out" &&
     grep -qF "Removed the local refs/tags/UNSAFE-REVIEW: it blocked" <<<"$out" &&
+    grep -qF "Removed the local refs/tags/un<U+017F>afe-review: it blocked" <<<"$out" &&
     grep -qF "Removed refs/tags/unsafe-review from origin" <<<"$out" &&
     [[ -z "$(git ls-remote --refs origin refs/tags/unsafe-review)" ]]; then
     pass "signoff command: a lone unsafe-review tag, local and on origin, is removed"

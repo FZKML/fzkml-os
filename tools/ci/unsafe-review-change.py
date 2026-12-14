@@ -4,7 +4,8 @@
 Usage: python3 -I tools/ci/unsafe-review-change.py BASE MERGED [entries|digest]
        python3 -I tools/ci/unsafe-review-change.py extract TREE DIR
        python3 -I tools/ci/unsafe-review-change.py digest-file FILE
-       python3 -I tools/ci/unsafe-review-change.py covers NEEDED SIGNED...
+       python3 -I tools/ci/unsafe-review-change.py state REV
+       python3 -I tools/ci/unsafe-review-change.py covers NEEDED STATE SIGNED...
        python3 -I tools/ci/unsafe-review-change.py sanitize [WIDTH [FIRST LAST]] < TEXT
 
 BASE is the base tip and MERGED the result of merging the pull request into
@@ -59,9 +60,12 @@ newline could otherwise write entries of its own.
 
 `digest` prints the SHA-256 of the entries (each followed by a newline);
 `digest-file` the SHA-256 of a file's bytes.
+`state` prints every watched line at REV as FILE<TAB>LINE.
 `covers` prints how many entries of the file NEEDED (one per line) the
 SIGNED files do not cover, counting repeats: an entry needed N times is
-covered when one SIGNED file holds it at least N times.
+covered when one SIGNED file holds it at least N times. A SIGNED file
+counts only whole: each of its entries must be needed, or already hold in
+STATE (the base's `state`), so no part of a signed change passes alone.
 `sanitize` copies standard input to standard output with every character
 outside printable ASCII, except LF, shown as <U+XXXX> (tab as <TAB>, bytes
 that are not UTF-8 as <0xNN>), so text from a pull request cannot redraw
@@ -517,6 +521,21 @@ def attributes_problem(path: str, data: bytes) -> str | None:
     return None
 
 
+# Build output cargo reads back as up to date: a committed target/ (any
+# case: macOS file systems fold it) or a compiled crate anywhere.
+BUILD_DIRS = {".fingerprint", "incremental"}
+BUILD_SUFFIXES = (".rlib", ".rmeta")
+
+
+def build_output(path: bytes) -> str | None:
+    parts = os.fsdecode(path).split("/")
+    if parts[0].lower() == "target":
+        return "committed build output (target/)"
+    if any(p in BUILD_DIRS for p in parts[:-1]) or parts[-1].endswith(BUILD_SUFFIXES):
+        return "compiled build output"
+    return None
+
+
 def extract(tree: str, dest: str) -> int:
     if not os.path.isdir(dest) or os.listdir(dest):
         print(f"unsafe-review-change: {dest} must be an empty directory", file=sys.stderr)
@@ -538,6 +557,11 @@ def extract(tree: str, dest: str) -> int:
         # Git checks out any 100xxx blob (100664 from old trees too) as a
         # regular file, so the audit must see it as one.
         files.append((path, oid.decode(), int(mode, 8) & 0o111 != 0))
+        output = build_output(path)
+        if output:
+            print(f"unsafe-review-change: {os.fsdecode(path)!r} is {output}: cargo "
+                  "would link it instead of compiling the code the audit reads", file=sys.stderr)
+            return 3
     for path, oid, _ in files:
         if path == b".gitattributes" or path.endswith(b"/.gitattributes"):
             data = subprocess.run(["git", "cat-file", "blob", oid], env=GIT_ENV,
@@ -559,10 +583,17 @@ def extract(tree: str, dest: str) -> int:
         size = int(header[2])
         data = batch.stdout.read(size)
         batch.stdout.read(1)
-        os.makedirs(os.path.dirname(target), exist_ok=True)
-        with open(target, "wb") as f:
-            f.write(data)
-        os.chmod(target, 0o755 if executable else 0o644)
+        try:
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with open(target, "wb") as f:
+                f.write(data)
+            os.chmod(target, 0o755 if executable else 0o644)
+        except OSError as e:
+            # Never leave a partial tree behind a status the caller ignores.
+            print(f"unsafe-review-change: cannot write {os.fsdecode(path)!r}: "
+                  f"{e.strerror}", file=sys.stderr)
+            batch.kill()
+            return 2
     batch.stdin.close()
     return 0 if batch.wait() == 0 else 2
 
@@ -607,9 +638,35 @@ def read_entries(path: str) -> list[str]:
         return [e for e in text(f.read()).split("\n") if e]
 
 
-def covers(needed_path: str, signed_paths: list[str]) -> int:
+def state(rev: str) -> list[str]:
+    """Every watched line at REV as `FILE<TAB>LINE`: what the entries of a
+    change from REV are the difference of."""
+    out = [f"{path}\t{h}" for path, h in whole_files(rev).items()]
+    out += [f"{LOCK}\t{line}" for line in lock_lines(blob(rev, LOCK))]
+    for path in WATCHED:
+        out += [f"{path}\t{line}" for line in lines_of(path, blob(rev, path))]
+    out += [f"{ROOT_MANIFEST}\t{line}" for line in manifest_lines(blob(rev, ROOT_MANIFEST))]
+    return out
+
+
+def covers(needed_path: str, state_path: str, signed_paths: list[str]) -> int:
+    """How many of the needed entries the signed tags leave uncovered. A tag
+    counts only as a whole: each of its entries must be one this change
+    makes, or already hold on the base (a `+` line the base has, a `-` line
+    it lacks), as when a stacked parent signed with it has merged. So a
+    signature is never split: a PR making part of a signed change (half a
+    refactor, the new line of a key rotation without dropping the old one)
+    is not covered by it."""
     needed = collections.Counter(read_entries(needed_path))
-    signed = [collections.Counter(read_entries(p)) for p in signed_paths]
+    base = collections.Counter(read_entries(state_path))
+    def holds(entry: str) -> bool:
+        sign, rest = entry[0], entry[2:]
+        return (base[rest] > 0) == (sign == "+")
+    signed = []
+    for p in signed_paths:
+        tag = collections.Counter(read_entries(p))
+        if all(n <= needed[e] or holds(e) for e, n in tag.items()):
+            signed.append(tag)
     missing = 0
     for entry, n in needed.items():
         best = max((c[entry] for c in signed), default=0)
@@ -632,8 +689,15 @@ def main(argv: list[str]) -> int:
             return 2
         width = max(20, min(int(nums[0]), 1000))
         return sanitize(width, *(int(n) for n in nums[1:]))
-    if len(argv) >= 3 and argv[1] == "covers":
-        return covers(argv[2], argv[3:])
+    if len(argv) >= 4 and argv[1] == "covers":
+        return covers(argv[2], argv[3], argv[4:])
+    if len(argv) == 3 and argv[1] == "state":
+        try:
+            sys.stdout.write("".join(f"{line}\n" for line in state(argv[2])))
+        except Refused as e:
+            print(f"unsafe-review-change: {e}", file=sys.stderr)
+            return 3
+        return 0
     if len(argv) not in (3, 4) or (len(argv) == 4 and argv[3] not in ("entries", "digest")):
         print(__doc__.split("\n\n")[1], file=sys.stderr)
         return 2

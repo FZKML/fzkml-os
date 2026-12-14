@@ -171,7 +171,7 @@ else
   python3 -I "$change" extract "$merged" "$tmp/tree" || ex_code=$?
   case "$ex_code" in
     0) ;;
-    3) unmet "the merge result has a .gitattributes line (text, eol, working-tree-encoding, filter, ident, merge) or a file mode that can make a checkout differ from the committed files, so the audit would not read the code that is built; the job log names it" ;;
+    3) unmet "the merge result has a .gitattributes line (text, eol, working-tree-encoding, filter, ident, merge) or a file mode that can make a checkout differ from the committed files, or committed build output (target/, compiled crates) cargo would use instead of the code, so the audit would not read the code that is built; the job log names it" ;;
     *) undecided "cannot write out the merge result for the unsafe audit" ;;
   esac
   printf '#!/bin/sh\nexec "$@"\n' >"$tmp/passthrough"
@@ -255,7 +255,9 @@ fi
 #     LOGIN. Each signer has their own tag name, so nobody else's tag can
 #     take its place. A signer approves when every entry of this change is
 #     among the entries of that signer's valid tags, as many times as the
-#     change has it in one of those tags. Entries name unsafe sites by content, not commits,
+#     change has it in one of those tags, counting only tags all of whose
+#     entries this change makes or the base already has (no signed change
+#     passes in part). Entries name unsafe sites by content, not commits,
 #     so pushes, rebases and merges of the base keep a sign-off, and signing
 #     each PR of a stack covers the stack's combined change. Tags are data:
 #     anyone who can push one can make it exist, only a listed key can make
@@ -301,10 +303,13 @@ if git show "$base:$signers_path" >"$tmp/allowed_signers" 2>/dev/null &&
     cp "$tmp/body" "$tmp/signed/$signer/$tag_digest"
   done < <(git for-each-ref --format='%(refname)' refs/unsafe-review/tags/)
   total="$(wc -l <"$tmp/entries")"
+  # A tag counts only whole: every entry of it this change makes, or that
+  # already holds on the base (see unsafe-review-change.py covers).
+  python3 -I "$change" state "$base" >"$tmp/state" || undecided "cannot read the base's watched lines"
   for d in "$tmp"/signed/*; do
     [[ -d "$d" ]] || continue
     signer="$(basename "$d")"
-    missing_n="$(python3 -I "$change" covers "$tmp/entries" "$d"/*)" ||
+    missing_n="$(python3 -I "$change" covers "$tmp/entries" "$tmp/state" "$d"/*)" ||
       undecided "cannot check the sign-offs of @$signer"
     [[ "$missing_n" =~ ^[0-9]+$ ]] || undecided "cannot check the sign-offs of @$signer"
     if (( missing_n == 0 )); then
