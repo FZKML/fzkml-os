@@ -27,8 +27,9 @@
 #      main of every file the entries name, or the whole file when a diff
 #      would not show its code. Everything is compared with main, never
 #      with BASE_BRANCH, which for a stacked PR anyone who can push can
-#      change. Anything but printable ASCII is shown as <U+XXXX>, so the PR
-#      cannot redraw your terminal or hide text;
+#      change. Anything but printable ASCII is shown as <U+XXXX> (a tab as
+#      <TAB>) and lines are cut to the terminal's width, so the PR cannot
+#      redraw your terminal, hide text or start a line of its own;
 #   4. on "yes", signs the entries with your SSH key as the annotated tag
 #      unsafe-review/DIGEST/LOGIN (LOGIN: the name governance/allowed_signers
 #      on main gives your key), checks the signature against that file,
@@ -125,13 +126,18 @@ mkdir "$work/empty"
 git show "$trusted:tools/ci/unsafe-review-change.py" >"$work/change.py" ||
   die "main has no tools/ci/unsafe-review-change.py"
 change() { python3 -I "$work/change.py" "$@"; }
-show() { change sanitize; }
+# The terminal's width: `show N` cuts lines to it, less N columns for the
+# prefix the caller adds, so no PR text starts a screen line of its own.
+cols="${COLUMNS:-}"
+[[ "$cols" =~ ^[0-9]{1,4}$ ]] || cols="$(tput cols 2>/dev/null || :)"
+[[ "$cols" =~ ^[0-9]{1,4}$ ]] || cols=80
+show() { change sanitize "$((cols - ${1:-0}))"; }
 git show "$trusted:$signers_path" >"$work/allowed_signers" 2>/dev/null || : >"$work/allowed_signers"
 grep -qvE '^[[:space:]]*(#|$)' "$work/allowed_signers" ||
   die "$signers_path on main lists no key; the gate cannot count a sign-off yet"
 # A key line is exactly LOGIN namespaces="git" KEYTYPE BASE64: options or a
 # comment could make one key read as another.
-signer_re='^[A-Za-z0-9][A-Za-z0-9-]{0,38} namespaces="git" (ssh-ed25519|sk-ssh-ed25519@openssh[.]com|ecdsa-sha2-nistp(256|384|521)|sk-ecdsa-sha2-nistp256@openssh[.]com|ssh-rsa) [A-Za-z0-9+/]+={0,2}$'
+signer_re='^[a-z0-9][a-z0-9-]{0,38} namespaces="git" (ssh-ed25519|sk-ssh-ed25519@openssh[.]com|ecdsa-sha2-nistp(256|384|521)|sk-ecdsa-sha2-nistp256@openssh[.]com|ssh-rsa) [A-Za-z0-9+/]+={0,2}$'
 while IFS= read -r line; do
   line="$(sed -E 's/[[:space:]]+/ /g; s/^ //; s/ $//' <<<"$line")"
   [[ -z "$line" || "$line" == \#* || "$line" =~ $signer_re ]] ||
@@ -157,7 +163,7 @@ login="$(awk -v k="$key_type $key_b64" '
   /^[[:space:]]*(#|$)/ { next }
   NF == 4 && $3 " " $4 == k { print $1; exit }' "$work/allowed_signers")"
 [[ -n "$login" ]] || die "your signing key is not in $signers_path on main"
-[[ "$login" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,38})$ ]] ||
+[[ "$login" =~ ^[a-z0-9]([a-z0-9-]{0,38})$ ]] ||
   die "$signers_path on main names your key '$login'; it must be one GitHub login"
 
 # Git without your global or system configuration for everything that reads
@@ -201,14 +207,15 @@ else
     die "main has no rust-toolchain.toml"
   real_cargo="$(cd "$work/toolchain" && rustup which cargo)" || code=2 die "cannot find main's cargo"
   real_rustc="$(cd "$work/toolchain" && rustup which rustc)" || code=2 die "cannot find main's rustc"
-  key="$(git rev-parse "$trusted:tools/unsafe-audit")-$(git rev-parse "$trusted:Cargo.lock")-$(git rev-parse "$trusted:rust-toolchain.toml")"
+  key="$(git rev-parse "$trusted:tools/unsafe-audit")-$(git rev-parse "$trusted:Cargo.lock")-$(git rev-parse "$trusted:Cargo.toml")-$(git rev-parse "$trusted:rust-toolchain.toml")"
   cache="$(cd "$(git rev-parse --git-common-dir)" && pwd)/unsafe-signoff/audit-$key"
   audit_bin="$cache/fzkml-unsafe-audit"
   if [[ ! -x "$audit_bin" ]]; then
     echo "Building fzkml-unsafe-audit from main (once per version)..."
     mkdir "$work/main"
     change extract "$trusted" "$work/main" || die "cannot write out main"
-    (cd "$work/main" && cargo build --quiet --release --locked -p fzkml-unsafe-audit \
+    (cd "$work/main" && cargo build --quiet --release --locked \
+      --manifest-path tools/unsafe-audit/Cargo.toml -p fzkml-unsafe-audit \
       --target-dir "$work/main-target") || die "cannot build fzkml-unsafe-audit from main"
     mkdir -p "$cache"
     cp "$work/main-target/release/fzkml-unsafe-audit" "$audit_bin.tmp"
@@ -295,9 +302,8 @@ if [[ -s "$work/added" ]]; then
       fi
       echo "-- $(show <<<"$entry" | tr '\t' ' ')"
       echo "   $file lines $first-$last:"
-      show <"$work/tree/$file" |
-        awk -v a="$first" -v b="$last" 'NR >= a && NR <= b { printf "%6d  %s\n", NR, $0 }' |
-        sed 's/^/| /'
+      LC_ALL=C awk -v a="$first" -v b="$last" 'NR >= a && NR <= b { printf "%6d  %s\n", NR, $0 }' \
+        <"$work/tree/$file" | show 2 | sed 's/^/| /'
       if [[ -n "$rest" ]]; then
         tr '\t' '\n' <<<"$rest" >>"$work/includes"
       fi
@@ -324,7 +330,7 @@ sys.exit(any(c < 32 and c not in (9, 10, 13) or c == 127 for c in b))' "$work/tr
       od -An -tx1 -v "$work/tree/$inc" | sed 's/^/| /'
     else
       echo "-- $inc: text, $size bytes, sha256 $sum:"
-      show <"$work/tree/$inc" | awk '{ printf "%6d  %s\n", NR, $0 }' | sed 's/^/| /'
+      LC_ALL=C awk '{ printf "%6d  %s\n", NR, $0 }' <"$work/tree/$inc" | show 2 | sed 's/^/| /'
     fi
   done < <(LC_ALL=C sort -u "$work/includes")
   echo
@@ -353,14 +359,14 @@ if (( ${#files[@]} )); then
   if (( ${#diffed[@]} )); then
     echo "== Diff against main of the files those entries name (every line prefixed with '| ') =="
     pure_git --no-pager diff --text --no-color --no-ext-diff --no-textconv \
-      "$trusted" "$merged" -- "${diffed[@]}" | show | sed 's/^/| /'
+      "$trusted" "$merged" -- "${diffed[@]}" | show 2 | sed 's/^/| /'
     echo
   fi
   if (( ${#whole[@]} )); then
     echo "== Shown whole: main's inventory does not name these files, or they are the same as on main =="
     empty_tree="$(pure_git hash-object -t tree /dev/null)"
     pure_git --no-pager diff --text --no-color --no-ext-diff --no-textconv \
-      "$empty_tree" "$merged" -- "${whole[@]}" | show | sed 's/^/| /'
+      "$empty_tree" "$merged" -- "${whole[@]}" | show 2 | sed 's/^/| /'
     echo
   fi
 fi
@@ -384,14 +390,14 @@ if (( ${#check_files[@]} )); then
   if (( ${#check_diffed[@]} )); then
     echo "== The check itself changes: diff against main of its files (every line prefixed with '| ') =="
     pure_git --no-pager diff --text --no-color --no-ext-diff --no-textconv \
-      "$trusted" "$merged" -- "${check_diffed[@]}" | show | sed 's/^/| /'
+      "$trusted" "$merged" -- "${check_diffed[@]}" | show 2 | sed 's/^/| /'
     echo
   fi
   if (( ${#check_whole[@]} )); then
     echo "== Files of the check these entries name, the same as on main, shown whole =="
     empty_tree="$(pure_git hash-object -t tree /dev/null)"
     pure_git --no-pager diff --text --no-color --no-ext-diff --no-textconv \
-      "$empty_tree" "$merged" -- "${check_whole[@]}" | show | sed 's/^/| /'
+      "$empty_tree" "$merged" -- "${check_whole[@]}" | show 2 | sed 's/^/| /'
     echo
   fi
 fi
@@ -416,10 +422,10 @@ if awk -F'\t' -v p="$signers_path" '$1 == "+" && $2 == p { f = 1 } END { exit !f
     name="$principals"
     if awk -v n="$name" -v k="$ktype $kb64" '
       /^[[:space:]]*(#|$)/ { next }
-      $1 == n && $3 " " $4 != k { f = 1 }
+      tolower($1) == tolower(n) && $3 " " $4 != k { f = 1 }
       END { exit !f }' "$work/allowed_signers"; then
       key_warn=1
-      if [[ "$name" == "$login" ]]; then
+      if [[ "${name,,}" == "${login,,}" ]]; then
         echo "   WARNING: this gives YOUR login $login a key other than the one main lists for you"
       else
         echo "   WARNING: main already lists a different key for $name"

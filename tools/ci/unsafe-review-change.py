@@ -5,7 +5,7 @@ Usage: python3 -I tools/ci/unsafe-review-change.py BASE MERGED [entries|digest]
        python3 -I tools/ci/unsafe-review-change.py extract TREE DIR
        python3 -I tools/ci/unsafe-review-change.py digest-file FILE
        python3 -I tools/ci/unsafe-review-change.py covers NEEDED SIGNED...
-       python3 -I tools/ci/unsafe-review-change.py sanitize < TEXT
+       python3 -I tools/ci/unsafe-review-change.py sanitize [WIDTH] < TEXT
 
 BASE is the base tip and MERGED the result of merging the pull request into
 it (commits or trees). The change is a sorted list of entries, one per line:
@@ -44,11 +44,13 @@ for the watched files:
   package (`NAME VERSION SOURCE CHECKSUM`), since the audit is built from
   them. A package of that closure without a source and checksum (a path
   or workspace crate) is refused: its code would not be pinned. The
-  `[profile]` of the root Cargo.toml, which the audit's build uses, is
-  watched by meaning. (The audit itself refuses `include_str!` and
+  root Cargo.toml, whose [workspace] the audit's manifest inherits from
+  and whose [profile] its build uses, is watched by meaning, except the
+  lists of member directories (the audit pins its own location). (The audit itself refuses `include_str!` and
   `include_bytes!` in its own source, so it reads in no unwatched file.)
 - governance/allowed_signers lines must have exactly the form
-  `LOGIN namespaces="git" KEYTYPE BASE64`: one GitHub login, no other
+  `LOGIN namespaces="git" KEYTYPE BASE64`: one GitHub login in lower case
+  (GitHub ignores case; the sign-off script compares exactly), no other
   options, no comment. Anything else could make a key read as another.
 
 Every path in an entry must be made of [A-Za-z0-9._/-] and every entry is
@@ -61,10 +63,12 @@ newline could otherwise write entries of its own.
 SIGNED files do not cover, counting repeats: an entry needed N times is
 covered when one SIGNED file holds it at least N times.
 `sanitize` copies standard input to standard output with every character
-outside printable ASCII, except tab and LF, shown as <U+XXXX> (and bytes
+outside printable ASCII, except LF, shown as <U+XXXX> (tab as <TAB>, bytes
 that are not UTF-8 as <0xNN>), so text from a pull request cannot redraw
 the terminal, hide what it says (invisible or blank letters, bidi
-overrides) or look like other text (homoglyphs).
+overrides) or look like other text (homoglyphs). Lines longer than WIDTH
+(default 80) are cut, every further piece indented by two spaces, so the
+terminal never wraps PR text to the start of a line.
 `extract` writes the regular files of TREE under the empty directory DIR
 from git objects: no .gitattributes (export-ignore, filters, eol) applies,
 and symbolic links and submodules are left out, so the unsafe audit sees
@@ -117,7 +121,7 @@ LOCK = "Cargo.lock"
 
 PLAIN_PATH = re.compile(r"[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*")
 SIGNER_LINE = re.compile(
-    r"[A-Za-z0-9][A-Za-z0-9-]{0,38} namespaces=\"git\" "
+    r"[a-z0-9][a-z0-9-]{0,38} namespaces=\"git\" "
     r"(ssh-ed25519|sk-ssh-ed25519@openssh\.com|ecdsa-sha2-nistp(256|384|521)"
     r"|sk-ecdsa-sha2-nistp256@openssh\.com|ssh-rsa) [A-Za-z0-9+/]+={0,2}")
 ROOT_MANIFEST = "Cargo.toml"
@@ -285,18 +289,26 @@ def whole_files(rev: str) -> dict[str, str]:
     return out
 
 
-def profile_lines(data: bytes | None) -> list[str]:
-    """The root manifest's [profile] tables, which the audit's build uses."""
+def manifest_lines(data: bytes | None) -> list[str]:
+    """The root manifest by meaning, except the lists that only say which
+    directories are crates (members, default-members, exclude): the audit's
+    manifest inherits its edition, lints and more from [workspace], and
+    [profile], [patch] and [replace] change how it is built. Which directory
+    is the audit is pinned by the audit itself (`check` refuses a
+    fzkml-unsafe-audit anywhere but tools/unsafe-audit) and by building it
+    from tools/unsafe-audit/Cargo.toml."""
     if data is None:
         return []
     try:
         manifest = tomllib.loads(data.decode("utf-8"))
     except (tomllib.TOMLDecodeError, UnicodeDecodeError):
         raise Refused(f"{ROOT_MANIFEST} is not TOML that Python's tomllib reads") from None
-    profile = manifest.get("profile")
+    workspace = manifest.get("workspace")
+    if isinstance(workspace, dict):
+        manifest["workspace"] = {k: v for k, v in workspace.items()
+                                 if k not in ("members", "default-members", "exclude")}
     out: list[str] = []
-    if profile is not None:
-        flatten(profile, "profile", out)
+    flatten(manifest, "", out)
     return out
 
 
@@ -361,8 +373,8 @@ def entries(base: str, merged: str) -> list[str]:
             result.append(f"-\t{path}\t{line}")
         for line in sorted((after - before).elements()):
             result.append(f"+\t{path}\t{line}")
-    before = collections.Counter(profile_lines(blob(base, ROOT_MANIFEST)))
-    after = collections.Counter(profile_lines(blob(merged, ROOT_MANIFEST)))
+    before = collections.Counter(manifest_lines(blob(base, ROOT_MANIFEST)))
+    after = collections.Counter(manifest_lines(blob(merged, ROOT_MANIFEST)))
     for line in sorted((before - after).elements()):
         result.append(f"-\t{ROOT_MANIFEST}\t{line}")
     for line in sorted((after - before).elements()):
@@ -470,19 +482,30 @@ def extract(tree: str, dest: str) -> int:
     return 0 if batch.wait() == 0 else 2
 
 
-def sanitize() -> int:
+def sanitize(width: int) -> int:
     data = text(sys.stdin.buffer.read())
     out = []
     for ch in data:
-        if ch == "\n" or ch == "\t":
+        if ch == "\n":
             out.append(ch)
+        elif ch == "\t":
+            out.append("<TAB>")
         elif "\udc80" <= ch <= "\udcff":  # a byte that is not UTF-8
             out.append(f"<0x{ord(ch) - 0xDC00:02X}>")
         elif not (" " <= ch <= "~"):
             out.append(f"<U+{ord(ch):04X}>")
         else:
             out.append(ch)
-    sys.stdout.buffer.write("".join(out).encode("utf-8"))
+    # Cut every line to WIDTH columns, each further piece indented, so no
+    # text the terminal wraps can start a line of its own.
+    lines = []
+    for line in "".join(out).split("\n"):
+        lines.append(line[:width])
+        rest = line[width:]
+        while rest:
+            lines.append("  " + rest[:width - 2])
+            rest = rest[width - 2:]
+    sys.stdout.buffer.write("\n".join(lines).encode("ascii"))
     return 0
 
 
@@ -509,8 +532,12 @@ def main(argv: list[str]) -> int:
         with open(argv[2], "rb") as f:
             print(hashlib.sha256(f.read()).hexdigest())
         return 0
-    if len(argv) == 2 and argv[1] == "sanitize":
-        return sanitize()
+    if len(argv) in (2, 3) and argv[1] == "sanitize":
+        width = argv[2] if len(argv) == 3 else "80"
+        if not width.isascii() or not width.isdigit():
+            print(__doc__.split("\n\n")[1], file=sys.stderr)
+            return 2
+        return sanitize(max(20, min(int(width), 1000)))
     if len(argv) >= 3 and argv[1] == "covers":
         return covers(argv[2], argv[3:])
     if len(argv) not in (3, 4) or (len(argv) == 4 and argv[3] not in ("entries", "digest")):

@@ -7,6 +7,7 @@
 use proc_macro2::{Span, TokenStream, TokenTree};
 use quote::ToTokens;
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 use syn::visit::{self, Visit};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -434,43 +435,88 @@ const BARE_WORDS: &[&str] = &[
     "char", "str",
 ];
 
-/// Keywords after which an identifier is a name being defined.
-const DEFINING: &[&str] = &[
-    "let", "mut", "fn", "struct", "enum", "const", "static", "type", "trait", "mod", "ref",
-];
-
 fn punct(t: Option<&TokenTree>, c: char) -> bool {
     matches!(t, Some(TokenTree::Punct(p)) if p.as_char() == c)
 }
 
-/// Names bound inside a macro body: after `let`, `mut`, `fn`, ... and before
-/// a lone `:` (parameters, fields).
-fn bound_names(tokens: &TokenStream, out: &mut std::collections::BTreeSet<String>) {
-    let tts: Vec<TokenTree> = tokens.clone().into_iter().collect();
+/// Item keywords: the name after one is defined for the whole block.
+const ITEM_KEYWORDS: &[&str] = &[
+    "fn", "struct", "enum", "union", "const", "static", "type", "trait", "mod",
+];
+
+fn ident_at(tts: &[TokenTree], i: usize) -> Option<String> {
+    match tts.get(i) {
+        Some(TokenTree::Ident(id)) => Some(ident_name(id)),
+        _ => None,
+    }
+}
+
+fn lone(t: Option<&TokenTree>, c: char) -> bool {
+    matches!(t, Some(TokenTree::Punct(p)) if p.as_char() == c && p.spacing() == proc_macro2::Spacing::Alone)
+}
+
+/// The names a pattern binds: identifiers that are not a path start or a
+/// later segment, a constructor (`Some(..)`, `S { .. }`), a macro, a keyword
+/// or a field name before `:`.
+fn pattern_names(tts: &[TokenTree], out: &mut BTreeSet<String>) {
     for (i, t) in tts.iter().enumerate() {
         match t {
             TokenTree::Ident(id) => {
+                let name = ident_name(id);
+                let next = tts.get(i + 1);
                 let prev = i.checked_sub(1).and_then(|j| tts.get(j));
-                let defined = matches!(prev, Some(TokenTree::Ident(k)) if DEFINING.contains(&ident_name(k).as_str()));
-                let param = matches!(tts.get(i + 1), Some(TokenTree::Punct(p))
-                    if p.as_char() == ':' && p.spacing() == proc_macro2::Spacing::Alone)
-                    && !punct(prev, ':');
-                if defined || param {
-                    out.insert(ident_name(id));
+                let path_or_call = punct(next, ':') && !lone(next, ':')
+                    || punct(prev, ':')
+                    || punct(next, '!')
+                    || matches!(next, Some(TokenTree::Group(g)) if g.delimiter() != proc_macro2::Delimiter::None);
+                let field = lone(next, ':');
+                if !path_or_call && !field && !BARE_WORDS.contains(&name.as_str()) {
+                    out.insert(name);
                 }
             }
-            TokenTree::Group(g) => bound_names(&g.stream(), out),
+            TokenTree::Group(g) => {
+                let inner: Vec<TokenTree> = g.stream().into_iter().collect();
+                pattern_names(&inner, out);
+            }
             _ => {}
         }
     }
 }
 
-/// The first name in BODY that is neither bound in it, a keyword, a field
-/// or method after `.`, nor reached through `$crate::` or a leading `::`.
-fn free_name(tokens: &TokenStream, bound: &std::collections::BTreeSet<String>) -> Option<String> {
-    let tts: Vec<TokenTree> = tokens.clone().into_iter().collect();
+/// The first name in TTS (one token group, bindings of the enclosing groups
+/// in OUTER) that resolves where the macro is called: not bound before it
+/// in this group or an enclosing one, not a keyword, a member after a lone
+/// `.`, a later `::` segment, a field name or `$crate`. Bindings follow
+/// Rust's scopes closely enough to err on the strict side: `let` binds for
+/// the rest of the block; `if let`, `while let` and `for` only in the block
+/// that follows; a function's parameters only in its body; a closure's
+/// parameters up to the next `,` or `;`; items for the whole block. Match
+/// arms bind nothing, so their bindings read as free names.
+fn free_in(tts: &[TokenTree], outer: &BTreeSet<String>) -> Option<String> {
+    let mut bound = outer.clone();
+    for i in 0..tts.len() {
+        let kw = ident_at(tts, i);
+        if kw.as_deref().is_some_and(|k| ITEM_KEYWORDS.contains(&k))
+            && let Some(name) = ident_at(tts, i + 1)
+        {
+            bound.insert(name);
+        }
+        if kw.as_deref() == Some("macro_rules")
+            && punct(tts.get(i + 1), '!')
+            && let Some(name) = ident_at(tts, i + 2)
+        {
+            bound.insert(name);
+        }
+    }
+    // Names bound only in the `{ }` group at one index of this level (the
+    // body of an `if let`, `while let`, `for` or `fn`), names a `let` binds
+    // from its `;` on, and closure parameters up to the next `,`/`;`.
+    let mut for_block: Option<(usize, BTreeSet<String>)> = None;
+    let mut after_semi: BTreeSet<String> = BTreeSet::new();
+    let mut until_sep: BTreeSet<String> = BTreeSet::new();
     let mut i = 0;
     while i < tts.len() {
+        let prev = i.checked_sub(1).and_then(|j| tts.get(j));
         match &tts[i] {
             // Attributes (and doc comments) name no code the body calls.
             TokenTree::Punct(p) if p.as_char() == '#' => {
@@ -484,30 +530,144 @@ fn free_name(tokens: &TokenStream, bound: &std::collections::BTreeSet<String>) -
                     continue;
                 }
             }
+            TokenTree::Punct(p) if p.as_char() == ',' || p.as_char() == ';' => {
+                until_sep.clear();
+                if p.as_char() == ';' {
+                    bound.append(&mut after_semi);
+                }
+            }
+            // A closure's parameters, where an expression starts.
+            TokenTree::Punct(p)
+                if p.as_char() == '|'
+                    && (prev.is_none()
+                        || matches!(prev, Some(TokenTree::Punct(q)) if matches!(q.as_char(), '=' | ',' | ';' | '('))
+                        || matches!(prev, Some(TokenTree::Ident(k)) if ident_name(k) == "move")) =>
+            {
+                if let Some(end) = (i + 1..tts.len()).find(|&j| punct(tts.get(j), '|')) {
+                    pattern_names(&tts[i + 1..end], &mut until_sep);
+                    let mut scope = bound.clone();
+                    scope.extend(until_sep.iter().cloned());
+                    if let Some(n) = free_in(&tts[i + 1..end], &scope) {
+                        return Some(n);
+                    }
+                    i = end + 1;
+                    continue;
+                }
+            }
             TokenTree::Ident(id) => {
                 let name = ident_name(id);
-                let prev = i.checked_sub(1).and_then(|j| tts.get(j));
-                let before = i.checked_sub(2).and_then(|j| tts.get(j));
-                // A later segment of a `::` path (its start decides), or a
-                // field or method after a lone `.` (not `..`, `..=`), but
-                // not a value after a lone `:` (`S { f: name() }`).
+                if name == "let" || name == "for" {
+                    // The pattern runs to `=` (`let`) or `in` (`for`).
+                    let end = (i + 1..tts.len())
+                        .find(|&j| {
+                            (name == "let" && (lone(tts.get(j), '=') || punct(tts.get(j), ';')))
+                                || (name == "for" && ident_at(tts, j).as_deref() == Some("in"))
+                        })
+                        .unwrap_or(tts.len());
+                    let mut names = BTreeSet::new();
+                    pattern_names(&tts[i + 1..end], &mut names);
+                    let conditional = name == "for"
+                        || matches!(prev, Some(TokenTree::Ident(k)) if matches!(ident_name(k).as_str(), "if" | "while"));
+                    let mut scope = bound.clone();
+                    scope.extend(names.iter().cloned());
+                    // Paths and types in the pattern are checked with its
+                    // own names bound.
+                    if let Some(n) = free_in(&tts[i + 1..end], &scope) {
+                        return Some(n);
+                    }
+                    if conditional {
+                        // The body is the first `{ }` at this level; a head
+                        // that could hold a block of its own (`= unsafe {..}`,
+                        // `match`, a closure) is refused rather than guessed.
+                        let body = (end + 1..tts.len()).find(|&j| {
+                            matches!(&tts[j], TokenTree::Group(g) if g.delimiter() == proc_macro2::Delimiter::Brace)
+                        });
+                        let head_ok = body.is_some_and(|b| {
+                            b > end + 1
+                                && tts[end + 1..b].iter().all(|t| match t {
+                                    TokenTree::Ident(k) => !matches!(
+                                        ident_name(k).as_str(),
+                                        "unsafe"
+                                            | "match"
+                                            | "if"
+                                            | "loop"
+                                            | "while"
+                                            | "async"
+                                            | "const"
+                                            | "else"
+                                            | "move"
+                                    ),
+                                    TokenTree::Punct(q) => q.as_char() != '|',
+                                    _ => true,
+                                })
+                        });
+                        match body {
+                            Some(b) if head_ok => for_block = Some((b, names)),
+                            _ => return Some(format!("{name} (a head this check cannot scope)")),
+                        }
+                    } else {
+                        // Not in its own initializer: from the `;` on.
+                        after_semi.extend(names);
+                    }
+                    i = end;
+                    continue;
+                }
+                if name == "fn" {
+                    // fn NAME (params) ... { body }: parameters bind in the body.
+                    if let Some(TokenTree::Group(params)) = tts.get(i + 2) {
+                        let ptts: Vec<TokenTree> = params.stream().into_iter().collect();
+                        let mut names = BTreeSet::new();
+                        for (k, t) in ptts.iter().enumerate() {
+                            if lone(ptts.get(k + 1), ':')
+                                && let TokenTree::Ident(p) = t
+                            {
+                                names.insert(ident_name(p));
+                            }
+                        }
+                        let mut scope = bound.clone();
+                        scope.extend(names.iter().cloned());
+                        if let Some(n) = free_in(&ptts, &scope) {
+                            return Some(n);
+                        }
+                        let body = (i + 3..tts.len()).find(|&j| {
+                            matches!(&tts[j], TokenTree::Group(g) if g.delimiter() == proc_macro2::Delimiter::Brace)
+                        });
+                        if let Some(b) = body {
+                            for_block = Some((b, names));
+                        }
+                        i += 3;
+                        continue;
+                    }
+                }
                 let path_segment = punct(prev, ':')
-                    && matches!(before, Some(TokenTree::Punct(p))
+                    && matches!(i.checked_sub(2).and_then(|j| tts.get(j)), Some(TokenTree::Punct(p))
                         if p.as_char() == ':' && p.spacing() == proc_macro2::Spacing::Joint);
                 let member = punct(prev, '.')
-                    && !matches!(before, Some(TokenTree::Punct(p)) if p.as_char() == '.');
+                    && !matches!(i.checked_sub(2).and_then(|j| tts.get(j)), Some(TokenTree::Punct(p)) if p.as_char() == '.');
+                let field = lone(tts.get(i + 1), ':');
                 let ok = path_segment
                     || member
+                    || field
                     || punct(prev, '\'')
                     || (punct(prev, '$') && name == "crate")
                     || BARE_WORDS.contains(&name.as_str())
-                    || bound.contains(&name);
+                    || bound.contains(&name)
+                    || until_sep.contains(&name);
                 if !ok {
                     return Some(name);
                 }
             }
             TokenTree::Group(g) => {
-                if let Some(n) = free_name(&g.stream(), bound) {
+                let inner: Vec<TokenTree> = g.stream().into_iter().collect();
+                let mut scope = bound.clone();
+                scope.extend(until_sep.iter().cloned());
+                if let Some((b, names)) = &for_block
+                    && *b == i
+                {
+                    scope.extend(names.iter().cloned());
+                    for_block = None;
+                }
+                if let Some(n) = free_in(&inner, &scope) {
                     return Some(n);
                 }
             }
@@ -541,9 +701,8 @@ fn macro_free_name(rules: &TokenStream) -> Option<String> {
     let mut bodies = Vec::new();
     rule_bodies(rules, &mut bodies);
     bodies.iter().filter(|b| contains_unsafe(b)).find_map(|b| {
-        let mut bound = std::collections::BTreeSet::new();
-        bound_names(b, &mut bound);
-        free_name(b, &bound)
+        let tts: Vec<TokenTree> = b.clone().into_iter().collect();
+        free_in(&tts, &BTreeSet::new())
     })
 }
 
@@ -657,6 +816,19 @@ fn contains_ident(tokens: &TokenStream, names: &[&str]) -> bool {
 /// from pieces. `.macro`, `.irp` and `.rept` stay usable: their text is all
 /// in the site.
 fn asm_directive(text: &str) -> Option<String> {
+    // A carriage return or other control character can end a statement
+    // where the split below does not look.
+    if let Some(c) = text
+        .chars()
+        .find(|c| c.is_control() && !matches!(c, '\n' | '\t'))
+    {
+        return Some(format!("a control character (U+{:04X})", c as u32));
+    }
+    // An operand placeholder (`{x}`, filled from `sym`, `const` or a named
+    // argument) can put a directive's name together.
+    if text.contains(".{") {
+        return Some("a directive name from a placeholder (.{)".to_string());
+    }
     let lower = text.to_ascii_lowercase();
     let b = lower.as_bytes();
     for (i, _) in lower.match_indices('.') {
@@ -669,7 +841,7 @@ fn asm_directive(text: &str) -> Option<String> {
             return Some(format!(".{word}"));
         }
     }
-    for statement in text.split(['\n', ';']) {
+    for statement in text.split(['\n', ';', '\r']) {
         let mut rest = statement.trim_start();
         // Labels (`name:`, also `name:insn`) come first.
         loop {
@@ -690,6 +862,9 @@ fn asm_directive(text: &str) -> Option<String> {
             return Some(format!(
                 "a statement starting with a macro argument ({first})"
             ));
+        }
+        if first.contains('{') {
+            return Some(format!("a statement starting with a placeholder ({first})"));
         }
     }
     None
@@ -1437,6 +1612,47 @@ mod tests {
                 "macro_rules! m { () => { core::arch::global_asm!(\".incbin \\\"x\\\"\"); } }",
                 "forbidden:asm-file-directive",
             ),
+            (
+                "core::arch::global_asm!(r#\".macro m a\"#, \"nop\\r.\\\\a \\\"f\\\"\", r#\".endm\"#, r#\"m incbin\"#);",
+                "forbidden:asm-file-directive",
+            ),
+            (
+                "core::arch::global_asm!(r#\".macro m a\"#, \"nop\\x0c.\\\\a \\\"f\\\"\", r#\".endm\"#, r#\"m incbin\"#);",
+                "forbidden:asm-file-directive",
+            ),
+            (
+                "fn f() { unsafe { core::arch::asm!(\".{d} \\\"blob.bin\\\"\", d = sym incbin) } }",
+                "forbidden:asm-file-directive",
+            ),
+            (
+                "core::arch::global_asm!(\"{d} \\\"blob.bin\\\"\", d = sym x);",
+                "forbidden:asm-file-directive",
+            ),
+            (
+                "core::arch::global_asm!(\"l: {d}\", d = sym x);",
+                "forbidden:asm-file-directive",
+            ),
+            // Names an inner binding does not cover.
+            (
+                "macro_rules! p { () => { fn g(hlt: u8) -> u8 { hlt } unsafe { hlt() } } }",
+                "forbidden:macro-free-name",
+            ),
+            (
+                "macro_rules! p { () => { { let hlt = 1; } unsafe { hlt() } } }",
+                "forbidden:macro-free-name",
+            ),
+            (
+                "macro_rules! p { () => { let x = unsafe { x() }; } }",
+                "forbidden:macro-free-name",
+            ),
+            (
+                "macro_rules! p { () => { if let ::core::option::Option::Some(v) = unsafe { v() } { 0 } else { 0 } } }",
+                "forbidden:macro-free-name",
+            ),
+            (
+                "macro_rules! p { () => { let c = |hlt: u8| hlt; unsafe { hlt() } } }",
+                "forbidden:macro-free-name",
+            ),
             // Values pasted into assembly or into a symbol through a name.
             (
                 "core::arch::global_asm!(\".quad {}\", const OP);",
@@ -1651,6 +1867,10 @@ mod tests {
             "macro_rules! p { () => {\n /// Doc.\n #[allow(unsafe_code)]\n unsafe { let mut x = 0u8; ::core::ptr::write_volatile(&mut x as *mut u8, 1); x.wrapping_add(1) } } }",
             "macro_rules! p { () => { fn f(a: u8) -> u8 { a } unsafe { $crate::g(f(1)) } } }",
             "macro_rules! safe { () => { hlt() } }",
+            "macro_rules! p { () => { if let ::core::option::Option::Some(v) = $crate::get() { unsafe { $crate::g(v) } } else { 0 } } }",
+            "macro_rules! p { () => { let v = 1u8; unsafe { $crate::g(v) } } }",
+            "macro_rules! p { () => { for i in 0..2 { unsafe { $crate::g(i) } } } }",
+            "fn f() { unsafe { core::arch::asm!(\"call {f}\", \"lea rax, [rip + {s}]\", f = sym g, s = sym h) } }",
             "macro_rules! p { () => { unsafe { $crate::S { v: 1 }.run(0..2) } } }",
             "core::arch::global_asm!(\".pushsection .text.f, \\\"a\\\"\", \"F: .byte {q}\", \".popsection\", q = const cfg!(feature = \"x\") as u8);",
             "core::arch::global_asm!(include_str!(\"boot.s\"), options(att_syntax, raw));",
