@@ -28,11 +28,30 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # Report only until the repository variable UNSAFE_REVIEW_ENFORCE is
+      # "true", as DCO_ENFORCE does for sign-offs (CONTRIBUTING.md): with a
+      # single maintainer there is no eligible reviewer other than the author.
+      # The verdict is still computed and written to the job summary; exit 1
+      # (requirement not met) passes with a warning, any other failure fails.
       - name: Require unsafe review when unsafe code changes
+        id: gate
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: tools/ci/unsafe-review-gate.sh
+          ENFORCE: ${{ vars.UNSAFE_REVIEW_ENFORCE == 'true' && 'true' || 'false' }}
+        run: |
+          status=0
+          tools/ci/unsafe-review-gate.sh || status=$?
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          if [[ "$status" == 1 && "$ENFORCE" != true ]]; then exit 0; fi
+          exit "$status"
+
+      # A separate step: the gate may turn off workflow commands for its own step.
+      - name: Report only (UNSAFE_REVIEW_ENFORCE is not true)
+        if: steps.gate.outputs.status == '1' && vars.UNSAFE_REVIEW_ENFORCE != 'true'
+        run: |
+          echo "::warning::Unsafe review not met; reported only, not enforced (UNSAFE_REVIEW_ENFORCE is not true). See the job summary."
+          printf '\n**Report only:** not enforced until the repository variable `UNSAFE_REVIEW_ENFORCE` is `true` (docs/UNSAFE-POLICY.md).\n' >> "$GITHUB_STEP_SUMMARY"
