@@ -492,6 +492,8 @@ pub(crate) const FORBIDDEN_KINDS: &[&str] = &[
     "forbidden:unsafe-attr-in-macro",
     "forbidden:macro-in-macro",
     "forbidden:macro-tt",
+    "forbidden:macro-ident",
+    "forbidden:macro-rename",
 ];
 
 /// Macros that read a file or the build environment into the code. Inside a
@@ -664,16 +666,36 @@ fn contains_call(tokens: &TokenStream, name: &str) -> bool {
     })
 }
 
-/// Whether a `macro_rules!` matcher binds a `tt` fragment (`$x:tt`).
-fn has_tt_fragment(tokens: &TokenStream) -> bool {
+/// Whether a `macro_rules!` matcher binds a fragment of kind KIND
+/// (`$x:tt`, `$x:ident`), at any depth.
+fn has_fragment(tokens: &TokenStream, kind: &str) -> bool {
     let tts: Vec<TokenTree> = tokens.clone().into_iter().collect();
     tts.iter().enumerate().any(|(i, t)| match t {
         TokenTree::Punct(p) if p.as_char() == '$' => {
             matches!(tts.get(i + 1), Some(TokenTree::Ident(_)))
                 && matches!(tts.get(i + 2), Some(TokenTree::Punct(c)) if c.as_char() == ':')
-                && matches!(tts.get(i + 3), Some(TokenTree::Ident(f)) if ident_name(f) == "tt")
+                && matches!(tts.get(i + 3), Some(TokenTree::Ident(f)) if ident_name(f) == kind)
         }
-        TokenTree::Group(g) => has_tt_fragment(&g.stream()),
+        TokenTree::Group(g) => has_fragment(&g.stream(), kind),
+        _ => false,
+    })
+}
+
+/// Whether any arm's matcher (the group before `=>`) of a `macro_rules!`
+/// holds a `!`.
+fn matcher_has_bang(arms: &TokenStream) -> bool {
+    let tts: Vec<TokenTree> = arms.clone().into_iter().collect();
+    tts.iter().enumerate().any(|(i, t)| {
+        matches!(t, TokenTree::Group(g) if contains_punct(&g.stream(), '!'))
+            && matches!(tts.get(i + 1), Some(TokenTree::Punct(e)) if e.as_char() == '=')
+            && matches!(tts.get(i + 2), Some(TokenTree::Punct(a)) if a.as_char() == '>')
+    })
+}
+
+fn contains_punct(tokens: &TokenStream, c: char) -> bool {
+    tokens.clone().into_iter().any(|t| match t {
+        TokenTree::Punct(p) => p.as_char() == c,
+        TokenTree::Group(g) => contains_punct(&g.stream(), c),
         _ => false,
     })
 }
@@ -752,6 +774,19 @@ fn macro_hazard(tokens: &TokenStream) -> Option<&'static str> {
                     if g.delimiter() == proc_macro2::Delimiter::Parenthesis)
                 {
                     return Some("forbidden:link");
+                }
+            }
+            // `use` with a metavariable in its tree (`use core::arch::$i as
+            // $n`, `use $p as n`) imports or renames a name the call chose:
+            // an assembly macro under a name no check knows.
+            TokenTree::Ident(id) if ident_name(id) == "use" => {
+                let tree: TokenStream = tts[i + 1..]
+                    .iter()
+                    .take_while(|t| !matches!(t, TokenTree::Punct(s) if s.as_char() == ';'))
+                    .cloned()
+                    .collect();
+                if contains_dollar(&tree) {
+                    return Some("forbidden:macro-rename");
                 }
             }
             TokenTree::Ident(id) if ident_name(id) == "extern" => {
@@ -1112,10 +1147,28 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
         // `#`, a keyword. Pasted next to the body's own tokens it builds
         // what neither half holds (`$a $b (".incbin ..")` with
         // `global_asm ! ()` from the call, `$h [..]` with a `#` from it), so
-        // no check of either half alone sees the result. Every other
-        // fragment is one name or literal, or arrives as one opaque piece.
-        if name == "macro_rules" && has_tt_fragment(&m.tokens) {
+        // no check of either half alone sees the result.
+        if name == "macro_rules" && has_fragment(&m.tokens, "tt") {
             self.push("forbidden:macro-tt", m.span_start(), m.to_token_stream());
+        }
+        // An `ident` fragment takes any keyword too (`extern`, `crate`,
+        // `unsafe`): `$e $c $n;` called with `(extern, crate, x)` loads a
+        // crate, `$u { .. }` called with `unsafe` is an unsafe block, and
+        // neither half holds the pair a check looks for. The fragments left
+        // (`expr`, `ty`, `path` and the rest) arrive as one opaque piece
+        // that cannot be read again as a keyword, `!` or `#`.
+        if name == "macro_rules" && has_fragment(&m.tokens, "ident") {
+            self.push("forbidden:macro-ident", m.span_start(), m.to_token_stream());
+        }
+        // A `!` in a matcher lets a call hold `global_asm!()` that looks
+        // called but is taken apart by the pattern (`$p:path ! ()`), so the
+        // name reaches the body without its call.
+        if name == "macro_rules" && matcher_has_bang(&m.tokens) {
+            self.push(
+                "forbidden:macro-indirection",
+                m.span_start(),
+                m.to_token_stream(),
+            );
         }
         let all = m.to_token_stream();
         if asm_text_bad(&all) {
@@ -1314,6 +1367,38 @@ mod tests {
             (
                 "macro_rules! munch { ($($rest:tt)*) => {}; }",
                 "forbidden:macro-tt",
+            ),
+            (
+                "macro_rules! ec { ($e:ident, $c:ident, $n:ident) => { $e $c $n; }; }",
+                "forbidden:macro-ident",
+            ),
+            (
+                "macro_rules! w { ($u:ident, $a:expr) => { $u { core::ptr::write_volatile($a as *mut u8, 1) } }; }",
+                "forbidden:macro-ident",
+            ),
+            (
+                "macro_rules! deep { ($($x:ident),*) => {}; }",
+                "forbidden:macro-ident",
+            ),
+            (
+                "macro_rules! alias { ($p:path ! (), $n:expr) => { pub(crate) use $p as fwasm; }; }",
+                "forbidden:macro-rename",
+            ),
+            (
+                "macro_rules! al2 { ($p:path) => { use core::arch::{$p as fwasm}; }; }",
+                "forbidden:macro-rename",
+            ),
+            (
+                "macro_rules! al3 { ($p:path) => { pub use $p; }; }",
+                "forbidden:macro-rename",
+            ),
+            (
+                "macro_rules! bang { ($p:path ! ()) => { $p }; }",
+                "forbidden:macro-indirection",
+            ),
+            (
+                "macro_rules! bang2 { () => {}; ([$p:path !]) => {}; }",
+                "forbidden:macro-indirection",
             ),
             (
                 "macro_rules! mk { ($u:tt) => { macro_rules! raw { ($e:expr) => { $u { $e } } } }; }",
@@ -1832,6 +1917,8 @@ mod tests {
             "#[doc = \"path = x\"] fn f() {}",
             "struct S { path: u8 } fn f() -> S { S { path: 1 } }",
             "macro_rules! m { ($x:expr) => { $x + 1 }; }",
+            "macro_rules! sz { ($x:expr, $t:ty) => {{ use core::mem::size_of; $x as usize + size_of::<$t>() }}; }",
+            "macro_rules! neg { ($x:expr) => { !$x }; }",
             "#[cfg(test)] mod t {}",
             "use core::include; use std::fmt::Write as _; use a::b as c;",
             "#[cfg_attr(test, derive(Debug))] struct S;",
