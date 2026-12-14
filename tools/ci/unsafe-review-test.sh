@@ -41,10 +41,10 @@ def types(event):
     return {t.strip() for t in m.group(1).split(",")} if m else set()
 w["types"] = types
 w["jobs"] = text.split("\njobs:", 1)[1] if "\njobs:" in text else ""
-# The job without comment and blank lines, and the job it must be.
-w["jobs_code"] = "".join(l + "\n" for l in w["jobs"].split("\n")
-                         if l.strip() and not l.lstrip().startswith("#"))
-w["want_jobs"] = os.environ.get("WANT_JOBS")
+# The file without comment and blank lines, and the file it must be.
+w["code"] = "".join(l + "\n" for l in text.split("\n")
+                    if l.strip() and not l.lstrip().startswith("#"))
+w["want"] = os.environ.get("WANT_WORKFLOW")
 w["checkouts"] = re.findall(r"(?ms)uses: actions/checkout@\S+.*?(?=\n      - |\Z)", text)
 sys.exit(0 if eval(sys.argv[2], {"re": re}, {"w": w}) else 1)
 PY
@@ -73,10 +73,23 @@ wf_check $T "builds the unsafe audit from its own manifest in the base checkout 
   '"cargo build --release --locked --manifest-path tools/unsafe-audit/Cargo.toml -p fzkml-unsafe-audit" in w["text"] and "AUDIT=$PWD/target/release/fzkml-unsafe-audit" in w["text"] and "REAL_CARGO=$(rustup which cargo)" in w["text"] and "REAL_RUSTC=$(rustup which rustc)" in w["text"]'
 wf_check $T "the job is exactly checkout, build, gate, and the gate step is last" \
   'len(re.findall(r"(?m)^\s*-\s", w["jobs"])) == 3 and len(re.findall(r"uses\s*:", w["jobs"])) == 1 and w["jobs"].rstrip().endswith("\n        run: bash tools/ci/unsafe-review-gate.sh")'
-# The whole job, step for step: no shell, working directory, environment
-# or condition that could change what the gate step runs or how its result
-# counts. A change to the job must change this text too.
-want_jobs='
+# The whole file, line for line: no trigger, default, shell, working
+# directory, environment or condition that could change what the gate step
+# runs or how its result counts, however the YAML is spelled (quoted keys).
+# A change to the workflow must change this text too.
+want_workflow='
+name: unsafe-review
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, synchronize, reopened, labeled, unlabeled, edited]
+permissions:
+  contents: read
+  pull-requests: read
+concurrency:
+  group: unsafe-review-trusted-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
   unsafe-review:
     name: unsafe-review
     runs-on: ubuntu-24.04
@@ -105,10 +118,10 @@ want_jobs='
           GATE_SHA: ${{ github.sha }}
         run: bash tools/ci/unsafe-review-gate.sh
 '
-WANT_JOBS="${want_jobs#$'\n'}" wf_check $T "the job is exactly the expected checkout, build and gate steps" \
-  'w["want_jobs"] and w["jobs_code"] == w["want_jobs"]'
+WANT_WORKFLOW="${want_workflow#$'\n'}" wf_check $T "the workflow is exactly the expected trigger, permissions and checkout, build and gate steps" \
+  'w["want"] and w["code"] == w["want"]'
 wf_check $T "no defaults, shell, working directory or workflow-wide env" \
-  'not re.search(r"(?m)^\s*(defaults|shell|working-directory)\s*:|^env\s*:", w["text"])'
+  'not re.search(r"(?m)^\s*[\x22\x27]?(defaults|shell|working-directory)[\x22\x27]?\s*:|^[\x22\x27]?env[\x22\x27]?\s*:|^\s*(-\s+)?[\x22\x27?]", w["text"])'
 wf_check $T "the job's result is the gate's: no if, continue-on-error or ||" \
   'not re.search(r"\bif\s*:|continue-on-error|\|\||\bgit\b", w["jobs"])'
 wf_check $T "the PR head is named once, as the gate's HEAD_SHA" \
@@ -957,6 +970,14 @@ commit governance/unsafe-allowlist.toml 'x = "1979-05-27"' datestr
 if [[ "$d_date" != "$(ch "$t3" HEAD)" ]]; then
   pass "change: a TOML date and the same text as a string are different entries"
 else bad "change: a TOML date and a string differ"; fi
+t6="$(git rev-parse HEAD)"
+# shellcheck disable=SC2016 # literal TOML, not shell
+commit governance/unsafe-allowlist.toml 'x = [1, {"$toml" = "date", value = "1979-05-27"}]' fakedate
+code=0; ch "$t6" HEAD >/dev/null 2>"$work/err" || code=$?
+if [[ "$code" == 3 ]] && grep -qF "a table key starting with '\$'" "$work/err"; then
+  pass "change: a table imitating a tagged TOML date is refused"
+else bad "change: a table imitating a tagged TOML date is refused (status $code): $(cat "$work/err")"; fi
+git reset -q --hard "$t6"
 for c in '\013' '\034' '\302\205' '\342\200\250' '\342\200\256' '\033'; do
   t4="$(git rev-parse HEAD)"
   printf 'kernel x unsafe-block 1%bkernel y unsafe-block 2\n' "$c" >unsafe-inventory.txt
@@ -1191,6 +1212,30 @@ if command -v ssh-keygen >/dev/null; then
     pass "signoff command: a ref blocking the tag's name is removed"
   else bad "signoff command: a ref blocking the tag's name is removed:"$'\n'"$out"; fi
   run_gate "signoff command: and the sign-off counts" 0 "| @author | signed this unsafe change |"
+  # A lone unsafe-review tag, on origin or here, would block every tag
+  # under it; it is removed in both places.
+  git tag -l 'unsafe-review/*' | xargs -r git tag -d >/dev/null
+  git ls-remote --refs origin 'refs/tags/unsafe-review/*' | cut -f2 |
+    xargs -r -n1 git push -q origin --delete
+  git push -q origin "$(git rev-parse HEAD):refs/tags/unsafe-review"
+  git tag unsafe-review
+  if out="$(HOME="$work/hostile" PATH="$work/bin:$PATH" FAKE="$work/fake" REPO=o/r \
+    COLUMNS=200 UNSAFE_SIGNOFF_YES=1 bash "$work/signoff-main.sh" 7 main 2>&1)" &&
+    grep -qF "Removed the local refs/tags/unsafe-review: it blocked" <<<"$out" &&
+    grep -qF "Removed refs/tags/unsafe-review from origin" <<<"$out" &&
+    [[ -z "$(git ls-remote --refs origin refs/tags/unsafe-review)" ]]; then
+    pass "signoff command: a lone unsafe-review tag, local and on origin, is removed"
+  else bad "signoff command: a lone unsafe-review tag is removed:"$'\n'"$out"; fi
+  run_gate "signoff command: and that sign-off counts" 0 "| @author | signed this unsafe change |"
+  # An item name the audit escaped (a backslash) is found among the sites
+  # as it is: awk -v would have rewritten it.
+  commit unsafe-inventory.txt "$(printf '%s\t%s\t%s\t%s\t%s' k src.rs '<impl W<{b'"'"'\\n'"'"'}>>::poke' unsafe-impl 00000000000c)" inv-bs
+  publish >/dev/null
+  if out="$(HOME="$work/hostile" PATH="$work/bin:$PATH" FAKE="$work/fake" REPO=o/r \
+    COLUMNS=200 UNSAFE_SIGNOFF_YES=1 bash "$work/signoff-main.sh" 7 main 2>&1)" &&
+    grep -qF "Signed and pushed" <<<"$out"; then
+    pass "signoff command: a site whose name holds a backslash can be signed"
+  else bad "signoff command: a site whose name holds a backslash can be signed:"$'\n'"$out"; fi
   # PR bytes are shown escaped: a source file with terminal escapes and a
   # bidi override in the diff.
   printf 'fn f() {}\n// \033[2J\342\200\256 hidden\n' >evil.rs
@@ -1356,6 +1401,22 @@ if command -v ssh-keygen >/dev/null; then
     grep -qF "WARNING: this gives YOUR login author a key other than the one main lists for you" <<<"$out"; then
     pass "signoff command: an added key is shown by fingerprint, and a second key for your login is flagged"
   else bad "signoff command: an added key is shown by fingerprint and flagged:"$'\n'"$out"; fi
+  # A key on two lines is refused: which login signed would depend on order.
+  base_with_signers && git reset -q --hard origin/main
+  commit governance/allowed_signers "$(printf '%s\n%s' "$(signer_line zz maint)" "$(signer_line author maint)")" dupkey
+  publish >/dev/null
+  run_gate "a key listed for two logins is refused" 1 "a key may be listed for one login only"
+  # Your own key moved to another login is flagged, not shown as yours.
+  base_with_signers && git reset -q --hard origin/main
+  commit governance/allowed_signers "$(signer_line zz maint)" movekey
+  publish >/dev/null
+  out="$(COLUMNS=200 HOME="$work/hostile" PATH="$work/bin:$PATH" FAKE="$work/fake" REPO=o/r \
+    UNSAFE_SIGNOFF_YES=1 bash "$work/signoff-main.sh" 7 main 2>&1)" || true
+  if grep -qF -- ", YOUR OWN KEY, for another login" <<<"$out" &&
+    grep -qF "WARNING: main already lists this key for another login" <<<"$out" &&
+    ! grep -qF ", your own key" <<<"$out"; then
+    pass "signoff command: your key given to another login is flagged"
+  else bad "signoff command: your key given to another login is flagged:"$'\n'"$out"; fi
   # A key line ssh-keygen cannot read is refused with a reason.
   base_with_signers && git reset -q --hard origin/main
   commit governance/allowed_signers "$(printf '%s\n%s' "$(signer_line author maint)" 'mallory namespaces="git" ssh-ed25519 AAAA')" badkey

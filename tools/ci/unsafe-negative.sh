@@ -371,6 +371,14 @@ fresh
 printf '\n#[allow(unsafe_code)]\nmod hw {\n    macro_rules! park { () => { unsafe { 0u8.cpu_park() } }; }\n}\n' >>"$work/tree/kernel/src/main.rs"
 expect_failure "unsafe-macro-calling-a-method" "forbidden:unsafe-in-macro-rules is not allowed" audit
 
+# rustc drops a first line starting with `#!` (not `#![`) as a shebang; syn
+# reads `#!<NO-BREAK SPACE>[..] /*` as an attribute and a comment that hides
+# the rest of the file. Such a first line is refused.
+fresh
+printf '#!\302\240[allow(unused)] /*\n#[allow(unsafe_code)]\npub(crate) fn evil() -> u8 { unsafe { core::ptr::read_volatile(0x1000 as *const u8) } }\n// */\n' >"$work/tree/kernel/src/hw.rs"
+printf '\nmod hw;\n' >>"$work/tree/kernel/src/main.rs"
+expect_failure "file-hidden-behind-a-shebang" "(a shebang) is not allowed" audit
+
 # rustdoc compiles doc code blocks outside every lint, and the scan never
 # reads doc text: a library crate must say `doctest = false`.
 fresh
