@@ -42,7 +42,18 @@ for the watched files:
   code is checked needs a sign-off like one that changes unsafe code; and
   the packages fzkml-unsafe-audit depends on in Cargo.lock, one entry per
   package (`NAME VERSION SOURCE CHECKSUM`), since the audit is built from
-  them.
+  them. A package of that closure without a source and checksum (a path
+  or workspace crate) is refused: its code would not be pinned. The
+  `[profile]` of the root Cargo.toml, which the audit's build uses, is
+  watched by meaning. (The audit itself refuses `include_str!` and
+  `include_bytes!` in its own source, so it reads in no unwatched file.)
+- governance/allowed_signers lines must have exactly the form
+  `LOGIN namespaces="git" KEYTYPE BASE64`: one GitHub login, no other
+  options, no comment. Anything else could make a key read as another.
+
+Every path in an entry must be made of [A-Za-z0-9._/-] and every entry is
+checked against its format before it is printed: a name with a tab or a
+newline could otherwise write entries of its own.
 
 `digest` prints the SHA-256 of the entries (each followed by a newline);
 `digest-file` the SHA-256 of a file's bytes.
@@ -103,6 +114,13 @@ GATE_FILES = ("tools/ci/unsafe-review-gate.sh", "tools/ci/unsafe-review-change.p
               ".github/workflows/unsafe-review-advisory.yml")
 AUDIT_PACKAGE = "fzkml-unsafe-audit"
 LOCK = "Cargo.lock"
+
+PLAIN_PATH = re.compile(r"[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*")
+SIGNER_LINE = re.compile(
+    r"[A-Za-z0-9][A-Za-z0-9-]{0,38} namespaces=\"git\" "
+    r"(ssh-ed25519|sk-ssh-ed25519@openssh\.com|ecdsa-sha2-nistp(256|384|521)"
+    r"|sk-ecdsa-sha2-nistp256@openssh\.com|ssh-rsa) [A-Za-z0-9+/]+={0,2}")
+ROOT_MANIFEST = "Cargo.toml"
 
 # Git without any user or system configuration.
 GIT_ENV = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
@@ -170,6 +188,9 @@ def record_lines(path: str, data: bytes | None) -> list[str]:
             continue
         if path == SIGNERS:
             line = re.sub(r"[ \t]+", " ", line)
+            if not SIGNER_LINE.fullmatch(line):
+                raise Refused(f"{path}:{n}: a key line must be exactly "
+                              f"'LOGIN namespaces=\"git\" KEYTYPE BASE64' (no other options, no comment)")
         out.append(line)
     return out
 
@@ -250,12 +271,32 @@ def tree_files(rev: str, prefix: str) -> list[str]:
 
 def whole_files(rev: str) -> dict[str, str]:
     """PATH -> sha256:HEX for every file of the check itself at REV."""
-    paths = tree_files(rev, AUDIT_DIR) + [p for p in GATE_FILES if blob(rev, p) is not None]
+    audit_paths = tree_files(rev, AUDIT_DIR)
+    paths = audit_paths + [p for p in GATE_FILES if blob(rev, p) is not None]
     out = {}
     for path in paths:
+        if not PLAIN_PATH.fullmatch(path):
+            raise Refused(f"a file of the check has a name with a character outside "
+                          f"[A-Za-z0-9._/-]: {path.encode('ascii', 'backslashreplace').decode()[:120]}")
         data = blob(rev, path)
-        if data is not None:
-            out[path] = "sha256:" + hashlib.sha256(data).hexdigest()
+        if data is None:
+            continue
+        out[path] = "sha256:" + hashlib.sha256(data).hexdigest()
+    return out
+
+
+def profile_lines(data: bytes | None) -> list[str]:
+    """The root manifest's [profile] tables, which the audit's build uses."""
+    if data is None:
+        return []
+    try:
+        manifest = tomllib.loads(data.decode("utf-8"))
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError):
+        raise Refused(f"{ROOT_MANIFEST} is not TOML that Python's tomllib reads") from None
+    profile = manifest.get("profile")
+    out: list[str] = []
+    if profile is not None:
+        flatten(profile, "profile", out)
     return out
 
 
@@ -286,6 +327,10 @@ def lock_lines(data: bytes | None) -> list[str]:
         key = (p.get("name"), p.get("version"), p.get("source"))
         if key in seen:
             continue
+        if p.get("name") != AUDIT_PACKAGE and not (
+                isinstance(p.get("source"), str) and (p.get("checksum") or p["source"].startswith("git+"))):
+            raise Refused(f"{AUDIT_PACKAGE} is built from {json.dumps(p.get('name'), ensure_ascii=True)[:80]}, "
+                          f"a path or workspace crate whose code {LOCK} does not pin")
         seen[key] = p
         for dep in p.get("dependencies", []):
             todo.extend(resolve(dep))
@@ -316,7 +361,34 @@ def entries(base: str, merged: str) -> list[str]:
             result.append(f"-\t{path}\t{line}")
         for line in sorted((after - before).elements()):
             result.append(f"+\t{path}\t{line}")
+    before = collections.Counter(profile_lines(blob(base, ROOT_MANIFEST)))
+    after = collections.Counter(profile_lines(blob(merged, ROOT_MANIFEST)))
+    for line in sorted((before - after).elements()):
+        result.append(f"-\t{ROOT_MANIFEST}\t{line}")
+    for line in sorted((after - before).elements()):
+        result.append(f"+\t{ROOT_MANIFEST}\t{line}")
+    for e in result:
+        check_entry(e)
     return sorted(result)
+
+
+ENTRY = re.compile(r"[-+]\t([^\t\n\r]+)\t([^\n\r]+)")
+WHOLE = re.compile(r"sha256:[0-9a-f]{64}")
+
+
+def check_entry(e: str) -> None:
+    """Every entry, before it is printed: one line, a plain path, and for a
+    whole-file entry exactly the digest."""
+    m = ENTRY.fullmatch(e)
+    if not m or not PLAIN_PATH.fullmatch(m.group(1)):
+        raise Refused("an entry does not have the form +/-, a plain path, a value: "
+                      + e.encode("ascii", "backslashreplace").decode()[:120])
+    path, value = m.groups()
+    named = path in WATCHED or path in (LOCK, ROOT_MANIFEST)
+    if not named and not WHOLE.fullmatch(value):
+        raise Refused(f"the entry for {path} is not a whole-file digest")
+    if named and WHOLE.fullmatch(value) and path not in WATCHED:
+        raise Refused(f"the entry for {path} looks like a whole-file digest")
 
 
 def digest(lines: list[str]) -> str:

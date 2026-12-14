@@ -628,6 +628,19 @@ fn contains_ident(tokens: &TokenStream, names: &[&str]) -> bool {
     })
 }
 
+/// Whether a source file calls `include_str!`, `include_bytes!` or
+/// `include!` anywhere (strings and comments aside): the audit's own source
+/// may not, since the file read in would not be one the check watches.
+pub(crate) fn reads_in_files(text: &str) -> Result<bool, String> {
+    let tokens: TokenStream = text
+        .parse()
+        .map_err(|e| format!("cannot tokenize: {e:?}"))?;
+    Ok(contains_macro_call(
+        &tokens,
+        &["include", "include_str", "include_bytes"],
+    ))
+}
+
 /// A call `NAME!` of one of NAMES, anywhere in the stream.
 fn contains_macro_call(tokens: &TokenStream, names: &[&str]) -> bool {
     let tts: Vec<TokenTree> = tokens.clone().into_iter().collect();

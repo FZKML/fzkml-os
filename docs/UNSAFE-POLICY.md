@@ -117,7 +117,7 @@ digest, so editing the file changes the inventory too.
 | `unsafe-attr:*` | unsafe attributes, e.g. `#[unsafe(no_mangle)]`; `unsafe-attr:cfg_attr` when one sits inside `cfg_attr`. The digest covers what the attribute makes unsafe: a function's signature, a static's type and value, or the whole item |
 | `unsafe-in-macro` | inside a macro invocation or `macro_rules!` body: the `unsafe` keyword, `asm`, `global_asm` or `naked_asm`, an unsafe attribute's name (`no_mangle`, `export_name`, `link_section`, `naked`), or a `macro_rules` (a macro defined inside an invocation gets no `macro-def` line of its own) |
 | `macro-def` | every `macro_rules!` definition, in any crate (item `NAME!`) |
-| `build-script` | every build script (`build.rs`, or the file `[package] build` names), in any crate (item `(build-script)`); its digest covers the whole file |
+| `build-script` | every build script (`build.rs`, or the file `[package] build` names), in any crate (item `(build-script)`); its digest covers the whole file, which may not load other files with `mod`, and a crate with one may not have path build-dependencies |
 
 The `unsafe-in-macro` kind exists because macro bodies are not checked
 until they expand. `macro-def` exists because a macro's body is pasted into
@@ -152,6 +152,8 @@ Names are compared as the compiler resolves them, so a raw identifier
 |---|---|
 | `#[path = ...]`, also inside `cfg_attr` or written in a macro | loads a module from any file, including one that is not `.rs` or lies outside the package |
 | `mod x;` for which neither `x.rs` nor `x/mod.rs` is a file the scan read | the compiler would load a file written at build time (by a build script, for example), which nothing scans |
+| `mod x;` in a build script, or a `[build-dependencies]` entry with a `path` | code that runs at build time and can rewrite the sources, outside the build script's digest |
+| `include!`, `include_str!` or `include_bytes!` anywhere in the audit's own source | the file read in would change the audit without being a file of the check |
 | a name in the body of a macro that holds unsafe code, other than a `$crate::` or `::` path or a name the body binds | it resolves where the macro is called, so the signed body does not say what it calls |
 | `include!`, or the word `include` anywhere in a macro's tokens | pastes in a file the scan never parses |
 | inside an unsafe site, `env!`, `option_env!`, or `include_str!`/`include_bytes!` of anything but a literal path below the source file's directory (no `..`) naming a regular file; any of these inside a macro body | the site's digest could not cover what it reads in (an `include_str!` in a macro resolves against wherever the macro is used) |
@@ -188,11 +190,16 @@ The check itself is watched too: every file under `tools/unsafe-audit/`,
 the gate's scripts (`tools/ci/unsafe-review-gate.sh`,
 `unsafe-review-change.py`, `unsafe-review-decide.jq`,
 `unsafe-signoff.sh`), its workflows (`unsafe-review.yml`,
-`unsafe-review-advisory.yml`), and the packages `fzkml-unsafe-audit` is
-built from as `Cargo.lock` pins them (name, version, source, checksum). A
-PR that changes how unsafe code is checked needs a sign-off like one that
-changes unsafe code. Files are entered by the SHA-256 of their bytes, and
-the sign-off script shows how they differ from `main`.
+`unsafe-review-advisory.yml`), the packages `fzkml-unsafe-audit` is
+built from as `Cargo.lock` pins them (name, version, source, checksum),
+and the `[profile]` tables of the root `Cargo.toml`, which its build uses.
+A PR that changes how unsafe code is checked needs a sign-off like one
+that changes unsafe code. Files are entered by the SHA-256 of their bytes,
+and the sign-off script shows how they differ from `main`. The audit may
+not depend on a path or workspace crate (`Cargo.lock` would not pin its
+code), and the files of the check must have plain names
+(`[A-Za-z0-9._/-]`): every entry is checked against its format before
+it is used, so no file name can write entries of its own.
 
 The trusted check reads the committed bytes, but a checkout applies
 `.gitattributes`: `working-tree-encoding`, `eol`, `text`, `filter` or
@@ -348,7 +355,10 @@ submodule. A file with the old `100664` mode is read like any other.
     stays signed for good: removing a site and adding the identical site
     back later needs no new signature.
   - **Keys.** `governance/allowed_signers` lists
-    `LOGIN namespaces="git" ssh-ed25519 KEY` lines. A change to it is
+    `LOGIN namespaces="git" ssh-ed25519 KEY` lines, and only lines of
+    exactly that form (one login, no other options, no comment): a quoted
+    option can hold a second key that a reader, or a script, takes for
+    the real one. A change to it is
     watched like unsafe code, and only keys already on the base count, so a
     PR cannot sign itself in with a key it adds. With no key listed,
     sign-offs are off and the summary says so. Anyone who can push tags can
