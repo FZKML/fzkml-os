@@ -527,6 +527,34 @@ BUILD_DIRS = {".fingerprint", "incremental"}
 BUILD_SUFFIXES = (".rlib", ".rmeta")
 
 
+# Names cargo, rustup or git read, spelled as they read them. A checkout on
+# a case-insensitive file system (macOS, Windows) reads `cargo.toml` or
+# `.cargo/Config` as these, files the audit on Linux never opens.
+READ_NAMES = {n.lower(): n for n in (
+    "Cargo.toml", "Cargo.lock", ".cargo", "config", "config.toml", "rust-toolchain",
+    "rust-toolchain.toml", ".gitattributes", "target", "build.rs")}
+
+
+def name_problem(path: bytes, seen: dict[str, str]) -> str | None:
+    """Why PATH could be read as another file on some checkout, or None.
+    SEEN maps each case-folded path (and directory) so far to its spelling."""
+    name = os.fsdecode(path)
+    if not PLAIN_PATH.fullmatch(name) or any(p.endswith(".") for p in name.split("/")):
+        return ("has a name with a character outside [A-Za-z0-9._/-] or a part ending in "
+                "'.', which some file systems read as another name")
+    parts = name.split("/")
+    for p in parts:
+        exact = READ_NAMES.get(p.lower())
+        if exact is not None and p != exact:
+            return f"is spelled like {exact!r} in another case, which a case-insensitive checkout reads as it"
+    for i in range(1, len(parts) + 1):
+        prefix = "/".join(parts[:i])
+        other = seen.setdefault(prefix.lower(), prefix)
+        if other != prefix:
+            return f"differs from {other!r} only in case: a case-insensitive checkout writes one over the other"
+    return None
+
+
 def build_output(path: bytes) -> str | None:
     parts = os.fsdecode(path).split("/")
     if parts[0].lower() == "target":
@@ -543,10 +571,16 @@ def extract(tree: str, dest: str) -> int:
     listing = subprocess.run(["git", "ls-tree", "-r", "-z", "--full-tree", tree],
                              env=GIT_ENV, capture_output=True, check=True).stdout
     files = []
+    seen: dict[str, str] = {}
     for record in listing.split(b"\0"):
         if not record:
             continue
         meta, path = record.split(b"\t", 1)
+        problem = name_problem(path, seen)
+        if problem:
+            shown = path.decode("utf-8", "backslashreplace").encode("ascii", "backslashreplace").decode()
+            print(f"unsafe-review-change: {shown[:200]!r} {problem}", file=sys.stderr)
+            return 3
         mode, kind, oid = meta.split(b" ")
         if kind != b"blob" or mode == b"120000":
             continue  # symbolic links and submodules

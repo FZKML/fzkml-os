@@ -888,6 +888,18 @@ for out in target/debug/k Target/x86_64-unknown-none/debug/k kernel/deps/libx.rl
   publish '[]' >/dev/null
   run_gate "committed build output $out is refused" 1 "committed build output"
 done
+# Names a case-insensitive checkout (macOS, Windows) reads as another file:
+# cargo there builds kernel/cargo.toml as the manifest, or one of two files
+# differing in case, while the audit here reads the other.
+for pair in "kernel/cargo.toml" "src/a.rs src/A.rs" "src/x.rs Src/y.rs" ".cargo/Config" \
+  "Rust-Toolchain" "kernel/Build.rs" "kernel/.CARGO/config.toml"; do
+  git checkout -q -B cased main
+  for f in $pair; do mkdir -p "$(dirname "$f")" && printf '// x\n' >"$f" && git add -f "$f"; done
+  git commit -q -m "cased $pair"
+  publish '[]' >/dev/null
+  run_gate "a name read as another file on a case-insensitive checkout ($pair) is refused" 1 \
+    "a file name a checkout on another system can read as another file"
+done
 # A file the extract cannot write (a name over 255 bytes) stops the check
 # before the audit runs on a partly written tree.
 # Made with plumbing and a separate index: git cannot stat such a name here.
@@ -1156,6 +1168,16 @@ if command -v ssh-keygen >/dev/null; then
   run_gate "sign-off: the whole signed change passes" 0 "| Signed sign-off | signed by @author |"
   commit unsafe-inventory.txt "$(printf 'kernel x unsafe-block 1\nhalf one')" one-half && publish >/dev/null
   run_gate "sign-off: part of a signed change is not covered by it" 1 "@author covers 0 of 2 entries"
+  # The removals count too: a tag for replacing a line (a key rotated, say)
+  # does not cover adding the new line while the old one stays.
+  base_with_signers
+  git checkout -q main && commit unsafe-inventory.txt "old line" old && git push -q origin HEAD:main
+  git checkout -q -B pr main
+  commit unsafe-inventory.txt "new line" replace && publish >/dev/null
+  signoff maint >/dev/null
+  run_gate "sign-off: a signed replacement passes" 0 "| Signed sign-off | signed by @author |"
+  commit unsafe-inventory.txt "$(printf 'old line\nnew line')" keep-old && publish >/dev/null
+  run_gate "sign-off: a replacement's tag does not cover keeping the old line" 1 "@author covers 0 of 1 entries"
 
   base_with_signers
   signoff other >/dev/null
@@ -1264,13 +1286,19 @@ if command -v ssh-keygen >/dev/null; then
   # Unicode case folding makes an s), are the same ref file.
   git tag UNSAFE-REVIEW
   git tag "un$(printf '\305\277')afe-review"
+  # Names that are not UTF-8, or hold a character Python reads as a line
+  # break, are read whole and do not stop the others from being found.
+  git update-ref "refs/tags/0$(printf '\377')" HEAD
+  git update-ref "refs/tags/1$(printf '\342\200\250')unsafe-review" HEAD
   if out="$(HOME="$work/hostile" PATH="$work/bin:$PATH" FAKE="$work/fake" REPO=o/r \
     COLUMNS=200 UNSAFE_SIGNOFF_YES=1 bash "$work/signoff-main.sh" 7 main 2>&1)" &&
     grep -qF "Removed the local refs/tags/unsafe-review: it blocked" <<<"$out" &&
     grep -qF "Removed the local refs/tags/UNSAFE-REVIEW: it blocked" <<<"$out" &&
     grep -qF "Removed the local refs/tags/un<U+017F>afe-review: it blocked" <<<"$out" &&
     grep -qF "Removed refs/tags/unsafe-review from origin" <<<"$out" &&
-    [[ -z "$(git ls-remote --refs origin refs/tags/unsafe-review)" ]]; then
+    [[ -z "$(git ls-remote --refs origin refs/tags/unsafe-review)" ]] &&
+    git show-ref -q --verify "refs/tags/0$(printf '\377')" &&
+    git show-ref -q --verify "refs/tags/1$(printf '\342\200\250')unsafe-review"; then
     pass "signoff command: a lone unsafe-review tag, local and on origin, is removed"
   else bad "signoff command: a lone unsafe-review tag is removed:"$'\n'"$out"; fi
   run_gate "signoff command: and that sign-off counts" 0 "| @author | signed this unsafe change |"
@@ -1325,7 +1353,7 @@ if command -v ssh-keygen >/dev/null; then
   commit unsafe-inventory.txt "$(printf 'k\t:(glob)c/lib.rs\tf\tunsafe-block\t000000000005')" magic && publish >/dev/null
   if ! out="$(HOME="$work/hostile" PATH="$work/bin:$PATH" FAKE="$work/fake" REPO=o/r \
     UNSAFE_SIGNOFF_YES=1 bash "$work/signoff-main.sh" 7 2>&1)" &&
-    grep -qF "reports a site it cannot show" <<<"$out"; then
+    grep -qF "cannot write out the merge result as the check does (status 3); nothing signed" <<<"$out"; then
     pass "signoff command: a site in a file with pathspec magic in its name is refused"
   else bad "signoff command: a site in a file with pathspec magic in its name is refused:"$'\n'"$out"; fi
   # An inventory that is not what the code produces (a digest of other code)
@@ -1413,8 +1441,10 @@ if command -v ssh-keygen >/dev/null; then
   publish '["unsafe-review"]' open evilbase >/dev/null
   out="$(HOME="$work/hostile" PATH="$work/bin:$PATH" FAKE="$work/fake" REPO=o/r \
     UNSAFE_SIGNOFF_YES=1 bash "$work/signoff-main.sh" 7 evilbase 2>&1)" || true
-  if grep -qF '|      3      EVIL_WRITE();' <<<"$out" && grep -qF '| +    EVIL_WRITE();' <<<"$out"; then
-    pass "signoff command: a stacked PR is shown against main, not its base branch"
+  d="$(entries_of origin/main | sha256sum | cut -d' ' -f1)"
+  if grep -qF '|      3      EVIL_WRITE();' <<<"$out" && grep -qF '| +    EVIL_WRITE();' <<<"$out" &&
+    [[ -n "$(git ls-remote --refs origin "refs/tags/unsafe-review/$d/author")" ]]; then
+    pass "signoff command: a stacked PR is shown and signed against main, not its base branch"
   else bad "signoff command: a stacked PR is shown against main:"$'\n'"$out"; fi
   sed -i "s#signingkey = .*#signingkey = $work/keys/maint#" "$work/hostile/.gitconfig"
   # A NUL byte in a site's line does not hide the rest of it (BSD awk stops

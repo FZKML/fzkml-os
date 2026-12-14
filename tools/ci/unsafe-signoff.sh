@@ -11,12 +11,13 @@
 #
 # BASE_BRANCH is the branch the PR merges into, as the unsafe-review check
 # prints it; for a stacked PR that is its parent's branch, not main. Left
-# out, it is asked from GitHub with `gh`, else main.
+# out, it is asked from GitHub with `gh`, else main. It is only checked
+# against GitHub: what you sign is always the PR's change against main.
 #
 # Never run a copy from a PR branch: the PR could change what it shows you.
 # This script takes everything it relies on (the change script and the list
 # of keys) from origin/main, not from the checkout. It:
-#   1. fetches main, BASE_BRANCH and the PR head;
+#   1. fetches main and the PR head;
 #   2. builds fzkml-unsafe-audit from main and runs it on the merge result,
 #      so the inventory digests you sign are those of the code you are shown
 #      (it refuses to go on if the committed inventory does not match);
@@ -115,10 +116,8 @@ fi
 
 git fetch --quiet --no-tags origin \
   "+refs/heads/main:refs/unsafe-signoff/main" \
-  "+refs/heads/$base_ref:refs/unsafe-signoff/base" \
   "+refs/pull/$pr/head:refs/unsafe-signoff/head"
 trusted="$(git rev-parse --verify 'refs/unsafe-signoff/main^{commit}')"
-base="$(git rev-parse --verify 'refs/unsafe-signoff/base^{commit}')"
 head="$(git rev-parse --verify 'refs/unsafe-signoff/head^{commit}')"
 
 work="$(mktemp -d)"
@@ -177,9 +176,15 @@ pure_git() {
 }
 
 mt_code=0
-mt_out="$(pure_git merge-tree --write-tree --no-messages "$base" "$head")" || mt_code=$?
+# What you sign is the PR's change against main, the only branch the
+# check judges, never against BASE_BRANCH: for a stacked PR anyone who can
+# push decides what its parent branch holds, and so which entries a change
+# against it would leave out. A stacked child's sign-off then also holds
+# its parent's entries; once the parent merges they hold on main, and the
+# child's sign-off still counts whole.
+mt_out="$(pure_git merge-tree --write-tree --no-messages "$trusted" "$head")" || mt_code=$?
 if (( mt_code == 1 )); then
-  die "PR #$pr conflicts with $base_ref; merge $base_ref into it first"
+  die "PR #$pr conflicts with main; merge main into it first"
 elif (( mt_code != 0 )); then
   code=2 die "git merge-tree failed (status $mt_code)"
 fi
@@ -258,19 +263,19 @@ if (( sites_code != 0 )); then
 fi
 
 ch_code=0
-change "$base" "$merged" entries >"$work/entries" 2>"$work/entries.err" || ch_code=$?
+change "$trusted" "$merged" entries >"$work/entries" 2>"$work/entries.err" || ch_code=$?
 if (( ch_code != 0 )); then
   show <"$work/entries.err" >&2
   die "cannot compute the unsafe change (status $ch_code); nothing signed"
 fi
 if [[ ! -s "$work/entries" ]]; then
-  echo "Merging PR #$pr into $base_ref changes no unsafe site, allow-list entry, key, toolchain, cargo config line or file of the check itself; nothing to sign."
+  echo "Merging PR #$pr into main changes no unsafe site, allow-list entry, key, toolchain, cargo config line or file of the check itself; nothing to sign."
   exit 0
 fi
 digest="$(change digest-file "$work/entries")"
 tag="unsafe-review/$digest/$login"
 
-echo "PR #$pr (head ${head:0:12}) into $base_ref (${base:0:12}) in $REPO, signing as $login"
+echo "PR #$pr (head ${head:0:12}, into $base_ref on GitHub) against main (${trusted:0:12}) in $REPO, signing as $login"
 echo
 echo "== Entries to sign (what the sign-off covers) =="
 show <"$work/entries"
@@ -478,17 +483,23 @@ blocks_tag() { # blocks_tag REF: whether REF stands where the tag must go
   [[ "$1" == refs/tags/unsafe-review || "$1" == "refs/tags/unsafe-review/$digest" ||
      "$1" == "refs/tags/$tag/"* ]]
 }
-# On a case-insensitive file system (macOS) UNSAFE-REVIEW, or unſafe-review
-# (long s), blocks too, so every local tag is compared case-folded the way
-# Unicode folds case (digest and login are already lower-case ASCII).
-fold='import sys, unicodedata as u
-for r in sys.stdin.read().splitlines():
-    print(u.normalize("NFKC", u.normalize("NFKC", r).casefold()) + "\t" + r)'
-while IFS=$'\t' read -r folded ref; do
-  blocks_tag "$folded" || continue
+# On a case-insensitive file system (macOS) UNSAFE-REVIEW, or unsafe-review
+# with a long s, blocks too, so every local tag is compared case-folded the
+# way Unicode folds case (digest and login are already lower-case ASCII).
+# Names are read as bytes between NULs: a ref name may hold any byte but
+# control characters, including ones that are not UTF-8 or that Python
+# counts as line breaks.
+blockers='import os, sys, unicodedata as u
+want, below = "refs/tags/" + os.environ["TAG"], "refs/tags/" + os.environ["TAG"] + "/"
+for raw in sys.stdin.buffer.read().split(b"\0"):
+    r = raw.decode("utf-8", "surrogateescape").strip("\n")
+    f = u.normalize("NFKC", u.normalize("NFKC", r).casefold())
+    if f in ("refs/tags/unsafe-review", want.rsplit("/", 1)[0]) or f.startswith(below):
+        sys.stdout.buffer.write(r.encode("utf-8", "surrogateescape") + b"\0")'
+while IFS= read -r -d '' ref; do
   git update-ref -d "$ref"
   printf "Removed the local %s: it blocked your tag's name.\n" "$ref" | show
-done < <(git for-each-ref --format='%(refname)' refs/tags/ | python3 -I -c "$fold")
+done < <(git for-each-ref --format='%(refname)%00' refs/tags/ | TAG="$tag" python3 -I -c "$blockers")
 git -c gpg.format=ssh tag -s -f --cleanup=verbatim -F "$work/message" "$tag" "$head" >/dev/null
 verified="$(git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$work/allowed_signers" \
   verify-tag --raw "refs/tags/$tag" 2>&1)" || {

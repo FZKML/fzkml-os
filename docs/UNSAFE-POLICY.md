@@ -179,6 +179,7 @@ Names are compared as the compiler resolves them, so a raw identifier
 | a `.rs` file whose first line starts with `#!` but not `#![` (a shebang) | rustc drops such a line, but only when the next token is not `[`, and it and the scan disagree on what whitespace is: `#!<NO-BREAK SPACE>[..] /*` hides the whole file from the scan while rustc compiles it |
 | a crate or target on an edition other than 2024 | syn lexes Rust as edition 2021 and later do, rustc by the crate's edition: before 2021, `cr#""` is three tokens to rustc and one string to syn, so the code up to the next `"#` is compiled but never scanned |
 | committed build output: a `target/` directory at the root (in any case), a `.fingerprint` or `incremental` directory, or a `.rlib`/`.rmeta` file (the trusted check refuses the merge result) | a fresh checkout writes it after the sources, so cargo takes it as up to date and links machine code built from source the audit never read |
+| a file name outside `[A-Za-z0-9._/-]` or with a part ending in `.`, two names (files or directories) that differ only in case, or a name cargo, rustup or git reads (`Cargo.toml`, `Cargo.lock`, `.cargo`, `config`, `config.toml`, `rust-toolchain`, `rust-toolchain.toml`, `.gitattributes`, `target`, `build.rs`) in another case (the trusted check refuses the merge result) | the audit reads the tree on Linux, where `kernel/cargo.toml` is just a file; a checkout on macOS or Windows reads it as the manifest, and writes one of `a.rs` and `A.rs` over the other, so what is built there is not what was scanned and signed |
 
 None of these is used today. A PR that needs one changes the audit first.
 
@@ -294,7 +295,9 @@ submodule. A file with the old `100664` mode is read like any other.
     BASE_BRANCH is the branch the PR merges into, as the summary prints it:
     for a stacked PR, its parent's branch. Left out, the script asks GitHub
     with `gh`, and stops if it gets no branch name back; given, it warns
-    when GitHub says otherwise. It takes the
+    when GitHub says otherwise. It is only checked: what you sign is always
+    the PR's change against `main`, the PR's head merged into `main` (a PR
+    that conflicts with `main` needs `main` merged into it first). It takes the
     change script and the key list from `origin/main`, and finds your login
     as the name `allowed_signers` gives your `user.signingkey`. Before
     showing anything as signable, it builds `fzkml-unsafe-audit` from `main`
@@ -315,10 +318,11 @@ submodule. A file with the old `100664` mode is read like any other.
     when a login main already lists (yours above all) would get another
     key. A key that is not yours, or a second key for a listed login, needs
     a second answer (`add key`) before anything is signed. Nothing is
-    compared with BASE_BRANCH: a digest holds
+    compared with or signed against BASE_BRANCH: a digest holds
     wherever its content appears, and for a stacked PR the parent branch is
     whatever was last pushed to it, so a diff against it could leave out
-    code the signature then covers in the PR into `main`. Git runs without your or the PR's
+    code the signature then covers in the PR into `main`, and entries
+    against it could pair a removal there with an addition here. Git runs without your or the PR's
     configuration and attributes, paths are taken literally, everything but
     printable ASCII is shown as `<U+XXXX>` (a tab as `<TAB>`; so invisible
     or blank letters, bidi overrides and look-alike letters stand out),
@@ -358,9 +362,10 @@ submodule. A file with the old `100664` mode is read like any other.
   - **Once per entry, not per push.** Entries name unsafe sites by content,
     not commits: pushes of safe code, rebases and merging the base keep a
     sign-off. A new or changed site, allow-list value or key is a new entry
-    and needs signing. In a stack, sign each PR; the signatures together
-    cover each child's combined change against `main`, and once a parent
-    merges, its entries hold on `main`, so the child's tag still counts.
+    and needs signing. In a stack, sign each PR: each signature covers
+    that PR's whole change against `main`, its parents' entries included,
+    and once a parent merges, those entries hold on `main`, so the child's
+    tag still counts.
   - **What it covers.** An inventory line records an unsafe site by crate,
     file, item, kind and a 48-bit digest of its tokens, and the trusted job
     checks the inventory against the code, so a signed entry stands for that
@@ -505,7 +510,7 @@ submodule. A file with the old `100664` mode is read like any other.
   (the header changed, every `macro_rules!` now has a `macro-def` line, and
   unsafe-attribute and included-file digests changed)
   and push; sign off each PR that changes unsafe code
-  with the script against its base branch, which also starts its trusted
+  with the script, which also starts its trusted
   run. Sign only after that push: signing entries computed before it is
   harmless, but may not cover what the check then sees.
 
@@ -577,7 +582,7 @@ submodule. A file with the old `100664` mode is read like any other.
 | Negative cases (`tools/ci/unsafe-negative.sh`) | `os-unsafe` → `audit` | any of the deliberate violations (lints, inventory, allow-list, and each way to hide code from the scan) is *accepted*, or rejected for the wrong reason |
 | Clippy with `-D warnings` | `os-build` | an unsafe block lacks `SAFETY:`, or an unsafe fn lacks `# Safety` |
 | Review gate (`tools/ci/unsafe-review-gate.sh`) | `unsafe-review` (trusted; `unsafe-review (advisory)` reports only) | the base's audit fails on the merge result, the merge result holds a symbolic link or submodule, a `.gitattributes` line or file mode that changes a checkout, a watched file holds a hidden character or is TOML that Python cannot read, or merging would change the inventory, allow-list, signing keys, toolchain files, cargo config, the check's own files or the packages the audit is built from and the PR lacks the label or enough signed sign-offs (or, with `count_reviews = true`, eligible approvals of its head commit) |
-| Review gate tests (`tools/ci/unsafe-review-test.sh`) | `audit` | the gate miscounts reviews (stale, dismissed, self, bot, app, deleted, non-collaborator, unlisted, beyond page 1, exactly 5,000 vs. more), misreads a criss-cross history, rename, deletion, conflict, stacked or retargeted PR, moved base or changed gate, decides on malformed data, an unusable base policy or an API error, counts a review under `count_reviews = false`, lets audit output or a file name into the summary, counts a tag whose body is not its digest's or holds free text, or a workflow loses its trusted/advisory shape; the sign-off script signs an inventory that does not match the code, leaves out an added site or a file it includes, compares a stacked PR with its parent branch instead of `main`, takes an error for a base branch, or shows non-ASCII unescaped |
+| Review gate tests (`tools/ci/unsafe-review-test.sh`) | `audit` | the gate miscounts reviews (stale, dismissed, self, bot, app, deleted, non-collaborator, unlisted, beyond page 1, exactly 5,000 vs. more), misreads a criss-cross history, rename, deletion, conflict, stacked or retargeted PR, moved base or changed gate, decides on malformed data, an unusable base policy or an API error, counts a review under `count_reviews = false`, lets audit output or a file name into the summary, counts a tag whose body is not its digest's or holds free text, or a workflow loses its trusted/advisory shape; the sign-off script signs an inventory that does not match the code, leaves out an added site or a file it includes, compares or signs a stacked PR against its parent branch instead of `main`, leaves a local or remote ref that blocks the tag's name, takes an error for a base branch, or shows non-ASCII unescaped |
 
 The negative cases run on every push and PR. Each CI log therefore shows the
 policy rejecting, among others, an unsafe block in a non-listed crate and an
