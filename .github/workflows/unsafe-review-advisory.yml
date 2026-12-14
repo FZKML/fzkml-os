@@ -82,4 +82,5 @@ jobs:
         if: steps.gate.outputs.status == '1' && vars.UNSAFE_REVIEW_ENFORCE != 'true'
         run: |
           echo "::warning::Unsafe review not met; reported only, not enforced (UNSAFE_REVIEW_ENFORCE is not true). See the job summary."
+          # shellcheck disable=SC2016 # the backticks are Markdown, not a command
           printf '\n**Report only:** not enforced until the repository variable `UNSAFE_REVIEW_ENFORCE` is `true` (docs/UNSAFE-POLICY.md).\n' >> "$GITHUB_STEP_SUMMARY"
