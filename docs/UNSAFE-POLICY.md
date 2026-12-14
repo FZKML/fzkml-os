@@ -108,7 +108,7 @@ digest, so editing the file changes the inventory too.
 |---|---|
 | `unsafe-block` | `unsafe { }` blocks |
 | `unsafe-fn` | `unsafe fn` items |
-| `unsafe-impl` | `unsafe impl` items |
+| `unsafe-impl` | `unsafe impl` items; the digest covers the whole impl (where clause and safe items included: they are what the unsafe contract is about) |
 | `unsafe-trait` | `unsafe trait` items |
 | `unsafe-mod` | `unsafe mod` items |
 | `extern-block` | `extern` blocks |
@@ -174,7 +174,8 @@ Names are compared as the compiler resolves them, so a raw identifier
 | `[patch]` or `[replace]` in a manifest | swaps in code from elsewhere |
 | any cargo config but `.cargo/config.toml` at the workspace root, or one holding anything but `[alias]` and `[target.<triple>] rustflags` made of `-C` options from a fixed list (`relocation-model`, `code-model`, `force-frame-pointers`, `target-cpu`, `target-feature`) | `paths`, `[source]`, `[build]`, `[env]`, linkers, `-L`, `--extern`, `--cfg` and `-Z` can change what is compiled |
 | an alias that runs anything but `build`, `check`, `clippy`, `test` or `doc` with packages, targets and profiles by plain name, the switches `--locked`, `--frozen`, `--offline`, `--release`, `--workspace`, `--all-targets`, `--lib`, `--bins`, `--tests`, and after `--` only lint levels | `--manifest-path`, `--config`, `-Z`, `--target-dir` or a target spec file could point the documented `cargo kernel` at code the scan never reads |
-| a `proc-macro` crate that is not on the allow-list | the code it generates is never scanned |
+| a `proc-macro` crate in the workspace | the code it generates is never scanned or signed, so changing the generator would change unsafe code with no inventory change |
+| a `doc` attribute whose value is not a string literal (`#![doc = include_str!(..)]`), or a doc code block rustdoc compiles (a fenced block that is Rust or untagged, or an indented block) holding `unsafe`, `extern`, an assembly macro, an unsafe attribute's name, `include*` or `path` (`forbidden:doctest`) | doctests are compiled by `cargo test` outside every lint of the crate, `forbid(unsafe_code)` included |
 
 None of these is used today. A PR that needs one changes the audit first.
 
@@ -242,7 +243,7 @@ submodule. A file with the old `100664` mode is read like any other.
        logins, one of them; or
      - a maintainer's **signed sign-off** covering the PR's unsafe change
        (below), which may come from the PR author. A person who both
-       approves and signs counts once.
+       approves and signs counts once (logins are compared without case).
 
      With `[review] count_reviews = false`, as today, **reviews do not
      count at all**; only signed sign-offs do. Agents act with the
@@ -556,7 +557,7 @@ submodule. A file with the old `100664` mode is read like any other.
 
 | Check | Where | Fails when |
 |---|---|---|
-| `fzkml-unsafe-audit check` | `os-unsafe` → `audit` | a non-listed crate does not inherit the workspace lints; an allow-listed crate lacks a required lint; a crate-wide `allow(unsafe_code)` appears; an unsafe site is outside an allow-listed crate; the inventory is stale; the allow-list names a missing crate or omits owner, scope or issue; code the scan cannot see (`#[path]`, `include!`, `extern crate`, macro indirection, symbolic links, sources or path dependencies outside the scanned packages, `.rs` files outside every package, `[patch]`, `[replace]`, `workspace.exclude`, cargo config beyond the root file's checked aliases and listed codegen flags, `cargo-features`, an unlisted proc-macro crate, `#![feature]`, unparsed syntax, an unpinned `include_str!`/`include_bytes!`/`env!` in a site, a macro that splices its caller's tokens into unsafe code, a named `const` assembly operand, a static under an unsafe attribute whose value uses a name, a `mod` that loads a file the scan did not read, a name an unsafe macro body leaves to the call site), with raw identifiers treated as plain ones |
+| `fzkml-unsafe-audit check` | `os-unsafe` → `audit` | a non-listed crate does not inherit the workspace lints; an allow-listed crate lacks a required lint; a crate-wide `allow(unsafe_code)` appears; an unsafe site is outside an allow-listed crate; the inventory is stale; the allow-list names a missing crate or omits owner, scope or issue; code the scan cannot see (`#[path]`, `include!`, `extern crate`, macro indirection, symbolic links, sources or path dependencies outside the scanned packages, `.rs` files outside every package, `[patch]`, `[replace]`, `workspace.exclude`, cargo config beyond the root file's checked aliases and listed codegen flags, `cargo-features`, a proc-macro crate, a doctest that could hold unsafe code, `#![feature]`, unparsed syntax, an unpinned `include_str!`/`include_bytes!`/`env!` in a site, a `macro_rules!` body with unsafe code, a named `const` assembly operand, a static under an unsafe attribute whose value uses a name, a `mod` that loads a file the scan did not read), with raw identifiers treated as plain ones |
 | Negative cases (`tools/ci/unsafe-negative.sh`) | `os-unsafe` → `audit` | any of the deliberate violations (lints, inventory, allow-list, and each way to hide code from the scan) is *accepted*, or rejected for the wrong reason |
 | Clippy with `-D warnings` | `os-build` | an unsafe block lacks `SAFETY:`, or an unsafe fn lacks `# Safety` |
 | Review gate (`tools/ci/unsafe-review-gate.sh`) | `unsafe-review` (trusted; `unsafe-review (advisory)` reports only) | the base's audit fails on the merge result, the merge result holds a symbolic link or submodule, a `.gitattributes` line or file mode that changes a checkout, a watched file holds a hidden character or is TOML that Python cannot read, or merging would change the inventory, allow-list, signing keys, toolchain files, cargo config, the check's own files or the packages the audit is built from and the PR lacks the label or enough signed sign-offs (or, with `count_reviews = true`, eligible approvals of its head commit) |

@@ -547,7 +547,7 @@ fn check() -> Result<u8> {
         }
     }
 
-    problems.extend(build_input_problems(&root, &packages, &allowed_names)?);
+    problems.extend(build_input_problems(&root, &packages)?);
 
     let (sites, unscanned) = scan_all(&packages)?;
     problems.extend(unscanned);
@@ -617,11 +617,7 @@ fn check() -> Result<u8> {
 
 /// Ways to make cargo compile Rust the scan never reads: crates outside the
 /// workspace, source replacement, and config that changes what gets built.
-fn build_input_problems(
-    root: &Table,
-    packages: &[Package],
-    allowed_names: &BTreeSet<&str>,
-) -> Result<Vec<String>> {
+fn build_input_problems(root: &Table, packages: &[Package]) -> Result<Vec<String>> {
     let mut problems = Vec::new();
     let excluded = root
         .get("workspace")
@@ -673,9 +669,9 @@ fn build_input_problems(
                 ));
             }
         }
-        if p.proc_macro && !allowed_names.contains(p.name.as_str()) {
+        if p.proc_macro {
             problems.push(format!(
-                "{m}: proc-macro crate '{}' must be on the unsafe allow-list: the code it generates is never scanned",
+                "{m}: proc-macro crate '{}' is not allowed: the code it generates is never scanned or signed",
                 p.name
             ));
         }
