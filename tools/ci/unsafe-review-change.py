@@ -183,6 +183,7 @@ def record_lines(path: str, data: bytes | None) -> list[str]:
     if data is None:
         return []
     out = []
+    keys: dict[str, int] = {}
     for n, line in enumerate(text(data).split("\n"), 1):
         line = line.removesuffix("\r")
         bad = hidden_char(line)
@@ -206,6 +207,14 @@ def record_lines(path: str, data: bytes | None) -> list[str]:
             if not SIGNER_LINE.fullmatch(line):
                 raise Refused(f"{path}:{n}: a key line must be exactly "
                               f"'LOGIN namespaces=\"git\" KEYTYPE BASE64' (no other options, no comment)")
+            # ssh-keygen names a signature by the first line holding its
+            # key, so a key on two lines would make which login signed
+            # depend on line order.
+            key = line.split(" ", 2)[2]
+            if key in keys:
+                raise Refused(f"{path}:{n}: this key is also on line {keys[key]}; "
+                              "a key may be listed for one login only")
+            keys[key] = n
         out.append(line)
     return out
 
@@ -223,6 +232,15 @@ def tagged(value):
     return {"$toml": type(value).__name__, "value": value.isoformat()}
 
 
+def tagged_key(value) -> bool:
+    """Whether VALUE holds a table with a key starting with `$`."""
+    if isinstance(value, dict):
+        return any(k.startswith("$") or tagged_key(v) for k, v in value.items())
+    if isinstance(value, list):
+        return any(tagged_key(v) for v in value)
+    return False
+
+
 def flatten(value, prefix: str, out: list[str]) -> None:
     if isinstance(value, dict):
         if not value and prefix:
@@ -237,6 +255,11 @@ def flatten(value, prefix: str, out: list[str]) -> None:
             label = segment(names[i]) if keyed else f"#{i}"
             flatten(item, f"{prefix}[{label}]", out)
     else:
+        # A table written whole is JSON, as are dates (tagged); a table key
+        # starting with `$` could imitate a tagged date, so none may.
+        if tagged_key(value):
+            raise Refused(f"{prefix}: a table key starting with '$' is not allowed "
+                          "inside an array in a watched TOML file")
         dumped = json.dumps(value, sort_keys=True, ensure_ascii=True,
                             separators=(",", ":"), default=tagged)
         out.append(f"{prefix} = {dumped}")

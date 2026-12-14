@@ -95,7 +95,7 @@ pub(crate) fn scan_file(
     text: &str,
     read: ReadIncluded<'_>,
 ) -> Result<Vec<Site>, String> {
-    let ast = syn::parse_file(text).map_err(|e| {
+    let ast = parse_rust(text).map_err(|e| {
         let at = e.span().start();
         format!("{file}:{}:{}: cannot parse: {e}", at.line, at.column + 1)
     })?;
@@ -119,6 +119,24 @@ pub(crate) fn scan_file(
     Ok(s.sites)
 }
 
+/// TEXT parsed as a file, refusing a first line rustc and syn could read
+/// differently. rustc drops a first line starting with `#!` as a shebang
+/// unless the next token (after Rust whitespace and comments) is `[`; syn
+/// keeps it when the next character after any Unicode whitespace is `[`.
+/// So `#!<NO-BREAK SPACE>[allow(x)] /*` is a shebang to rustc but an
+/// attribute and a comment hiding the whole file to syn. Only `#![` (an
+/// inner attribute to both) may start a file.
+fn parse_rust(text: &str) -> syn::Result<syn::File> {
+    let body = text.strip_prefix('\u{feff}').unwrap_or(text);
+    if body.starts_with("#!") && !body.starts_with("#![") {
+        return Err(syn::Error::new(
+            proc_macro2::Span::call_site(),
+            "a first line starting with `#!` but not `#![` (a shebang) is not allowed: rustc and the scan could read it differently",
+        ));
+    }
+    syn::parse_file(text)
+}
+
 /// Every out-of-line `mod NAME;` in a file, with the files rustc would load
 /// for it (`NAME.rs` or `NAME/mod.rs` below the file's module directory).
 /// DIR_OWNER: the file is a crate root or a `mod.rs`, so its children sit
@@ -129,7 +147,7 @@ pub(crate) fn module_files(
     text: &str,
     dir_owner: bool,
 ) -> Result<Vec<(usize, [String; 2])>, String> {
-    let ast = syn::parse_file(text).map_err(|e| format!("{file}: cannot parse: {e}"))?;
+    let ast = parse_rust(text).map_err(|e| format!("{file}: cannot parse: {e}"))?;
     let (dir, stem) = match file.rsplit_once('/') {
         Some((d, f)) => (d.to_string(), f.trim_end_matches(".rs").to_string()),
         None => (String::new(), file.trim_end_matches(".rs").to_string()),
@@ -1058,6 +1076,25 @@ mod tests {
         let a = digest("unsafe impl F for B { fn frame(&mut self) -> usize { 4096 } }");
         let b = digest("unsafe impl F for B { fn frame(&mut self) -> usize { 0xb8000 } }");
         assert_ne!(a, b);
+    }
+
+    #[test]
+    fn a_shebang_line_is_refused() {
+        // rustc drops line 1 as a shebang (NBSP is not Rust whitespace);
+        // syn would read an attribute and a comment hiding the rest.
+        let hidden = "#!\u{a0}[allow(unused)] /*\nfn f() { unsafe { g() } }\n// */\n";
+        for src in [
+            hidden,
+            "\u{feff}#!\u{a0}[allow(unused)] /*\n// */\n",
+            "#!/usr/bin/env run-cargo-script\nfn main() {}\n",
+            "#! [allow(unused)]\nfn main() {}\n",
+        ] {
+            let e = scan_t(src).unwrap_err();
+            assert!(e.contains("shebang"), "{src:?}: {e}");
+            let e = module_files("f.rs", src, true).unwrap_err();
+            assert!(e.contains("shebang"), "{src:?}: {e}");
+        }
+        assert!(scan_t("#![allow(unused)]\nfn main() {}\n").is_ok());
     }
 
     #[test]
