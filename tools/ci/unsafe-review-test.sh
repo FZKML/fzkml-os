@@ -64,8 +64,8 @@ wf_check $T "job and check are named unsafe-review" \
   're.search(r"(?m)^  unsafe-review:\n    name: unsafe-review$", w["text"])'
 wf_check $T "a newer event cancels an older run for the same PR" \
   '"group: unsafe-review-trusted-${{ github.event.pull_request.number }}" in w["text"] and "cancel-in-progress: true" in w["text"]'
-wf_check $T "builds the unsafe audit from the base checkout and hands it to the gate" \
-  '"cargo build --release --locked -p fzkml-unsafe-audit" in w["text"] and "AUDIT=$PWD/target/release/fzkml-unsafe-audit" in w["text"] and "REAL_CARGO=$(rustup which cargo)" in w["text"] and "REAL_RUSTC=$(rustup which rustc)" in w["text"]'
+wf_check $T "builds the unsafe audit from its own manifest in the base checkout and hands it to the gate" \
+  '"cargo build --release --locked --manifest-path tools/unsafe-audit/Cargo.toml -p fzkml-unsafe-audit" in w["text"] and "AUDIT=$PWD/target/release/fzkml-unsafe-audit" in w["text"] and "REAL_CARGO=$(rustup which cargo)" in w["text"] and "REAL_RUSTC=$(rustup which rustc)" in w["text"]'
 wf_check $T "the gate step does not skip the audit" \
   '(lambda v: v and all(x == "$PWD/target/release/fzkml-unsafe-audit" for x in v))(re.findall(r"\bAUDIT\s*[:=]\s*[\"\x27]?([^\s\"\x27]+)", w["text"]))'
 wf_check $A "the advisory run says it skips the audit" \
@@ -552,13 +552,23 @@ publish >/dev/null
 run_gate "a profile change in the root manifest needs a sign-off" 1 "Merging changes: Cargo.toml"
 git checkout -q main && git checkout -q -b pr2 && commit Cargo.toml "$(printf '[workspace]\nmembers = ["a"]\n\n[profile.release]\nopt-level = 3')" member
 publish >/dev/null
-run_gate "a root manifest change outside [profile]: not needed" 0 "no unsafe review needed"
+run_gate "a change to the member list only: not needed" 0 "no unsafe review needed"
+git checkout -q main && git checkout -q -b pr3 && commit Cargo.toml "$(printf '[workspace]\nmembers = []\n\n[workspace.lints.rust]\nunsafe_code = "allow"\n\n[profile.release]\nopt-level = 3')" lints
+publish >/dev/null
+run_gate "a [workspace] change the audit inherits needs a sign-off" 1 "Merging changes: Cargo.toml"
+git checkout -q main && git checkout -q -b pr4 && commit Cargo.toml "$(printf '[workspace]\nmembers = []\n\n[patch.crates-io]\nsyn = { path = "s" }\n\n[profile.release]\nopt-level = 3')" patch
+publish >/dev/null
+run_gate "a [patch] in the root manifest needs a sign-off" 1 "Merging changes: Cargo.toml"
 # A key line with options could make one key read as another.
 fresh
 git checkout -q -b pr
 commit governance/allowed_signers 'author namespaces="x ssh-ed25519 AAAA y,git" ssh-ed25519 BBBB' quoted
 publish >/dev/null
 run_gate "a key line with other options fails" 1 "a key line must be exactly"
+git checkout -q main && git checkout -q -b pr2
+commit governance/allowed_signers 'Author namespaces="git" ssh-ed25519 BBBB' upper
+publish >/dev/null
+run_gate "a key line for a login not in lower case fails" 1 "a key line must be exactly"
 # A long refusal reaches the summary cut short.
 fresh
 git checkout -q -b pr
@@ -707,6 +717,25 @@ AUDIT=skip GATE_SHA="$g" run_gate "the gate changed on the base since this run s
 git push -q origin HEAD:refs/heads/x/refs/heads/main
 GATE_SHA="$(git rev-parse origin/main)" run_gate "a branch whose name ends in refs/heads/main does not confuse the base re-read" 0 "Unsafe review complete"
 
+# ---- the merge result is judged, not the PR head ----------------------------
+
+fresh
+git checkout -q -b pr && commit src.rs "fn main() {}" code
+publish '[]' >/dev/null
+git checkout -q main && touch AUDIT-STALE && git add AUDIT-STALE && git commit -q -m stale-base &&
+  git push -q origin HEAD:main
+git checkout -q pr
+run_gate "the base makes the merge result stale, though the head is fine" 1 "does not match the code"
+fresh
+commit unsafe-inventory.txt "$(printf 'a\nm\nz')" inv && git push -q origin HEAD:main
+git checkout -q -b pr && commit unsafe-inventory.txt "$(printf 'a\nm\nz\nw')" add-w
+publish '[]' >/dev/null
+git checkout -q main && commit unsafe-inventory.txt "$(printf 'w\na\nm\nz')" base-w &&
+  git push -q origin HEAD:main
+git checkout -q pr
+run_gate "a line the base and the PR both add is a second copy in the merge" 1 "Merging changes: unsafe-inventory.txt"
+run_gate "the second copy is an entry of its own" 1 $'w\t#2'
+
 # ---- the inventory is checked against the code ------------------------------
 
 fresh
@@ -790,6 +819,11 @@ rm "$work/fake/merge-tree-fails"
 
 change="$root/tools/ci/unsafe-review-change.py"
 ch() { python3 -I "$change" "$@"; }
+x100="$(printf 'x%.0s' $(seq 100))"
+want="$(printf 'a<TAB>b<U+000D>\n%s\n  %s\n  %s' "${x100:0:40}" "${x100:0:38}" "${x100:0:22}")"
+if [[ "$(printf 'a\tb\r\n%s\n' "$x100" | ch sanitize 40)" == "$want" ]]; then
+  pass "sanitize: tabs shown, long lines cut with the rest indented"
+else bad "sanitize: tabs and long lines (got $(printf 'a\tb\r\n%s\n' "$x100" | ch sanitize 40 | tr '\n\t' '|>'))"; fi
 fresh
 commit unsafe-inventory.txt "$(printf '# header\na\nb\nd')" inv0 && git push -q origin HEAD:main
 b0="$(git rev-parse HEAD)"
