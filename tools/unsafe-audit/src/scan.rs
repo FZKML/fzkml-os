@@ -116,7 +116,224 @@ pub(crate) fn scan_file(
         }
     }
     s.visit_file(&ast);
+    // Doc comments: rustdoc compiles their code blocks as doctests, which
+    // the crate's lints (`forbid(unsafe_code)`) do not reach.
+    let tokens: TokenStream = text
+        .parse()
+        .map_err(|e| format!("{file}: cannot parse: {e}"))?;
+    let tts: Vec<TokenTree> = tokens.into_iter().collect();
+    let mut docs = Vec::new();
+    doc_runs(&tts, &mut docs);
+    for (span, attrs, text) in docs {
+        let bad = match text {
+            None => true,
+            Some(t) => doctest_word(&t).is_some(),
+        };
+        if bad {
+            s.push("forbidden:doctest", span, attrs);
+        }
+    }
     Ok(s.sites)
+}
+
+/// Words that can make a doctest unsafe or read in code the scan never
+/// sees. Only checked inside the doc text rustdoc compiles.
+const DOCTEST_WORDS: &[&str] = &[
+    "unsafe",
+    "extern",
+    "asm",
+    "global_asm",
+    "naked_asm",
+    "no_mangle",
+    "export_name",
+    "link_section",
+    "naked",
+    "include",
+    "include_str",
+    "include_bytes",
+    "path",
+];
+
+/// The doc text of every run of attributes in TTS (rustdoc joins the doc
+/// attributes of one item): the span of its first attribute, its tokens, and
+/// the text, or `None` when a `doc` value is not a string literal
+/// (`#[doc = include_str!(..)]` reads a file the scan never sees).
+fn doc_runs(tts: &[TokenTree], out: &mut Vec<(Span, TokenStream, Option<String>)>) {
+    let mut run: Option<(Span, TokenStream, Option<String>)> = None;
+    let mut i = 0;
+    while i < tts.len() {
+        let attr_at = if matches!(&tts[i], TokenTree::Punct(p) if p.as_char() == '#') {
+            let j = if matches!(tts.get(i + 1), Some(TokenTree::Punct(p)) if p.as_char() == '!') {
+                i + 2
+            } else {
+                i + 1
+            };
+            match tts.get(j) {
+                Some(TokenTree::Group(g)) if g.delimiter() == proc_macro2::Delimiter::Bracket => {
+                    Some((j, g.stream()))
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
+        match attr_at {
+            Some((j, attr)) => {
+                let (span, mut tokens, mut text) = run
+                    .take()
+                    .unwrap_or_else(|| (tts[i].span(), TokenStream::new(), Some(String::new())));
+                tokens.extend(tts[i..=j].iter().cloned());
+                let attr_tts: Vec<TokenTree> = attr.into_iter().collect();
+                doc_values(&attr_tts, &mut text);
+                run = Some((span, tokens, text));
+                i = j + 1;
+            }
+            None => {
+                if let Some(r) = run.take() {
+                    out.push(r);
+                }
+                if let TokenTree::Group(g) = &tts[i] {
+                    let inner: Vec<TokenTree> = g.stream().into_iter().collect();
+                    doc_runs(&inner, out);
+                }
+                i += 1;
+            }
+        }
+    }
+    if let Some(r) = run {
+        out.push(r);
+    }
+}
+
+/// Appends every `doc = VALUE` in an attribute (also inside `cfg_attr`) to
+/// TEXT; a value that is not a string literal makes TEXT `None`.
+fn doc_values(tts: &[TokenTree], text: &mut Option<String>) {
+    for (i, t) in tts.iter().enumerate() {
+        match t {
+            TokenTree::Ident(id)
+                if ident_name(id) == "doc"
+                    && matches!(tts.get(i + 1), Some(TokenTree::Punct(p)) if p.as_char() == '=') =>
+            {
+                let value = match tts.get(i + 2) {
+                    Some(TokenTree::Literal(l)) => {
+                        syn::parse2::<syn::LitStr>(TokenTree::Literal(l.clone()).into())
+                            .ok()
+                            .map(|s| s.value())
+                    }
+                    _ => None,
+                };
+                match (value, text.as_mut()) {
+                    (Some(v), Some(t)) => {
+                        t.push_str(&v);
+                        t.push('\n');
+                    }
+                    _ => *text = None,
+                }
+            }
+            TokenTree::Group(g) => {
+                let inner: Vec<TokenTree> = g.stream().into_iter().collect();
+                doc_values(&inner, text);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A word of `DOCTEST_WORDS` in the doc text rustdoc compiles: fenced code
+/// blocks whose info string is Rust (empty, `rust`, `ignore`, `no_run`, ...;
+/// a block with only other words, such as `text`, is not compiled), and
+/// indented code blocks, here any line indented four columns more than the
+/// text after a blank line or another such line. Block quote markers are
+/// dropped first. Errs on the strict side.
+fn doctest_word(text: &str) -> Option<String> {
+    let width = |s: &str| -> usize {
+        s.chars()
+            .take_while(|c| c.is_whitespace())
+            .map(|c| if c == '\t' { 4 } else { 1 })
+            .sum()
+    };
+    let lines: Vec<String> = text
+        .split('\n')
+        .map(|l| {
+            let mut l = l.to_string();
+            while l.trim_start().starts_with('>') {
+                l = l.trim_start()[1..].to_string();
+            }
+            l
+        })
+        .collect();
+    let base = lines
+        .iter()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| width(l))
+        .min()
+        .unwrap_or(0);
+    let word = |line: &str| {
+        line.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .find(|w| DOCTEST_WORDS.contains(w))
+            .map(str::to_string)
+    };
+    let mut fence: Option<(char, usize, bool)> = None;
+    let mut prev_blank = true;
+    let mut prev_code = false;
+    for line in &lines {
+        let t = line.trim_start();
+        if let Some((c, n, rust)) = fence {
+            let run = t.chars().take_while(|&x| x == c).count();
+            if run >= n && t[run * c.len_utf8()..].trim().is_empty() {
+                fence = None;
+            } else if rust && let Some(w) = word(line) {
+                return Some(w);
+            }
+            prev_blank = false;
+            prev_code = false;
+            continue;
+        }
+        if let Some(c @ ('`' | '~')) = t.chars().next() {
+            let run = t.chars().take_while(|&x| x == c).count();
+            let info = &t[run..];
+            if run >= 3 && !(c == '`' && info.contains('`')) {
+                fence = Some((c, run, rust_info(info)));
+                prev_blank = false;
+                prev_code = false;
+                continue;
+            }
+        }
+        let blank = t.is_empty();
+        let code = !blank && width(line) >= base + 4 && (prev_blank || prev_code);
+        if code && let Some(w) = word(line) {
+            return Some(w);
+        }
+        prev_code = code || (prev_code && blank);
+        prev_blank = blank;
+    }
+    None
+}
+
+/// Whether rustdoc compiles a fenced block with this info string: it does
+/// unless the string names only words rustdoc does not know (`text`, `sh`).
+fn rust_info(info: &str) -> bool {
+    let words: Vec<String> = info
+        .split(|c: char| c == ',' || c == '{' || c == '}' || c.is_whitespace())
+        .filter(|w| !w.is_empty())
+        .map(|w| w.trim_start_matches('.').to_ascii_lowercase())
+        .collect();
+    let rustdoc = |w: &str| {
+        matches!(
+            w,
+            "rust"
+                | "ignore"
+                | "should_panic"
+                | "no_run"
+                | "compile_fail"
+                | "test_harness"
+                | "standalone_crate"
+                | "allow_fail"
+        ) || w.starts_with("edition")
+            || w.starts_with("ignore-")
+            || (w.starts_with('e') && w.len() > 1 && w[1..].chars().all(|c| c.is_ascii_digit()))
+    };
+    words.is_empty() || words.iter().any(|w| rustdoc(w))
 }
 
 /// Every out-of-line `mod NAME;` in a file, with the files rustc would load
@@ -468,6 +685,7 @@ pub(crate) const FORBIDDEN_KINDS: &[&str] = &[
     "forbidden:static-value",
     "forbidden:unsafe-in-macro-rules",
     "forbidden:asm-file-directive",
+    "forbidden:doctest",
 ];
 
 /// Macros that read a file or the build environment into the code. Inside a
@@ -794,12 +1012,9 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
         };
         self.named(name, |s| {
             if i.unsafety.is_some() {
-                // Digest only the header: method bodies are covered by their own sites.
-                let generics = &i.generics;
-                let trait_path = i.trait_.as_ref().map(|(_, p, _)| p);
-                let self_ty = &i.self_ty;
-                let header = quote::quote! { impl #generics #trait_path for #self_ty };
-                s.push("unsafe-impl", i.span_start(), header);
+                // The whole impl: its where clause and its safe items are
+                // what the unsafe contract is about.
+                s.push("unsafe-impl", i.span_start(), i.to_token_stream());
             }
             visit::visit_item_impl(s, i);
         });
@@ -1028,6 +1243,23 @@ mod tests {
             .into_iter()
             .map(|s| (s.item, s.kind))
             .collect()
+    }
+
+    #[test]
+    fn an_unsafe_impl_digest_covers_its_where_clause_and_safe_items() {
+        let digest = |src: &str| {
+            scan_t(src)
+                .unwrap()
+                .into_iter()
+                .find(|s| s.kind == "unsafe-impl")
+                .unwrap()
+                .digest
+        };
+        let base = digest("unsafe impl<T> Sync for S<T> where T: Send {}");
+        assert_ne!(base, digest("unsafe impl<T> Sync for S<T> {}"));
+        let a = digest("unsafe impl F for B { fn frame(&mut self) -> usize { 4096 } }");
+        let b = digest("unsafe impl F for B { fn frame(&mut self) -> usize { 0xb8000 } }");
+        assert_ne!(a, b);
     }
 
     #[test]
@@ -1327,6 +1559,31 @@ mod tests {
                 "forbidden:asm-file-directive",
             ),
             // Names an inner binding does not cover.
+            // Doc code blocks are compiled as doctests, outside every lint.
+            (
+                "/// ```\n/// let r = unsafe { core::ptr::read_volatile(&0u8) };\n/// ```\nfn f() {}",
+                "forbidden:doctest",
+            ),
+            (
+                "//! Example:\n//!\n//!     unsafe { core::arch::asm!(\"hlt\") }\nfn f() {}",
+                "forbidden:doctest",
+            ),
+            (
+                "/// ```no_run,edition2021\n/// extern \"C\" { fn g(); }\n/// ```\nfn f() {}",
+                "forbidden:doctest",
+            ),
+            (
+                "/// > ```\n/// > unsafe { x() }\n/// > ```\nfn f() {}",
+                "forbidden:doctest",
+            ),
+            (
+                "#![doc = include_str!(\"../NOTES.md\")]",
+                "forbidden:doctest",
+            ),
+            (
+                "#[cfg_attr(all(), doc = concat!(\"x\"))] fn f() {}",
+                "forbidden:doctest",
+            ),
             (
                 "macro_rules! p { () => { unsafe { 0u8.cpu_park() } } }",
                 "forbidden:unsafe-in-macro-rules",
@@ -1569,6 +1826,9 @@ mod tests {
             "#[unsafe(export_name = \"v\")] static V: &'static str = \"1\";",
             "static NAMED: [u8; N] = CODE;",
             "macro_rules! safe { () => { hlt() } }",
+            "/// This is `unsafe` code; see the path below.\n///\n/// ```text\n/// unsafe extern path\n/// ```\nfn f() {}",
+            "//! 1. first\n//!    unsafe-looking prose in a list item\nfn f() {}",
+            "/// ```\n/// let x = 1;\n/// ```\nfn f() {}",
             "macro_rules! park { () => { $crate::cpu::park() } }",
             "macro_rules! p { () => { let x = hlt(); x.f() } }",
             "fn f() { unsafe { core::arch::asm!(\"call {f}\", \"lea rax, [rip + {s}]\", f = sym g, s = sym h) } }",
