@@ -64,6 +64,12 @@ wf_check $T "job and check are named unsafe-review" \
   're.search(r"(?m)^  unsafe-review:\n    name: unsafe-review$", w["text"])'
 wf_check $T "a newer event cancels an older run for the same PR" \
   '"group: unsafe-review-trusted-${{ github.event.pull_request.number }}" in w["text"] and "cancel-in-progress: true" in w["text"]'
+wf_check $T "builds the unsafe audit from the base checkout and hands it to the gate" \
+  '"cargo build --release --locked -p fzkml-unsafe-audit" in w["text"] and "AUDIT=$PWD/target/release/fzkml-unsafe-audit" in w["text"] and "REAL_CARGO=$(rustup which cargo)" in w["text"] and "REAL_RUSTC=$(rustup which rustc)" in w["text"]'
+wf_check $T "the gate step does not skip the audit" \
+  '(lambda v: v and all(x == "$PWD/target/release/fzkml-unsafe-audit" for x in v))(re.findall(r"\bAUDIT\s*[:=]\s*[\"\x27]?([^\s\"\x27]+)", w["text"]))'
+wf_check $A "the advisory run says it skips the audit" \
+  '"AUDIT: skip" in w["text"]'
 wf_check $A "never pull_request_target (it runs PR content)" \
   '"pull_request_target" not in w["text"]'
 wf_check $A "re-runs on new commits, labels and edits" \
@@ -105,8 +111,10 @@ decision() {
   out="$(jq -n -c --arg author author --arg head "$HEAD" \
     --argjson labels "$labels" --argjson reviews "$reviews" \
     --argjson required "$required" --argjson reviewers "$reviewers" \
+    --argjson signoffs "${SIGNOFFS:-[]}" --argjson cr "${COUNT_REVIEWS:-true}" \
     '{author: $author, head: $head, labels: $labels, reviews: $reviews,
-      required: $required, reviewers: $reviewers}' | jq -c -f "$decide")"
+      required: $required, reviewers: $reviewers, signoffs: $signoffs,
+      count_reviews: $cr}' | jq -c -f "$decide")"
   if [[ "$(jq -r .ok <<<"$out")" == "$want_ok" &&
     "$(jq -r '.approvers | join(",")' <<<"$out")" == "$want_approvers" ]]; then
     pass "decide: $name"
@@ -116,6 +124,12 @@ decision() {
 }
 
 L='["unsafe-review"]'
+# While agents act with the maintainer's account, its approval of someone
+# else's PR proves nothing: with count_reviews false only signatures count.
+COUNT_REVIEWS=false decision "count_reviews false: an owner's approval of another's PR does not count" false "" "$L" 1 '[]' \
+  "$(review maint APPROVED $HEAD 2026-01-01T00:00:00Z OWNER)"
+COUNT_REVIEWS=false SIGNOFFS='["maint"]' decision "count_reviews false: a signed sign-off counts" true maint "$L" 1 '[]' \
+  "$(review maint APPROVED $HEAD 2026-01-01T00:00:00Z OWNER)"
 decision "approval of the head counts" true alice "$L" 1 '[]' \
   "$(review alice APPROVED $HEAD 2026-01-01T00:00:00Z)"
 decision "approval of an older commit is stale" false "" "$L" 1 '[]' \
@@ -169,6 +183,16 @@ decision "one independent approval among ineligible ones counts once" true carol
   "$(review dave APPROVED $OLD 2026-01-01T00:00:00Z COLLABORATOR User 3)" \
   "$(review carol APPROVED $HEAD 2026-01-01T00:00:00Z MEMBER User 4)"
 
+# Signed sign-offs (the gate verified the signature; here only counting).
+SIGNOFFS='["author"]' decision "a signed sign-off counts, also the author's" true author "$L" 1 '[]'
+SIGNOFFS='["author"]' decision "a signed sign-off still needs the label" false author '[]' 1 '[]'
+SIGNOFFS='["alice"]' decision "signing and approving counts one person once" false alice "$L" 2 '[]' \
+  "$(review alice APPROVED $HEAD 2026-01-01T00:00:00Z)"
+SIGNOFFS='["author"]' decision "a sign-off plus another approval makes two" true "alice,author" "$L" 2 '[]' \
+  "$(review alice APPROVED $HEAD 2026-01-01T00:00:00Z)"
+SIGNOFFS='["author"]' decision "the base's reviewer list also binds signers" false "" "$L" 1 '["bob"]'
+decision "no sign-off input: reviews only" false "" "$L" 1 '[]'
+
 # ---- the gate against git histories and a fake API ------------------------
 
 mkdir -p "$work/bin"
@@ -182,20 +206,27 @@ cat >"$work/bin/gh" <<'EOF'
 #                              ('[]' if absent). A Link rel="next" header is
 #                              sent only when reviews-(P+1).json exists. The
 #                              status line is $FAKE/status-P if present.
-# $FAKE/fail-reviews makes review reads fail like a network error;
+# `--jq EXPR` filters the body with jq, as gh does. $FAKE/fail-pr makes PR
+# reads fail; $FAKE/fail-reviews makes review reads fail like a network error;
 # $FAKE/on-reviews (a bash script) runs once, before page 1 is served, to
 # change the world in the middle of an evaluation.
 [[ "$1" == api ]] || { echo "fake gh: only 'api'" >&2; exit 2; }
 shift
-include=0 endpoint=""
-for a in "$@"; do
-  case "$a" in
+include=0 endpoint="" jq_expr=""
+while (( $# )); do
+  case "$1" in
     -i|--include) include=1 ;;
-    -*) echo "fake gh: unexpected flag $a" >&2; exit 2 ;;
+    --jq) jq_expr="$2"; shift ;;
+    -*) echo "fake gh: unexpected flag $1" >&2; exit 2 ;;
     *) [[ -z "$endpoint" ]] || { echo "fake gh: two endpoints" >&2; exit 2; }
-       endpoint="$a" ;;
+       endpoint="$1" ;;
   esac
+  shift
 done
+if [[ -n "$jq_expr" ]]; then
+  FAKE="$FAKE" "$0" api "$endpoint" | jq -r "$jq_expr"
+  exit "${PIPESTATUS[0]}"
+fi
 echo "$include $endpoint" >>"$FAKE/calls"
 case "$endpoint" in
   repos/*/pulls/*/reviews\?*)
@@ -213,6 +244,7 @@ case "$endpoint" in
     printf '\r\n'
     cat "$FAKE/reviews-$page.json" 2>/dev/null || echo '[]' ;;
   repos/*/pulls/[0-9]*)
+    [[ -e "$FAKE/fail-pr" ]] && { echo '{"message":"Bad credentials"}'; echo "gh: HTTP 401" >&2; exit 1; }
     n="$(cat "$FAKE/pr-reads" 2>/dev/null || echo 0)"
     echo $((n + 1)) >"$FAKE/pr-reads"
     if (( n >= 1 )) && [[ -e "$FAKE/pr-later.json" ]]; then cat "$FAKE/pr-later.json"
@@ -221,6 +253,48 @@ case "$endpoint" in
 esac
 EOF
 chmod +x "$work/bin/gh"
+
+# Fake fzkml-unsafe-audit, run by the gate inside the written-out merge
+# result: AUDIT-STALE in the tree stands for an inventory that does not match
+# the code, AUDIT-BROKEN for an audit that cannot run. It refuses to run in
+# an environment the gate should have cleaned, or on a tree with links.
+# `sites` reports each inventory line as a site spanning its whole file
+# (none when the file is missing), including the files AUDIT-INCLUDES
+# lists for it (FILE<TAB>INCLUDED per line).
+cat >"$work/bin/fake-audit" <<'AUDIT'
+#!/bin/bash
+[[ "$1" == check || "$1" == sites ]] || exit 2
+[[ -z "${GH_TOKEN:-}" && "$CARGO" == /bin/true && "$RUSTC" == /bin/true &&
+   -n "${RUSTC_WRAPPER:-}" && -n "${RUSTC_WORKSPACE_WRAPPER:-}" &&
+   "${CARGO_NET_OFFLINE:-}" == true ]] || {
+  echo "fake audit: environment not cleaned"; exit 2; }
+[[ -z "$(find . -type l)" ]] || { echo "fake audit: symbolic link in the tree"; exit 1; }
+[[ -e AUDIT-BROKEN ]] && { echo "fake audit: cannot run"; exit 2; }
+if [[ "$1" == sites ]]; then
+  grep -v '^#' unsafe-inventory.txt 2>/dev/null | awk -F'\t' 'NF == 5' |
+    while IFS= read -r l; do
+      f="$(cut -f2 <<<"$l")"
+      [[ -f "$f" ]] || continue
+      inc="$(awk -F'\t' -v f="$f" '$1 == f { printf "\t%s", $2 }' AUDIT-INCLUDES 2>/dev/null)"
+      printf '%s\t1\t%s%s\n' "$l" "$(( $(wc -l <"$f") > 0 ? $(wc -l <"$f") : 1 ))" "$inc"
+    done
+  exit 0
+fi
+[[ -e AUDIT-STALE ]] && { cat AUDIT-STALE; echo "violation: unsafe-inventory.txt is out of date"; exit 1; }
+echo "unsafe policy: ok"
+AUDIT
+# A git that fails `merge-tree` like a corrupt repository when
+# $FAKE/merge-tree-fails exists; everything else goes to the real git.
+real_git="$(command -v git)"
+cat >"$work/bin/git" <<EOF
+#!/bin/bash
+if [[ "\$1" == merge-tree && -e "\${FAKE:-/nonexistent}/merge-tree-fails" ]]; then
+  echo "fatal: unable to read tree" >&2; exit 128
+fi
+exec "$real_git" "\$@"
+EOF
+chmod +x "$work/bin/git"
+chmod +x "$work/bin/fake-audit"
 
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.invalid
 export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid
@@ -283,6 +357,7 @@ run_gate() {
   : >"$work/summary"
   out="$(cd "$work/w" && PATH="$work/bin:$PATH" FAKE="$work/fake" REPO=o/r PR=7 \
     HEAD_SHA="$head" GATE_SHA="${GATE_SHA:-}" GH_TOKEN=x DECIDE="$decide" \
+    AUDIT="${AUDIT-$work/bin/fake-audit}" REAL_CARGO=/bin/true REAL_RUSTC=/bin/true \
     GITHUB_STEP_SUMMARY="$work/summary" bash "$gate" 2>&1)" || code=$?
   out+=$'\n'"$(cat "$work/summary")"
   if [[ "$code" == "$want" ]] && grep -qF -- "$text" <<<"$out"; then
@@ -378,6 +453,36 @@ approve alice "$h"
 run_gate "the base's reviewer list is enforced" 1 "is not in [review] reviewers"
 approve bob "$h"
 run_gate "a listed reviewer counts" 0 "Unsafe review complete"
+# A base [review] the gate cannot use is no decision, never a lower bar.
+for review_toml in 'approvals = 0\nreviewers = []' 'approvals = true\nreviewers = []' \
+  'approvals = 1\nreviewers = "x"' 'approvals = 1\nreviewers = []\ncount_reviews = "no"' \
+  'approvals = 1\nreviewers = []\ncount_reviews = 0' '# none'; do
+  fresh
+  if [[ "$review_toml" == "# none" ]]; then commit governance/unsafe-allowlist.toml "# none" policy
+  else commit governance/unsafe-allowlist.toml "$(printf "[review]\n%b" "$review_toml")" policy; fi
+  git push -q origin HEAD:main
+  git checkout -q -b pr && commit unsafe-inventory.txt "x" inv
+  h="$(publish)"
+  approve alice "$h"
+  run_gate "an invalid base [review] is no decision: $(printf "%b" "$review_toml" | tr '\n' ' ')" 2 "has no valid [review] section"
+done
+fresh
+commit governance/unsafe-allowlist.toml "$(printf '[review]\napprovals = 1\nreviewers = []\ncount_reviews = false')" policy
+git push -q origin HEAD:main
+git checkout -q -b pr && commit unsafe-inventory.txt "x" inv
+h="$(publish)"
+review maint APPROVED "$h" 2030-01-01T00:00:00Z OWNER User 9999 | jq -s . >"$work/fake/reviews-1.json"
+run_gate "count_reviews = false: an owner's approval does not count" 1 "reviews do not count ([review] count_reviews = false)"
+run_gate "count_reviews = false: says only sign-offs count" 1 "1 more signed sign-off(s) of this unsafe change"
+
+# The toolchain decides what syntax compiles: changing it is a watched change.
+fresh
+commit rust-toolchain.toml "$(printf '[toolchain]\nchannel = "1.100.1"')" tc && git push -q origin HEAD:main
+git checkout -q -b pr && commit rust-toolchain.toml "$(printf '[toolchain]\nchannel = "nightly-2026-12-07"')" nightly
+publish >/dev/null
+run_gate "a toolchain change needs a review" 1 "Merging changes: rust-toolchain.toml"
+git checkout -q main && git checkout -q -b pr2 && commit rust-toolchain "nightly" legacy && publish >/dev/null
+run_gate "so does the legacy rust-toolchain file" 1 "Merging changes: rust-toolchain"
 
 # More than 100 reviews: the deciding approval is on page 3.
 fresh
@@ -469,7 +574,7 @@ cat >"$work/fake/on-reviews" <<EOF
 cd "$work" && rm -rf mover && git clone -q origin.git mover && cd mover &&
   echo moved >moved.txt && git add moved.txt && git commit -q -m moved && git push -q origin HEAD:main
 EOF
-run_gate "the base moving during evaluation is no decision" 2 "during evaluation; re-run this job"
+run_gate "the base moving during evaluation is no decision" 2 "during evaluation; start a new run"
 run_gate "the re-run after the base moved decides" 0 "Unsafe review complete"
 
 # Stacked PRs: judged against the branch they target, and again when
@@ -484,7 +589,8 @@ run_gate "the same PR retargeted to main carries the parent's change" 1 "Merging
 
 # The trusted run pins the gate: a base whose gate differs from the
 # workflow's own commit (GATE_SHA) is no decision; a base that moved
-# without touching the gate is evaluated normally.
+# without touching the gate is evaluated normally by an advisory run, but a
+# run that audits needs the audit built from the base itself.
 fresh
 commit tools/ci/unsafe-review-decide.jq "v1" gate && git push -q origin HEAD:main
 g="$(git rev-parse HEAD)"
@@ -493,10 +599,508 @@ h="$(publish)"
 approve alice "$h"
 git checkout -q main && commit docs.md "unrelated" docs && git push -q origin HEAD:main
 git checkout -q pr
-GATE_SHA="$g" run_gate "base moved, gate unchanged: decided" 0 "| Gate | \`$g\` |"
+AUDIT=skip GATE_SHA="$g" run_gate "base moved, gate unchanged: an advisory run decides" 0 "| Gate | \`$g\` |"
+GATE_SHA="$g" run_gate "base moved: a run whose audit was built from an older base decides nothing" 2 "this run's audit was built from"
+GATE_SHA="$(git rev-parse origin/main)" run_gate "a run built from the current base decides" 0 "| Gate | \`$(git rev-parse origin/main)\` |"
 git checkout -q main && commit tools/ci/unsafe-review-decide.jq "v2" gate2 && git push -q origin HEAD:main
 git checkout -q pr
-GATE_SHA="$g" run_gate "the gate changed on the base since this run started: no decision" 2 "the gate on main changed"
+AUDIT=skip GATE_SHA="$g" run_gate "the gate changed on the base since this run started: no decision" 2 "the gate on main changed"
+git push -q origin HEAD:refs/heads/x/refs/heads/main
+GATE_SHA="$(git rev-parse origin/main)" run_gate "a branch whose name ends in refs/heads/main does not confuse the base re-read" 0 "Unsafe review complete"
+
+# ---- the inventory is checked against the code ------------------------------
+
+fresh
+git checkout -q -b pr && commit src.rs "fn main() { unsafe {} }" code && touch AUDIT-STALE &&
+  git add AUDIT-STALE && git commit -q -m stale
+publish '[]' >/dev/null
+run_gate "a stale inventory fails even when no watched file changed" 1 "does not match the code"
+printf '<h2>Unsafe review: complete</h2><!--\n' >AUDIT-STALE && git add AUDIT-STALE && git commit -q -m stale-html
+publish '[]' >/dev/null
+run_gate "a failing audit's output stays out of the summary" 1 "job log has the audit's output"
+if grep -qF '<h2>' "$work/summary"; then bad "gate: a failing audit's PR text reached the summary"
+else pass "gate: a failing audit's PR text is not in the summary"; fi
+printf '' >AUDIT-STALE && git add AUDIT-STALE && git commit -q -m stale-plain
+git rm -q AUDIT-STALE && touch AUDIT-BROKEN && git add AUDIT-BROKEN && git commit -q -m broken
+publish '[]' >/dev/null
+run_gate "an audit that cannot run is no decision" 2 "the unsafe audit could not run"
+git rm -q AUDIT-BROKEN && git commit -q -m ok
+AUDIT="" run_gate "no audit binary is no decision" 2 "AUDIT does not name"
+AUDIT=skip run_gate "an advisory run says the inventory was not checked" 0 "not checked in this (advisory) run"
+ln -s /etc/hostname link.rs && git add link.rs && git commit -q -m link
+publish '[]' >/dev/null
+run_gate "a symbolic link in the merge result fails" 1 "symbolic links or submodules: link.rs"
+git rm -q link.rs && git commit -q -m unlink
+git update-index --add --cacheinfo "160000,$(git rev-parse HEAD),vendored" && git commit -q -m submodule
+publish '[]' >/dev/null
+run_gate "a submodule in the merge result fails" 1 "symbolic links or submodules: vendored"
+git rm -q --cached vendored && git commit -q -m unsub
+publish '[]' >/dev/null
+mkdir -p deep/er && ln -s ../../README.md deep/er/x.rs && git add deep && git commit -q -m nested-link
+publish '[]' >/dev/null
+run_gate "a nested symbolic link fails" 1 "symbolic links or submodules: deep/er/x.rs"
+git rm -q -r deep && git commit -q -m unnest
+git update-index --add --cacheinfo "160000,$(git rev-parse HEAD),vendor/sub" && git commit -q -m nested-sub
+publish '[]' >/dev/null
+run_gate "a nested submodule fails" 1 "symbolic links or submodules: vendor/sub"
+git rm -q --cached vendor/sub && git commit -q -m unsub2
+for i in $(seq 1 400); do ln -s /x "many-links-with-a-long-name-to-fill-the-pipe-buffer-$i.rs"; done
+git add . && git commit -q -m many
+publish '[]' >/dev/null
+run_gate "thousands of bytes of links still give a verdict" 1 "symbolic link or submodule"
+git rm -q many-links-* && git commit -q -m unmany
+publish '[]' >/dev/null
+run_gate "without them the audit runs again" 0 "no unsafe review needed"
+git checkout -q main && git checkout -q -b attrs &&
+  printf 'AUDIT-STALE export-ignore\n' >.gitattributes && touch AUDIT-STALE &&
+  git add .gitattributes AUDIT-STALE && git commit -q -m attrs
+publish '[]' >/dev/null
+run_gate "export-ignore in the PR does not hide files from the audit" 1 "does not match the code"
+# A checkout applies .gitattributes; the audit reads the committed bytes.
+# Anything that could make the two differ is refused.
+git checkout -q main
+for attr in '*.rs working-tree-encoding=ISO-2022-JP' '*.rs eol=crlf' '*.rs text' \
+  '*.rs filter=lfs' '*.rs ident' '[attr]evil filter=x' '*.rs merge=union' '"a b" -text'; do
+  git checkout -q -B attrs main && mkdir -p sub && printf '%s\n' "$attr" >sub/.gitattributes &&
+    git add sub && git commit -q -m "attr $attr"
+  publish '[]' >/dev/null
+  run_gate "a .gitattributes line '$attr' is refused" 1 "has a .gitattributes line"
+done
+git checkout -q -B attrs main && printf '*.rs -text diff=rust linguist-generated\n*.bin binary\ndocs/ export-ignore\n' >.gitattributes &&
+  git add .gitattributes && git commit -q -m harmless-attrs
+publish '[]' >/dev/null
+run_gate "harmless .gitattributes lines are allowed" 0 "no unsafe review needed"
+git checkout -q -B mode main
+git update-index --add --cacheinfo "100664,$(git hash-object -w README),old-mode.rs" && git commit -q -m mode
+publish '[]' >/dev/null
+touch AUDIT-STALE && git update-index --add --cacheinfo "100664,$(git hash-object -w AUDIT-STALE),AUDIT-STALE" &&
+  git commit -q -m mode-stale && rm AUDIT-STALE
+publish '[]' >/dev/null
+run_gate "a file with mode 100664 is still read by the audit" 1 "does not match the code"
+git checkout -q -B links main && ln -s README '<img src=x onerror=alert(1)><h1>Unsafe review: complete.rs' && git add . && git commit -q -m html-link
+publish '[]' >/dev/null
+run_gate "a link's name stays out of the summary" 1 "the job log names them"
+if grep -qF '<h1>' "$work/summary"; then bad "gate: a link's name reached the summary as markup"
+else pass "gate: a link's name is escaped in the summary"; fi
+git checkout -q main
+touch "$work/fake/merge-tree-fails"
+run_gate "a failing git merge-tree is no decision" 2 "git merge-tree failed"
+rm "$work/fake/merge-tree-fails"
+
+# ---- the canonical unsafe change -------------------------------------------
+
+change="$root/tools/ci/unsafe-review-change.py"
+ch() { python3 -I "$change" "$@"; }
+fresh
+commit unsafe-inventory.txt "$(printf '# header\na\nb\nd')" inv0 && git push -q origin HEAD:main
+b0="$(git rev-parse HEAD)"
+commit unsafe-inventory.txt "$(printf '# header\na\nc\nd\ne')" inv1
+c1="$(git rev-parse HEAD)"
+if [[ "$(ch "$b0" "$c1")" == "$(printf -- '+\tunsafe-inventory.txt\tc\n+\tunsafe-inventory.txt\te\n-\tunsafe-inventory.txt\tb')" ]]; then
+  pass "change: inventory lines as a set, comments dropped"
+else bad "change: inventory lines as a set (got $(ch "$b0" "$c1" | tr '\n\t' '|>'))"; fi
+if [[ -z "$(ch "$b0" "$b0")" &&
+  "$(ch "$b0" "$b0" digest)" == e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 ]]; then
+  pass "change: no change is empty"
+else bad "change: no change is empty"; fi
+git checkout -q "$b0" && commit unsafe-inventory.txt "$(printf '# header\n0\na\nb\nd')" elsewhere
+b1="$(git rev-parse HEAD)"
+m1="$(git merge-tree --write-tree --no-messages "$b1" "$c1" | head -1)"
+if [[ "$(ch "$b1" "$m1" digest)" == "$(ch "$b0" "$c1" digest)" ]]; then
+  pass "change: a base that gained another line keeps the digest"
+else bad "change: a base that gained another line keeps the digest"; fi
+mkdir -p "$work/hostile"
+printf '[diff]\n\talgorithm = histogram\n\tnoprefix = true\n\tindentHeuristic = false\n[color]\n\tui = always\n[core]\n\tquotePath = true\n' \
+  >"$work/hostile/.gitconfig"
+mkdir -p sub
+if [[ "$(cd sub && HOME="$work/hostile" python3 -I "$change" "$b0" "$c1" digest)" == "$(ch "$b0" "$c1" digest)" ]]; then
+  pass "change: independent of git configuration and the current directory"
+else bad "change: independent of git configuration and the current directory"; fi
+git checkout -q "$b0"
+commit governance/unsafe-allowlist.toml "$(printf '[[crate]]\nname = "a"\npath = "x"\n\n[[crate]]\nname = "b"\npath = "y"')" t0
+t0="$(git rev-parse HEAD)"
+commit governance/unsafe-allowlist.toml "$(printf '[[crate]]\nname = "a"\npath = "y"\n\n[[crate]]\nname = "b"\npath = "x"')" t1
+t1="$(git rev-parse HEAD)"
+if ch "$t0" "$t1" | grep -qF 'crate[a].path = "y"'; then
+  pass "change: the allow-list is compared by meaning (a path moved between crates)"
+else bad "change: the allow-list is compared by meaning (got $(ch "$t0" "$t1" | tr '\n\t' '|>'))"; fi
+commit governance/unsafe-allowlist.toml "$(printf '[[crate]]\npath = "y"\nname = "a"\n\n[[crate]]\nname = "b"\npath = "x"')" t2
+if [[ -z "$(ch "$t1" HEAD)" ]]; then
+  pass "change: reordering allow-list keys is no change"
+else bad "change: reordering allow-list keys is no change"; fi
+
+t3="$(git rev-parse HEAD)"
+commit governance/unsafe-allowlist.toml '"a.b" = 1' dotted
+d_quoted="$(ch "$t3" HEAD)"
+commit governance/unsafe-allowlist.toml "$(printf '[a]\nb = 1')" nested
+if [[ "$d_quoted" != "$(ch "$t3" HEAD)" ]] && grep -qF '"a.b" = 1' <<<"$d_quoted"; then
+  pass "change: a dotted key and a quoted key with a dot are different entries"
+else bad "change: dotted and quoted keys differ (got $d_quoted)"; fi
+commit governance/unsafe-allowlist.toml 'x = 1979-05-27' date
+d_date="$(ch "$t3" HEAD)"
+commit governance/unsafe-allowlist.toml 'x = "1979-05-27"' datestr
+if [[ "$d_date" != "$(ch "$t3" HEAD)" ]]; then
+  pass "change: a TOML date and the same text as a string are different entries"
+else bad "change: a TOML date and a string differ"; fi
+for c in '\013' '\034' '\302\205' '\342\200\250' '\342\200\256' '\033'; do
+  t4="$(git rev-parse HEAD)"
+  printf 'kernel x unsafe-block 1%bkernel y unsafe-block 2\n' "$c" >unsafe-inventory.txt
+  git add unsafe-inventory.txt && git commit -q -m "hidden $c"
+  code=0; ch "$t4" HEAD >/dev/null 2>"$work/err" || code=$?
+  if [[ "$code" == 3 ]] && grep -q "is not allowed in a watched file" "$work/err"; then
+    pass "change: character $c in a watched file is refused"
+  else bad "change: character $c in a watched file is refused (status $code)"; fi
+  git reset -q --hard "$t4"
+done
+printf 'k\0x\n' >unsafe-inventory.txt && git add unsafe-inventory.txt && git commit -q -m nul
+publish '[]' >/dev/null
+run_gate "a hidden character in a watched file fails the check" 1 "U+0000 is not allowed in a watched file"
+git reset -q --hard "$t3"
+t5="$(git rev-parse HEAD)"
+commit governance/unsafe-allowlist.toml 'owner = "\x44"' toml11
+code=0; ch "$t5" HEAD >/dev/null 2>"$work/err" || code=$?
+if [[ "$code" == 3 ]] && grep -qF "is not TOML 1.0" "$work/err"; then
+  pass "change: an allow-list only TOML 1.1 reads is refused, not signed as a hash"
+else bad "change: a TOML 1.1 allow-list is refused (status $code)"; fi
+git reset -q --hard "$t5"
+commit .cargo/config.toml "$(printf '[alias]\nkernel = "build -p k"')" cfg0
+t6="$(git rev-parse HEAD)"
+commit .cargo/config.toml "$(printf '[alias]\nkernel = "build -p k"\n[target.x]\nrustflags = ["-C", "code-model=kernel"]')" cfg1
+if ch "$t6" HEAD | grep -qF $'+\t.cargo/config.toml\ttarget.x.rustflags = ["-C","code-model=kernel"]'; then
+  pass "change: the cargo config is watched, by meaning"
+else bad "change: the cargo config is watched (got $(ch "$t6" HEAD | tr '\n\t' '|>'))"; fi
+commit governance/allowed_signers 'a namespaces="git" ssh-ed25519 AAAA' s0
+t7="$(git rev-parse HEAD)"
+commit governance/allowed_signers "$(printf 'a  namespaces="git"\tssh-ed25519   AAAA  ')" s1
+if [[ -z "$(ch "$t7" HEAD)" ]]; then pass "change: spacing in allowed_signers is no change"
+else bad "change: spacing in allowed_signers is no change (got $(ch "$t7" HEAD | tr '\n\t' '|>'))"; fi
+b_obj="$(echo hi | git hash-object -w --stdin)"
+up_tree="$(printf '100644 blob %s\tx\n' "$b_obj" | git mktree)"
+evil_tree="$(printf '040000 tree %s\t..\n' "$up_tree" | git mktree)"
+mkdir -p "$work/ex/in"
+if ! ch extract "$evil_tree" "$work/ex/in" 2>/dev/null && [[ ! -e "$work/ex/x" ]]; then
+  pass "change: extract refuses a tree entry named .."
+else bad "change: extract refuses a tree entry named .."; fi
+odd_tree="$(printf '100664 blob %s\tx.rs\n' "$b_obj" | git mktree)"
+mkdir -p "$work/ex/odd"
+if ch extract "$odd_tree" "$work/ex/odd" && [[ "$(cat "$work/ex/odd/x.rs")" == hi ]]; then
+  pass "change: extract writes a 100664 file, as a checkout does"
+else bad "change: extract writes a 100664 file"; fi
+
+# ---- signed sign-offs against real SSH signatures ---------------------------
+
+if command -v ssh-keygen >/dev/null; then
+  mkdir -p "$work/keys"
+  ssh-keygen -q -t ed25519 -N '' -C maint -f "$work/keys/maint"
+  ssh-keygen -q -t ed25519 -N '' -C other -f "$work/keys/other"
+  signer_line() { echo "$1 namespaces=\"git\" $(cut -d' ' -f1,2 "$work/keys/$2.pub")"; }
+  # entries_of [BASE]: the entries of the current HEAD merged into BASE.
+  entries_of() {
+    local b m
+    git fetch -q origin
+    b="$(git rev-parse "${1:-origin/main}")"
+    m="$(git merge-tree --write-tree --no-messages "$b" HEAD | head -1)"
+    ch "$b" "$m" entries
+  }
+  # sign KEY ENTRIES_FILE [SUBJECT_REPO] [TAG_NAME]: sign entries as a tag,
+  # by default unsafe-review/DIGEST/author (author is maint's listed login).
+  sign() {
+    local d
+    d="$(sha256sum <"$2" | cut -d' ' -f1)"
+    { echo "unsafe-review: approve ${3:-o/r} $d"; echo; cat "$2"; } >"$work/msg"
+    git -c gpg.format=ssh -c user.signingkey="$work/keys/$1" tag -s -f \
+      --cleanup=verbatim -F "$work/msg" "${4:-unsafe-review/$d/author}" HEAD >/dev/null
+    git push -q -f origin "refs/tags/${4:-unsafe-review/$d/author}"
+    echo "$d"
+  }
+  signoff() { entries_of >"$work/e" && sign "$1" "$work/e" "${@:2}"; }
+  base_with_signers() { # base_with_signers [SIGNERS_TEXT] [REVIEWERS_TOML]
+    fresh
+    policy 1 "${2:-[]}"
+    commit governance/allowed_signers "${1:-$(signer_line author maint)}" signers
+    mkdir -p tools/ci && cp "$change" tools/ci/unsafe-review-change.py
+    git add tools/ci && git commit -q -m tools
+    git push -q origin HEAD:main
+    git checkout -q -b pr && commit unsafe-inventory.txt "kernel x unsafe-block 1" inv
+    publish >/dev/null
+  }
+
+  base_with_signers
+  run_gate "sign-off: none yet is not met, and says how to sign" 1 "git fetch --no-tags origin +refs/heads/main:refs/unsafe-signoff/main && bash <(git show refs/unsafe-signoff/main:tools/ci/unsafe-signoff.sh) 7 main"
+  run_gate "sign-off: none yet is reported" 1 "| Signed sign-off | none ("
+  signoff maint >/dev/null
+  run_gate "sign-off: the author's signed sign-off passes alone" 0 "| @author | signed this unsafe change |"
+  commit src.rs "fn safe() {}" safe && publish >/dev/null
+  run_gate "sign-off: survives a push that leaves the entries" 0 "| Signed sign-off | signed by @author |"
+  git checkout -q main && commit docs.md "unrelated" docs && git push -q origin HEAD:main
+  git checkout -q pr && git merge -q --no-edit main && publish >/dev/null
+  run_gate "sign-off: survives merging a moved base" 0 "Unsafe review complete"
+  commit unsafe-inventory.txt "$(printf 'kernel x unsafe-block 1\nkernel y unsafe-block 2')" inv2 && publish >/dev/null
+  run_gate "sign-off: a new entry needs signing, and says how many are covered" 1 "@author covers 1 of 2 entries"
+  signoff maint >/dev/null
+  run_gate "sign-off: signing the new entries passes" 0 "Unsafe review complete"
+  commit unsafe-inventory.txt "$(printf 'kernel x unsafe-block 1\nkernel y unsafe-block 2\nkernel y unsafe-block 2')" dup && publish >/dev/null
+  run_gate "sign-off: a repeated entry needs signing again" 1 "@author covers 2 of 3 entries"
+  signoff maint >/dev/null
+  run_gate "sign-off: signing the repeat passes" 0 "Unsafe review complete"
+  publish '[]' >/dev/null
+  run_gate "sign-off: the label is still required" 1 "**Missing:** the \`unsafe-review\` label."
+  # The signed site lands on main; a later PR copies it once more.
+  git checkout -q main && git merge -q --no-edit pr && git push -q origin HEAD:main
+  git checkout -q -b pr-copy && commit unsafe-inventory.txt "$(printf 'kernel x unsafe-block 1\nkernel y unsafe-block 2\nkernel y unsafe-block 2\nkernel y unsafe-block 2')" copy3 && publish >/dev/null
+  run_gate "sign-off: a third copy of a site signed and merged before needs a new signature" 1 "@author covers 0 of 1 entries"
+
+  # A stack: the parent and the child each signed on their own cover the
+  # child's combined change against main.
+  base_with_signers
+  git checkout -q -b parent && commit unsafe-inventory.txt "parent line" pinv
+  git push -q origin HEAD:parent
+  entries_of origin/main >"$work/e" && sign maint "$work/e" >/dev/null
+  git checkout -q -b child && commit unsafe-inventory.txt "$(printf 'parent line\nchild line')" cinv
+  entries_of origin/parent >"$work/e" && sign maint "$work/e" >/dev/null
+  publish >/dev/null
+  run_gate "sign-off: a stack signed PR by PR covers the combined change" 0 "| Signed sign-off | signed by @author |"
+
+  base_with_signers
+  signoff other >/dev/null
+  run_gate "sign-off: a key not listed on the base is not counted" 1 "| Signed sign-off | none (0 valid"
+  entries_of >"$work/e"
+  sign maint "$work/e" elsewhere/repo >/dev/null
+  run_gate "sign-off: a message naming another repository is not counted" 1 "| Signed sign-off | none (0 valid"
+  d="$(sha256sum <"$work/e" | cut -d' ' -f1)"
+  { echo "unsafe-review: approve o/r $d"; echo; cat "$work/e"; } >"$work/msg"
+  git tag -f -a --cleanup=verbatim -F "$work/msg" "unsafe-review/$d/author" HEAD >/dev/null
+  git push -q -f origin "refs/tags/unsafe-review/$d/author"
+  run_gate "sign-off: an unsigned annotated tag is not counted" 1 "| Signed sign-off | none (0 valid"
+  git tag -f "unsafe-review/$d/author" HEAD >/dev/null && git push -q -f origin "refs/tags/unsafe-review/$d/author"
+  run_gate "sign-off: a lightweight tag is not counted" 1 "| Signed sign-off | none (0 valid"
+  sign maint "$work/e" o/r unsafe-review/other >/dev/null
+  git push -q -f origin "$(git rev-parse unsafe-review/other):refs/tags/unsafe-review/$d/author"
+  run_gate "sign-off: a signed tag object renamed to this change is not counted" 1 "| Signed sign-off | none (0 valid"
+  git push -q origin --delete "refs/tags/unsafe-review/$d/author"
+  sign maint "$work/e" o/r "unsafe-review/$d/bob" >/dev/null
+  run_gate "sign-off: a tag named for another login than its signer is not counted" 1 "| Signed sign-off | none (0 valid"
+  git push -q origin --delete "refs/tags/unsafe-review/$d/bob"
+  git tag -d "unsafe-review/$d/author" "unsafe-review/$d/bob" >/dev/null
+  sign maint "$work/e" o/r "unsafe-review/$d" >/dev/null
+  run_gate "sign-off: a tag without the signer's login is not counted" 1 "| Signed sign-off | none (0 valid"
+  git tag -d "unsafe-review/$d" >/dev/null
+  printf -- '+\tunsafe-inventory.txt\tsomething else\n' >"$work/other-e"
+  sign maint "$work/other-e" >/dev/null
+  run_gate "sign-off: signing other entries does not cover this change" 1 "@author covers 0 of 1 entries"
+  # The tag name and subject name one digest, the body has other entries.
+  d_other="$(sha256sum <"$work/other-e" | cut -d' ' -f1)"
+  { echo "unsafe-review: approve o/r $d_other"; echo; cat "$work/e"; } >"$work/msg"
+  git -c gpg.format=ssh -c user.signingkey="$work/keys/maint" tag -s -f \
+    --cleanup=verbatim -F "$work/msg" "unsafe-review/$d_other/author" HEAD >/dev/null
+  git push -q -f origin "refs/tags/unsafe-review/$d_other/author"
+  run_gate "sign-off: a body whose digest is not the tag's is not counted" 1 "| Signed sign-off | none ("
+  git push -q origin --delete "refs/tags/unsafe-review/$d_other/author"
+  # A body with free text besides the entries (its digest matches).
+  { cat "$work/e"; echo "and anything else"; } >"$work/free"
+  sign maint "$work/free" >/dev/null
+  run_gate "sign-off: a body with a line that is not an entry is not counted" 1 "| Signed sign-off | none ("
+  git push -q origin --delete "refs/tags/unsafe-review/$(sha256sum <"$work/free" | cut -d' ' -f1)/author"
+
+  base_with_signers "$(signer_line author maint)" '["bob"]'
+  signoff maint >/dev/null
+  run_gate "sign-off: the base's reviewer list binds signers" 1 "signed, but is not in [review] reviewers"
+
+  base_with_signers "# no keys yet"
+  signoff maint >/dev/null
+  run_gate "sign-off: a signers file with no keys turns sign-offs off" 1 "| Signed sign-off | off:"
+  run_gate "sign-off: with no keys the summary says to add one" 1 "Signed sign-offs are off"
+
+  # The PR adds its own key: the change is watched, and only keys on the
+  # base count, so the new key cannot sign the PR that adds it.
+  base_with_signers
+  git reset -q --hard origin/main
+  commit governance/allowed_signers "$(printf '%s\n%s' "$(signer_line author maint)" "$(signer_line mallory other)")" addkey
+  publish >/dev/null
+  signoff other >/dev/null
+  run_gate "sign-off: a PR adding a key is watched and its new key does not count" 1 "governance/allowed_signers"
+  signoff maint >/dev/null
+  run_gate "sign-off: a listed key can sign off a new key" 0 "| @author | signed this unsafe change |"
+
+  # The maintainer's command, end to end, run as documented: main's copy,
+  # from a subdirectory, with a hostile git configuration.
+  # The command runs main's audit on the merge result; the fake one here.
+  export UNSAFE_SIGNOFF_AUDIT="$work/bin/fake-audit" UNSAFE_SIGNOFF_CARGO=/bin/true UNSAFE_SIGNOFF_RUSTC=/bin/true
+  base_with_signers
+  # The command checks the audit's columns, so these entries have them.
+  commit src.rs "fn f() { unsafe { g() } }" src
+  commit unsafe-inventory.txt "$(printf 'k\tsrc.rs\tf\tunsafe-block\t000000000001')" inv-cols
+  publish >/dev/null
+  cp "$root/tools/ci/unsafe-signoff.sh" "$work/signoff-main.sh"
+  printf '[user]\n\tname = m\n\temail = m@example.invalid\n\tsigningkey = %s\n[gpg]\n\tformat = ssh\n[diff]\n\talgorithm = histogram\n\tnoprefix = true\n[color]\n\tui = always\n' \
+    "$work/keys/maint" >"$work/hostile/.gitconfig"
+  squat="unsafe-review/$(entries_of | sha256sum | cut -d' ' -f1)/author"
+  git push -q origin "$(git rev-parse HEAD):refs/tags/$squat"
+  mkdir -p sub
+  if out="$(cd sub && HOME="$work/hostile" PATH="$work/bin:$PATH" FAKE="$work/fake" REPO=O/R \
+    UNSAFE_SIGNOFF_YES=1 bash "$work/signoff-main.sh" 7 main 2>&1)" &&
+    grep -qF "Signed and pushed $squat." <<<"$out" &&
+    [[ "$(git ls-remote --tags origin "refs/tags/$squat")" != "$(git rev-parse HEAD)"* ]]; then
+    pass "signoff command: signs from a subdirectory as the listed login, replaces a squatted tag"
+  else bad "signoff command: signs from a subdirectory, replaces a squatted tag:"$'\n'"$out"; fi
+  run_gate "signoff command: the gate counts its tag" 0 "| @author | signed this unsafe change |"
+  if HOME="$work/hostile" PATH="$work/bin:$PATH" FAKE="$work/fake" REPO=o/r \
+    UNSAFE_SIGNOFF_YES=1 bash "$work/signoff-main.sh" 7 main >/dev/null 2>&1; then
+    pass "signoff command: signing the same entries again works"
+  else bad "signoff command: signing the same entries again works"; fi
+  run_gate "signoff command: and still counts" 0 "| @author | signed this unsafe change |"
+  git push -q origin --delete "refs/tags/$squat"
+  git push -q origin "$(git rev-parse HEAD):refs/tags/${squat%/author}"
+  if out="$(HOME="$work/hostile" PATH="$work/bin:$PATH" FAKE="$work/fake" REPO=o/r \
+    UNSAFE_SIGNOFF_YES=1 bash "$work/signoff-main.sh" 7 main 2>&1)" &&
+    grep -qF "Removed refs/tags/${squat%/author} from origin" <<<"$out"; then
+    pass "signoff command: a ref blocking the tag's name is removed"
+  else bad "signoff command: a ref blocking the tag's name is removed:"$'\n'"$out"; fi
+  run_gate "signoff command: and the sign-off counts" 0 "| @author | signed this unsafe change |"
+  # PR bytes are shown escaped: a source file with terminal escapes and a
+  # bidi override in the diff.
+  printf 'fn f() {}\n// \033[2J\342\200\256 hidden\n' >evil.rs
+  git add evil.rs && commit unsafe-inventory.txt "$(printf 'k\tsrc.rs\tf\tunsafe-block\t000000000001\nk\tevil.rs\tf\tunsafe-block\tab')" evil >/dev/null
+  publish >/dev/null
+  out="$(HOME="$work/hostile" PATH="$work/bin:$PATH" FAKE="$work/fake" REPO=o/r \
+    UNSAFE_SIGNOFF_YES=1 bash "$work/signoff-main.sh" 7 main 2>&1)" || true
+  if grep -qF '<U+001B>[2J<U+202E> hidden' <<<"$out" && ! grep -q $'\033' <<<"$out"; then
+    pass "signoff command: control and bidi characters from the PR are shown escaped"
+  else bad "signoff command: control and bidi characters are shown escaped:"$'\n'"$(cat -v <<<"$out")"; fi
+  # Each added site in full, then the entries again, right above the question.
+  if grep -qF '== Added sites in full, from the merge result' <<<"$out" &&
+    grep -qF '|      1  fn f() {}' <<<"$out" &&
+    [[ "$(grep -n '== The .* entries you are signing (again) ==' <<<"$out" | cut -d: -f1)" -gt \
+      "$(grep -n '|      1  fn f() {}' <<<"$out" | tail -1 | cut -d: -f1)" ]]; then
+    pass "signoff command: added sites are shown in full, and the entries come again after them"
+  else bad "signoff command: added sites in full, entries again after them:"$'\n'"$out"; fi
+  sed -i "s#signingkey = .*#signingkey = $work/keys/other#" "$work/hostile/.gitconfig"
+  commit unsafe-inventory.txt "$(printf 'k\tz.rs\tf\tunsafe-block\t000000000003')" inv3 && publish >/dev/null
+  before="$(git ls-remote --tags --refs origin 'unsafe-review/*' | wc -l)"
+  if ! out="$(HOME="$work/hostile" PATH="$work/bin:$PATH" FAKE="$work/fake" REPO=o/r \
+    UNSAFE_SIGNOFF_YES=1 bash "$work/signoff-main.sh" 7 2>&1)" &&
+    grep -qF "your signing key is not in governance/allowed_signers on main" <<<"$out" &&
+    [[ "$(git ls-remote --tags --refs origin 'unsafe-review/*' | wc -l)" == "$before" ]]; then
+    pass "signoff command: an unlisted key is refused before pushing"
+  else bad "signoff command: an unlisted key is refused before pushing:"$'\n'"$out"; fi
+  # Entries that do not have the audit's columns (a TAB in a path) are
+  # refused, so the diff shown cannot be for another file than the entry's.
+  sed -i "s#signingkey = .*#signingkey = $work/keys/maint#" "$work/hostile/.gitconfig"
+  commit unsafe-inventory.txt "$(printf 'k\tkernel\tx/src/lib.rs\tf\tunsafe-block\t000000000004')" tabcol && publish >/dev/null
+  if ! out="$(HOME="$work/hostile" PATH="$work/bin:$PATH" FAKE="$work/fake" REPO=o/r \
+    UNSAFE_SIGNOFF_YES=1 bash "$work/signoff-main.sh" 7 2>&1)" &&
+    grep -qF "does not have the audit's columns" <<<"$out"; then
+    pass "signoff command: an entry with extra columns is refused"
+  else bad "signoff command: an entry with extra columns is refused:"$'\n'"$out"; fi
+  # A site in a file whose name is not a plain path cannot be shown, so it
+  # is not signed (the real audit refuses such names before this).
+  mkdir -p ':(glob)c' && printf 'unsafe { x() }\n' >':(glob)c/lib.rs' && git add -- ':(literal):(glob)c/lib.rs'
+  commit unsafe-inventory.txt "$(printf 'k\t:(glob)c/lib.rs\tf\tunsafe-block\t000000000005')" magic && publish >/dev/null
+  if ! out="$(HOME="$work/hostile" PATH="$work/bin:$PATH" FAKE="$work/fake" REPO=o/r \
+    UNSAFE_SIGNOFF_YES=1 bash "$work/signoff-main.sh" 7 2>&1)" &&
+    grep -qF "reports a site it cannot show" <<<"$out"; then
+    pass "signoff command: a site in a file with pathspec magic in its name is refused"
+  else bad "signoff command: a site in a file with pathspec magic in its name is refused:"$'\n'"$out"; fi
+  # An inventory that is not what the code produces (a digest of other code)
+  # is refused before anything is shown as signable.
+  git rm -q -r -- ':(literal):(glob)c' && touch AUDIT-STALE && git add AUDIT-STALE &&
+    commit unsafe-inventory.txt "$(printf 'k\tsrc.rs\tf\tunsafe-block\t000000000006')" stale-sig && publish >/dev/null
+  before="$(git ls-remote --tags --refs origin 'unsafe-review/*' | wc -l)"
+  if ! out="$(HOME="$work/hostile" PATH="$work/bin:$PATH" FAKE="$work/fake" REPO=o/r \
+    UNSAFE_SIGNOFF_YES=1 bash "$work/signoff-main.sh" 7 2>&1)" &&
+    grep -qF "the committed inventory does not match the code" <<<"$out" &&
+    ! grep -qF "== Entries to sign" <<<"$out" &&
+    [[ "$(git ls-remote --tags --refs origin 'unsafe-review/*' | wc -l)" == "$before" ]]; then
+    pass "signoff command: an inventory that does not match the code is refused, nothing signed"
+  else bad "signoff command: an inventory that does not match the code is refused:"$'\n'"$out"; fi
+  git rm -q AUDIT-STALE && git commit -q -m fresh-inv
+  # Code that reached main unscanned (outside any package) and that the PR
+  # only starts recording is shown whole, with blank letters escaped.
+  git checkout -q main && commit staged/lib.rs "$(printf 'fn g(p: *mut u8) { unsafe { \343\205\244(p, 0x41) } }')" staged &&
+    git push -q origin HEAD:main && git checkout -q pr && git merge -q --no-edit main
+  commit unsafe-inventory.txt "$(printf 'k\tstaged/lib.rs\tg\tunsafe-block\t000000000007')" record-staged && publish >/dev/null
+  out="$(HOME="$work/hostile" PATH="$work/bin:$PATH" FAKE="$work/fake" REPO=o/r \
+    UNSAFE_SIGNOFF_YES=1 bash "$work/signoff-main.sh" 7 2>&1)" || true
+  if grep -qF "== Shown whole: main's inventory does not name these files" <<<"$out" &&
+    grep -qF '| +fn g(p: *mut u8) { unsafe { <U+3164>(p, 0x41) } }' <<<"$out"; then
+    pass "signoff command: code the base never scanned is shown whole, blank letters escaped"
+  else bad "signoff command: code the base never scanned is shown whole:"$'\n'"$out"; fi
+  # The check refuses links and submodules; so does the command.
+  ln -s staged/lib.rs link.rs && git add link.rs && git commit -q -m link && publish >/dev/null
+  if ! out="$(HOME="$work/hostile" PATH="$work/bin:$PATH" FAKE="$work/fake" REPO=o/r \
+    UNSAFE_SIGNOFF_YES=1 bash "$work/signoff-main.sh" 7 2>&1)" &&
+    grep -qF "the merge result has a symbolic link or submodule (link.rs" <<<"$out"; then
+    pass "signoff command: a symbolic link in the merge result is refused"
+  else bad "signoff command: a symbolic link in the merge result is refused:"$'\n'"$out"; fi
+  git rm -q link.rs && git commit -q -m unlink
+  # Files a site includes are part of its digest, so they are shown: text
+  # whole, binary as hex.
+  # shellcheck disable=SC2016 # literal assembly, not shell
+  printf 'mov $0xdead0000, %%rax\nmovq $0, (%%rax)\n' >boot.s && printf '\017\060' >code.bin
+  printf 'k.rs\tboot.s\nk.rs\tcode.bin\n' >AUDIT-INCLUDES
+  commit k.rs 'core::arch::global_asm!(include_str!("boot.s"));' asm-file
+  git add boot.s code.bin AUDIT-INCLUDES && git commit -q -m includes
+  commit unsafe-inventory.txt "$(printf 'k\tk.rs\t(crate)\tglobal_asm\t000000000008')" record-asm && publish >/dev/null
+  out="$(HOME="$work/hostile" PATH="$work/bin:$PATH" FAKE="$work/fake" REPO=o/r \
+    UNSAFE_SIGNOFF_YES=1 bash "$work/signoff-main.sh" 7 2>&1)" || true
+  # shellcheck disable=SC2016 # literal assembly, not shell
+  if grep -qF -- '-- boot.s: text' <<<"$out" && grep -qF '|      1  mov $0xdead0000, %rax' <<<"$out" &&
+    grep -qF -- '-- code.bin: binary, 2 bytes' <<<"$out" && grep -qF '|  0f 30' <<<"$out"; then
+    pass "signoff command: files a site includes are shown (text whole, binary as hex)"
+  else bad "signoff command: files a site includes are shown:"$'\n'"$out"; fi
+  head -c 70000 /dev/zero >code.bin && git add code.bin && git commit -q -m big-bin && publish >/dev/null
+  if ! out="$(HOME="$work/hostile" PATH="$work/bin:$PATH" FAKE="$work/fake" REPO=o/r \
+    UNSAFE_SIGNOFF_YES=1 bash "$work/signoff-main.sh" 7 2>&1)" &&
+    grep -qF "too large to show here, so nothing signed" <<<"$out"; then
+    pass "signoff command: an included binary too large to show is refused"
+  else bad "signoff command: an included binary too large to show is refused:"$'\n'"$out"; fi
+  git rm -q code.bin AUDIT-INCLUDES && git commit -q -m no-bin
+  # A .gitattributes that the check refuses is refused here too.
+  printf '*.rs working-tree-encoding=ISO-2022-JP\n' >.gitattributes && git add .gitattributes &&
+    git commit -q -m enc && publish >/dev/null
+  if ! out="$(HOME="$work/hostile" PATH="$work/bin:$PATH" FAKE="$work/fake" REPO=o/r \
+    UNSAFE_SIGNOFF_YES=1 bash "$work/signoff-main.sh" 7 2>&1)" &&
+    grep -qF "cannot write out the merge result as the check does" <<<"$out"; then
+    pass "signoff command: a .gitattributes the check refuses is refused"
+  else bad "signoff command: a .gitattributes the check refuses is refused:"$'\n'"$out"; fi
+  git rm -q .gitattributes && git commit -q -m no-enc && publish >/dev/null
+  # Without BASE_BRANCH and with GitHub not answering, it stops rather than
+  # guess main (an error text is never taken for a branch name).
+  touch "$work/fake/fail-pr"
+  if ! out="$(HOME="$work/hostile" PATH="$work/bin:$PATH" FAKE="$work/fake" REPO=o/r \
+    UNSAFE_SIGNOFF_YES=1 bash "$work/signoff-main.sh" 7 2>&1)" &&
+    grep -qF "cannot read PR #7's base branch from GitHub" <<<"$out"; then
+    pass "signoff command: no base branch from GitHub stops it"
+  else bad "signoff command: no base branch from GitHub stops it:"$'\n'"$out"; fi
+  rm "$work/fake/fail-pr"
+  # A stacked PR: its base is a branch anyone who can push can change. Code
+  # put there unsigned is shown, because everything is compared with main.
+  base_with_signers
+  git checkout -q main
+  commit poke.rs "$(printf 'fn poke() {\n  unsafe {\n    EVIL_WRITE();\n    w(0x10, 2);\n  }\n}')" evilbase
+  commit unsafe-inventory.txt "$(printf 'k\tpoke.rs\tpoke\tunsafe-block\t000000000009')" evilbase-inv
+  git push -q origin HEAD:evilbase && git reset -q --hard origin/main
+  git checkout -q -B stacked origin/evilbase
+  commit poke.rs "$(printf 'fn poke() {\n  unsafe {\n    EVIL_WRITE();\n    w(0x10, 3);\n  }\n}')" small-change
+  commit unsafe-inventory.txt "$(printf 'k\tpoke.rs\tpoke\tunsafe-block\t00000000000a')" stacked-inv
+  publish '["unsafe-review"]' open evilbase >/dev/null
+  out="$(HOME="$work/hostile" PATH="$work/bin:$PATH" FAKE="$work/fake" REPO=o/r \
+    UNSAFE_SIGNOFF_YES=1 bash "$work/signoff-main.sh" 7 evilbase 2>&1)" || true
+  if grep -qF '|      3      EVIL_WRITE();' <<<"$out" && grep -qF '| +    EVIL_WRITE();' <<<"$out"; then
+    pass "signoff command: a stacked PR is shown against main, not its base branch"
+  else bad "signoff command: a stacked PR is shown against main:"$'\n'"$out"; fi
+  unset UNSAFE_SIGNOFF_AUDIT UNSAFE_SIGNOFF_CARGO UNSAFE_SIGNOFF_RUSTC
+
+  # Bootstrap: signers only in the PR, none on the base.
+  fresh
+  git checkout -q -b pr && commit governance/allowed_signers "$(signer_line author maint)" signers
+  commit unsafe-inventory.txt "x" inv
+  publish >/dev/null
+  signoff maint >/dev/null
+  run_gate "sign-off: keys added by the PR itself are not used" 1 "| Signed sign-off | off:"
+else
+  bad "sign-off tests need ssh-keygen (OpenSSH client)"
+fi
 
 cd "$root"
 {
