@@ -210,7 +210,7 @@ if [[ ! -s "$tmp/entries" ]]; then
     echo "Merging changes no unsafe site, allow-list entry, sign-off key, toolchain or cargo config line, file of the check itself or package it is built from."; echo; evaluated; } >> "$summary"
   exit 0
 fi
-echo "Merging changes: $(tr '\n' ' ' <<<"$changed")"
+echo "Merging changes: $(while IFS= read -r c; do printf '%s ' "$(md_safe "$c")"; done <<<"$changed")"
 
 # 4. Policy from the same base snapshot, so a PR cannot lower it for itself.
 #    A base without a policy (the PR that introduces it) gets the built-in
@@ -383,7 +383,7 @@ joined() { local IFS=';'; printf '%s' "${missing[*]}" | sed 's/;/; /g'; }
   if [[ "$ok" == true ]]; then echo "## Unsafe review: complete"
   else echo "## Unsafe review: not met"; fi
   echo
-  echo "Merging changes: $(tr '\n' ' ' <<<"$changed")"
+  echo "Merging changes: $(while IFS= read -r c; do printf '%s ' "$(md_safe "$c")"; done <<<"$changed")"
   echo
   if (( ${#missing[@]} )); then
     echo "**Missing:** $(joined)."

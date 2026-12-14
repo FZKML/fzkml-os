@@ -129,6 +129,14 @@ show() { change sanitize; }
 git show "$trusted:$signers_path" >"$work/allowed_signers" 2>/dev/null || : >"$work/allowed_signers"
 grep -qvE '^[[:space:]]*(#|$)' "$work/allowed_signers" ||
   die "$signers_path on main lists no key; the gate cannot count a sign-off yet"
+# A key line is exactly LOGIN namespaces="git" KEYTYPE BASE64: options or a
+# comment could make one key read as another.
+signer_re='^[A-Za-z0-9][A-Za-z0-9-]{0,38} namespaces="git" (ssh-ed25519|sk-ssh-ed25519@openssh[.]com|ecdsa-sha2-nistp(256|384|521)|sk-ecdsa-sha2-nistp256@openssh[.]com|ssh-rsa) [A-Za-z0-9+/]+={0,2}$'
+while IFS= read -r line; do
+  line="$(sed -E 's/[[:space:]]+/ /g; s/^ //; s/ $//' <<<"$line")"
+  [[ -z "$line" || "$line" == \#* || "$line" =~ $signer_re ]] ||
+    die "$signers_path on main has a line that is not 'LOGIN namespaces=\"git\" KEYTYPE BASE64'"
+done <"$work/allowed_signers"
 
 # Your login: the principal allowed_signers on main gives your signing key.
 signing_key="$(git config user.signingkey || true)"
@@ -147,7 +155,7 @@ read -r key_type key_b64 _ <<<"$pub"
 [[ -n "${key_b64:-}" ]] || die "user.signingkey must be a public key or the path of one"
 login="$(awk -v k="$key_type $key_b64" '
   /^[[:space:]]*(#|$)/ { next }
-  { for (i = 2; i < NF; i++) if ($i " " $(i + 1) == k) { print $1; exit } }' "$work/allowed_signers")"
+  NF == 4 && $3 " " $4 == k { print $1; exit }' "$work/allowed_signers")"
 [[ -n "$login" ]] || die "your signing key is not in $signers_path on main"
 [[ "$login" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,38})$ ]] ||
   die "$signers_path on main names your key '$login'; it must be one GitHub login"
@@ -263,6 +271,8 @@ echo
 bad_entry="$(awk -F'\t' '$2 == "unsafe-inventory.txt" &&
   !(NF == 7 || (NF == 8 && $8 ~ /^#[0-9]+$/)) { print NR; exit }' "$work/entries")"
 [[ -z "$bad_entry" ]] || die "inventory entry $bad_entry does not have the audit's columns; nothing signed"
+bad_entry="$(awk -F'\t' '!($1 ~ /^[-+]$/ && NF >= 3 && $2 ~ /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/) { print NR; exit }' "$work/entries")"
+[[ -z "$bad_entry" ]] || die "entry $bad_entry does not name a plain path; nothing signed"
 # What each added inventory entry's digest covers, in full: the site's
 # lines and every file it includes, from the merge result. A digest names
 # content, not a commit, so a sign-off holds wherever that content appears;
@@ -361,27 +371,38 @@ while IFS= read -r f; do
   check_files+=("$f")
 done < <(awk -F'\t' '$3 ~ /^sha256:[0-9a-f]+$/ { print $2 }' "$work/entries" | LC_ALL=C sort -u)
 if (( ${#check_files[@]} )); then
-  echo "== The check itself changes: diff against main of its files (every line prefixed with '| ') =="
-  pure_git --no-pager diff --text --no-color --no-ext-diff --no-textconv \
-    "$trusted" "$merged" -- "${check_files[@]}" | show | sed 's/^/| /'
-  echo
+  pure_git diff --name-only "$trusted" "$merged" -- "${check_files[@]}" | LC_ALL=C sort -u >"$work/check-changed"
+  check_diffed=()
+  check_whole=()
+  for f in "${check_files[@]}"; do
+    if grep -qxF -- "$f" "$work/check-changed"; then
+      check_diffed+=("$f")
+    elif pure_git cat-file -e "$merged:$f" 2>/dev/null; then
+      check_whole+=("$f")
+    fi
+  done
+  if (( ${#check_diffed[@]} )); then
+    echo "== The check itself changes: diff against main of its files (every line prefixed with '| ') =="
+    pure_git --no-pager diff --text --no-color --no-ext-diff --no-textconv \
+      "$trusted" "$merged" -- "${check_diffed[@]}" | show | sed 's/^/| /'
+    echo
+  fi
+  if (( ${#check_whole[@]} )); then
+    echo "== Files of the check these entries name, the same as on main, shown whole =="
+    empty_tree="$(pure_git hash-object -t tree /dev/null)"
+    pure_git --no-pager diff --text --no-color --no-ext-diff --no-textconv \
+      "$empty_tree" "$merged" -- "${check_whole[@]}" | show | sed 's/^/| /'
+    echo
+  fi
 fi
 # Keys: what each added signing key is, by fingerprint, and whose.
 key_warn=0
 if awk -F'\t' -v p="$signers_path" '$1 == "+" && $2 == p { f = 1 } END { exit !f }' "$work/entries"; then
   echo "== Signing keys this adds (a key listed here can sign off any unsafe code) =="
   while IFS= read -r line; do
-    read -r -a words <<<"$line"
-    principals="${words[0]}"
-    ktype=""
-    kb64=""
-    for (( i = 1; i + 1 < ${#words[@]}; i++ )); do
-      if [[ "${words[i]}" =~ ^(ssh-|ecdsa-|sk-) ]]; then
-        ktype="${words[i]}"
-        kb64="${words[i + 1]}"
-        break
-      fi
-    done
+    [[ "$line" =~ $signer_re ]] ||
+      die "the PR adds a key line that is not 'LOGIN namespaces=\"git\" KEYTYPE BASE64'; nothing signed"
+    read -r principals _ ktype kb64 <<<"$line"
     printf '%s %s\n' "$ktype" "$kb64" >"$work/newkey.pub"
     fp="$(ssh-keygen -lf "$work/newkey.pub" 2>/dev/null | awk '{ print $2 }')"
     [[ -n "$fp" ]] || fp="(not a key ssh-keygen reads)"
@@ -392,24 +413,18 @@ if awk -F'\t' -v p="$signers_path" '$1 == "+" && $2 == p { f = 1 } END { exit !f
       key_warn=1
     fi
     echo "-- $(show <<<"$principals"): $(show <<<"$ktype") $fp, $whose"
-    IFS=, read -r -a names <<<"$principals"
-    for name in "${names[@]}"; do
-      if awk -v n="$name" -v k="$ktype $kb64" '
-        /^[[:space:]]*(#|$)/ { next }
-        { split($1, ps, ","); hit = 0
-          for (j in ps) if (ps[j] == n) hit = 1
-          if (!hit) next
-          for (i = 2; i < NF; i++) if ($i " " $(i + 1) == k) next
-          f = 1 }
-        END { exit !f }' "$work/allowed_signers"; then
-        key_warn=1
-        if [[ "$name" == "$login" ]]; then
-          echo "   WARNING: this gives YOUR login $login a key other than the one main lists for you"
-        else
-          echo "   WARNING: main already lists a different key for $(show <<<"$name")"
-        fi
+    name="$principals"
+    if awk -v n="$name" -v k="$ktype $kb64" '
+      /^[[:space:]]*(#|$)/ { next }
+      $1 == n && $3 " " $4 != k { f = 1 }
+      END { exit !f }' "$work/allowed_signers"; then
+      key_warn=1
+      if [[ "$name" == "$login" ]]; then
+        echo "   WARNING: this gives YOUR login $login a key other than the one main lists for you"
+      else
+        echo "   WARNING: main already lists a different key for $name"
       fi
-    done
+    fi
   done < <(awk -F'\t' -v p="$signers_path" '$1 == "+" && $2 == p { print $3 }' "$work/entries")
   echo
 fi
