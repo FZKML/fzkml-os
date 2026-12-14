@@ -7,6 +7,7 @@
 //!                [--artifact ROLE=PATH]... [--artifact-version ROLE=VERSION]...
 //!                [--timeout-secs N] [--memory-mib N] [--cpus N] [--accel tcg|kvm]
 //!                [--pins FILE] [--allow-unpinned] [--qemu PROGRAM]
+//!                [--display none|std-vga] [--screenshot-on SERIAL-LINE]
 //! fzkml-qemu validate RECORD...
 //! fzkml-qemu stub-bios --out FILE [--exit-value N] [--hang]
 //! fzkml-qemu apt-packages [--pins FILE]
@@ -15,20 +16,27 @@
 //!
 //! `run` exits 0 when the observed outcome equals `--expect` (default
 //! `pass`), 1 when it does not, and 2 on usage or I/O errors.
+//!
+//! `--display std-vga` adds a standard VGA device (default: no display
+//! device). `--screenshot-on LINE` takes one screenshot through QMP as soon
+//! as the serial log contains LINE, saves it as `screenshot.ppm` and lists
+//! it in the record (schema 1.1.0). A run that ends before the screenshot
+//! was taken is recorded as `error`.
 
 mod bootsector;
 mod record;
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};
-use std::io;
+use std::io::{self, BufRead, BufReader, Write as _};
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use record::{
-    Artifact, Environment, Exit, Firmware, FirmwareFile, Machine, Outcome, Panic, Record, Serial,
-    TestResult,
+    Artifact, Environment, Exit, Firmware, FirmwareFile, Machine, Outcome, Panic, Record,
+    Screenshot, Serial, TestResult,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -73,6 +81,46 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// Ask QEMU, over its QMP socket, for a screendump to `file` (PPM) and wait
+/// until QEMU confirms it.
+fn qmp_screendump(socket: &Path, file: &Path) -> Result<()> {
+    let stream = UnixStream::connect(socket).map_err(|e| format!("{}: {e}", socket.display()))?;
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .map_err(|e| e.to_string())?;
+    let mut writer = stream.try_clone().map_err(|e| e.to_string())?;
+    let mut reader = BufReader::new(stream);
+    // Read lines until a command's reply; skip the greeting and events.
+    let mut reply = |what: &str| -> Result<()> {
+        loop {
+            let mut line = String::new();
+            if reader
+                .read_line(&mut line)
+                .map_err(|e| format!("QMP {what}: {e}"))?
+                == 0
+            {
+                return Err(format!("QMP {what}: connection closed"));
+            }
+            let v: Value = serde_json::from_str(&line).map_err(|e| format!("QMP {what}: {e}"))?;
+            if v.get("return").is_some() {
+                return Ok(());
+            }
+            if let Some(err) = v.get("error") {
+                return Err(format!("QMP {what}: {err}"));
+            }
+        }
+    };
+    let mut send =
+        |cmd: &Value| -> Result<()> { writeln!(writer, "{cmd}").map_err(|e| format!("QMP: {e}")) };
+    send(&serde_json::json!({ "execute": "qmp_capabilities" }))?;
+    reply("qmp_capabilities")?;
+    send(&serde_json::json!({
+        "execute": "screendump",
+        "arguments": { "filename": file.display().to_string() }
+    }))?;
+    reply("screendump")
 }
 
 // --- Argument parsing --------------------------------------------------------
@@ -252,6 +300,8 @@ fn cmd_run(args: &[String]) -> Result<u8> {
         "pins",
         "allow-unpinned",
         "qemu",
+        "display",
+        "screenshot-on",
     ])?;
 
     let name = f.required("name")?.to_string();
@@ -272,6 +322,14 @@ fn cmd_run(args: &[String]) -> Result<u8> {
         return Err(format!("--accel must be tcg or kvm, not {accel}"));
     }
     let qemu = f.one("qemu")?.unwrap_or("qemu-system-x86_64");
+    let display = f.one("display")?.unwrap_or("none");
+    if !matches!(display, "none" | "std-vga") {
+        return Err(format!("--display must be none or std-vga, not {display}"));
+    }
+    let screenshot_on = f.one("screenshot-on")?.map(str::to_string);
+    if screenshot_on.is_some() && display == "none" {
+        return Err("--screenshot-on needs a display device (--display std-vga)".into());
+    }
     let pins = load_pins(f.one("pins")?.unwrap_or(DEFAULT_PINS))?;
 
     fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
@@ -328,6 +386,24 @@ fn cmd_run(args: &[String]) -> Result<u8> {
         "isa-debugcon,iobase=0x402".into(),
         "com1".into(),
     ];
+    if display == "std-vga" {
+        qemu_args.extend(["-device".into(), "VGA".into()]);
+        devices.push("VGA".into());
+    }
+    // QMP, for screenshots. The socket lives in a private temporary
+    // directory: Unix socket paths are short, and OUT_DIR may be deep.
+    let qmp_dir = match screenshot_on {
+        Some(_) => {
+            let dir = std::env::temp_dir().join(format!("fzkml-qemu-{}", std::process::id()));
+            fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            qemu_args.extend([
+                "-qmp".into(),
+                format!("unix:{},server=on,wait=off", dir.join("qmp.sock").display()),
+            ]);
+            Some(dir)
+        }
+        None => None,
+    };
 
     match (f.one("efi-app")?, f.one("disk")?) {
         (Some(app), None) => {
@@ -433,9 +509,24 @@ fn cmd_run(args: &[String]) -> Result<u8> {
         .stderr(log)
         .spawn()
         .map_err(|e| format!("{qemu}: {e}"))?;
+    let screenshot_path = out.join("screenshot.ppm");
+    let _ = fs::remove_file(&screenshot_path);
+    let mut screenshot_error = None;
+    let mut screenshot_taken = false;
     let (status, timed_out) = loop {
         if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
             break (Some(status), false);
+        }
+        if let (Some(line), Some(dir), false) = (&screenshot_on, &qmp_dir, screenshot_taken) {
+            let seen = fs::read(&serial_path)
+                .is_ok_and(|b| String::from_utf8_lossy(&b).contains(line.as_str()));
+            if seen {
+                screenshot_taken = true;
+                if let Err(e) = qmp_screendump(&dir.join("qmp.sock"), &screenshot_path) {
+                    eprintln!("{HARNESS}: screenshot failed: {e}");
+                    screenshot_error = Some(e);
+                }
+            }
         }
         if started.elapsed() >= timeout {
             let _ = child.kill();
@@ -451,7 +542,34 @@ fn cmd_run(args: &[String]) -> Result<u8> {
     let serial_bytes = fs::read(&serial_path).unwrap_or_default();
     let serial_text = String::from_utf8_lossy(&serial_bytes);
     let (tests, panic) = parse_serial(&serial_text);
-    let outcome = decide(timed_out, debug_exit_value, &tests, &panic);
+    let mut outcome = decide(timed_out, debug_exit_value, &tests, &panic);
+    // The payload kind is the caller's claim; the serial log must back it,
+    // so a stub run cannot be recorded as a kernel result (ADR 0005).
+    if let Some(why) = payload_mismatch(&payload, &serial_text, outcome) {
+        eprintln!("{name}: {why}; recording outcome error");
+        outcome = Outcome::Error;
+    }
+    if let Some(dir) = &qmp_dir {
+        let _ = fs::remove_dir_all(dir);
+    }
+    let mut screenshots = Vec::new();
+    if let Some(line) = &screenshot_on {
+        match fs::read(&screenshot_path) {
+            Ok(bytes) if screenshot_error.is_none() && !bytes.is_empty() => {
+                screenshots.push(Screenshot {
+                    path: "screenshot.ppm".into(),
+                    sha256: sha256_bytes(&bytes),
+                    bytes: bytes.len() as u64,
+                    format: "ppm",
+                    after_serial_line: line.clone(),
+                });
+            }
+            _ => {
+                eprintln!("{HARNESS}: no screenshot taken (serial line never seen, or QMP failed)");
+                outcome = Outcome::Error;
+            }
+        }
+    }
 
     let mut command = vec![qemu.to_string()];
     command.extend(qemu_args);
@@ -482,6 +600,7 @@ fn cmd_run(args: &[String]) -> Result<u8> {
             devices,
         },
         command,
+        screenshots,
         serial: Serial {
             path: "serial.log".into(),
             sha256: sha256_bytes(&serial_bytes),
@@ -583,6 +702,26 @@ fn valid_test_name(name: &str) -> bool {
         .next()
         .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "._-".contains(c))
+}
+
+/// The kernel prints `FZKML kernel <version>` first on serial (KOS-103); a
+/// test stub never does. `Some(reason)` when the log contradicts the
+/// declared payload: a kernel run can only pass if the kernel ran (a loader
+/// that refuses the kernel is a legitimate `fail` before the banner), and a
+/// stub run that decided anything must not show a kernel banner.
+fn payload_mismatch(payload: &str, serial: &str, outcome: Outcome) -> Option<&'static str> {
+    let kernel_banner = serial
+        .lines()
+        .any(|l| l.trim_start_matches('\r').starts_with("FZKML kernel "));
+    match (payload, kernel_banner, outcome) {
+        ("kernel", false, Outcome::Pass) => {
+            Some("payload is kernel and passed, but serial has no kernel banner")
+        }
+        ("test-stub", true, Outcome::Pass | Outcome::Fail) => {
+            Some("payload is test-stub but serial has a kernel banner")
+        }
+        _ => None,
+    }
 }
 
 fn decide(timed_out: bool, debug_exit: Option<u8>, tests: &[TestResult], panic: &Panic) -> Outcome {
@@ -794,6 +933,24 @@ mod tests {
         assert_eq!(decide(false, Some(EXIT_FAIL), &[], &ok), Outcome::Fail);
         assert_eq!(decide(false, Some(0x20), &[], &ok), Outcome::Error);
         assert_eq!(decide(false, None, &[], &ok), Outcome::Error);
+    }
+
+    #[test]
+    fn payload_must_match_serial() {
+        let kernel_log =
+            "loader\r\n\r\nFZKML kernel 0.0.0 (source x)\r\nfzkml-test: kernel-banner pass\r\n";
+        let stub_log = "fzkml-stub: efi\r\nfzkml-test: efi-app-serial pass\r\n";
+        let loader_refusal = "FZKML-LOADER-ERROR missing-kernel\r\n";
+        let (pass, fail) = (Outcome::Pass, Outcome::Fail);
+        assert_eq!(payload_mismatch("kernel", kernel_log, pass), None);
+        assert_eq!(payload_mismatch("test-stub", stub_log, pass), None);
+        // A loader that refuses the kernel fails before the banner: allowed.
+        assert_eq!(payload_mismatch("kernel", loader_refusal, fail), None);
+        assert!(payload_mismatch("kernel", stub_log, pass).is_some());
+        assert!(payload_mismatch("test-stub", kernel_log, pass).is_some());
+        assert!(payload_mismatch("test-stub", kernel_log, fail).is_some());
+        // Not a banner: the text appears mid-line.
+        assert!(payload_mismatch("kernel", "x FZKML kernel 0.0.0\n", pass).is_some());
     }
 
     #[test]
