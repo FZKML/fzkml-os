@@ -117,18 +117,28 @@ digest, so editing the file changes the inventory too.
 | `unsafe-attr:*` | unsafe attributes, e.g. `#[unsafe(no_mangle)]`; `unsafe-attr:cfg_attr` when one sits inside `cfg_attr`. The digest covers what the attribute makes unsafe: a function's signature, a static's type and value, or the whole item |
 | `unsafe-in-macro` | inside a macro invocation or `macro_rules!` body: the `unsafe` keyword, `asm`, `global_asm` or `naked_asm`, an unsafe attribute's name (`no_mangle`, `export_name`, `link_section`, `naked`), or a `macro_rules` (a macro defined inside an invocation gets no `macro-def` line of its own) |
 | `macro-def` | every `macro_rules!` definition, in any crate (item `NAME!`) |
+| `build-script` | every build script (`build.rs`, or the file `[package] build` names), in any crate (item `(build-script)`); its digest covers the whole file |
 
 The `unsafe-in-macro` kind exists because macro bodies are not checked
 until they expand. `macro-def` exists because a macro's body is pasted into
 the unsafe block that calls it: `unsafe { poke!() }` records only the call,
 so the definition is recorded too, and changing the body changes the
-inventory. It is the one kind allowed outside allow-listed crates.
+inventory. `build-script` exists because a build script runs on the
+builder at build time and decides what is compiled and linked: changing
+one needs a review. These two are the only kinds allowed outside
+allow-listed crates.
 
 The other direction, a macro whose body holds the unsafe code, is closed by
 a rule rather than a kind: a call records nothing, so a body that holds
 unsafe code (anything `unsafe-in-macro` looks for) may not take the
 caller's tokens (no `$x` or `$(..)*` other than `$crate`). Every call of
-such a macro then expands to code the signed body already shows.
+such a macro then expands to code the signed body already shows. For the
+same reason, such a body names everything outside itself by an anchored
+path, `$crate::cpu::hlt()` or `::core::ptr::write_volatile(..)`: a plain
+`hlt()`, `crate::`, `self::` or `super::` path resolves where the macro is
+called, so the code a signed body runs could differ from call site to call
+site. Names the body itself binds (`let`, parameters, items it defines),
+keywords and primitive types are fine.
 
 ### Code the scan must see
 
@@ -141,6 +151,8 @@ Names are compared as the compiler resolves them, so a raw identifier
 | Construct | Why |
 |---|---|
 | `#[path = ...]`, also inside `cfg_attr` or written in a macro | loads a module from any file, including one that is not `.rs` or lies outside the package |
+| `mod x;` for which neither `x.rs` nor `x/mod.rs` is a file the scan read | the compiler would load a file written at build time (by a build script, for example), which nothing scans |
+| a name in the body of a macro that holds unsafe code, other than a `$crate::` or `::` path or a name the body binds | it resolves where the macro is called, so the signed body does not say what it calls |
 | `include!`, or the word `include` anywhere in a macro's tokens | pastes in a file the scan never parses |
 | inside an unsafe site, `env!`, `option_env!`, or `include_str!`/`include_bytes!` of anything but a literal path below the source file's directory (no `..`) naming a regular file; any of these inside a macro body | the site's digest could not cover what it reads in (an `include_str!` in a macro resolves against wherever the macro is used) |
 | `#![feature(..)]`, also inside `cfg_attr` | needs a nightly toolchain, and unstable syntax can be left unread by the parser |
@@ -172,6 +184,16 @@ built. The TOML files are compared by meaning, as the allow-list is; a
 watched TOML file that Python's TOML 1.0 parser cannot read is refused
 rather than signed as an opaque hash.
 
+The check itself is watched too: every file under `tools/unsafe-audit/`,
+the gate's scripts (`tools/ci/unsafe-review-gate.sh`,
+`unsafe-review-change.py`, `unsafe-review-decide.jq`,
+`unsafe-signoff.sh`), its workflows (`unsafe-review.yml`,
+`unsafe-review-advisory.yml`), and the packages `fzkml-unsafe-audit` is
+built from as `Cargo.lock` pins them (name, version, source, checksum). A
+PR that changes how unsafe code is checked needs a sign-off like one that
+changes unsafe code. Files are entered by the SHA-256 of their bytes, and
+the sign-off script shows how they differ from `main`.
+
 The trusted check reads the committed bytes, but a checkout applies
 `.gitattributes`: `working-tree-encoding`, `eol`, `text`, `filter` or
 `ident` can make the file the compiler reads differ from the one the audit
@@ -193,8 +215,9 @@ submodule. A file with the old `100664` mode is read like any other.
   (see *Inventory checked in the trusted job* below).
 - When merging a PR would change an unsafe site (a line of
   `unsafe-inventory.txt`), an entry of `governance/unsafe-allowlist.toml`, a
-  key in `governance/allowed_signers` or a line of the toolchain files, the
-  `unsafe-review` check requires:
+  key in `governance/allowed_signers`, a line of the toolchain files or of
+  `.cargo/config.toml`, a file of the check itself or a package the audit
+  is built from, the `unsafe-review` check requires:
   1. the **`unsafe-review` label** on the PR; and
   2. **approvals** from at least `[review] approvals` people (1 today). An
      approval is either
@@ -263,7 +286,13 @@ submodule. A file with the old `100664` mode is read like any other.
     larger is refused), since its bytes are part of the digest; and, for
     context, every file the entries name compared with `main`: a diff when
     main's inventory records the file and merging changes it, otherwise the
-    whole file. Nothing is compared with BASE_BRANCH: a digest holds
+    whole file; a diff against `main` of every file of the check itself
+    that merging changes; and every signing key the PR adds, by its
+    `ssh-keygen` fingerprint, marked as your own key or not, with a warning
+    when a login main already lists (yours above all) would get another
+    key. A key that is not yours, or a second key for a listed login, needs
+    a second answer (`add key`) before anything is signed. Nothing is
+    compared with BASE_BRANCH: a digest holds
     wherever its content appears, and for a stacked PR the parent branch is
     whatever was last pushed to it, so a diff against it could leave out
     code the signature then covers in the PR into `main`. Git runs without your or the PR's
@@ -310,7 +339,12 @@ submodule. A file with the old `100664` mode is read like any other.
     same holds for data an unsafe block reads through a name: if a block
     copies a `const` into executable memory, the const is not part of the
     block's digest, so review such a block as covering whatever that name
-    may later hold, or keep the data inside the site. An entry
+    may later hold, or keep the data inside the site. More generally, a
+    digest covers tokens, not what the names in them resolve to: a change
+    elsewhere to an import or to the function a site calls can change what
+    a signed site does, without changing its entry. Review the functions an
+    unsafe site calls as part of it, and keep them in the allow-listed
+    crate. An entry
     stays signed for good: removing a site and adding the identical site
     back later needs no new signature.
   - **Keys.** `governance/allowed_signers` lists
@@ -487,10 +521,12 @@ submodule. A file with the old `100664` mode is read like any other.
   until an IOMMU is in use and evidenced (ADR 0009, KOS-401).
 - **Code that is not Rust source in a package.** C or assembly a build
   script compiles, objects or libraries a build script or linker argument
-  links in, and what a build script does when it runs. The audit scans
-  `build.rs` itself, but not files it generates (which only `include!` could
-  bring in, and that is rejected), and not what it passes to the linker.
-  Review build scripts as you would unsafe code.
+  links in, and what a build script does when it runs. Every build script
+  is an inventoried site (`build-script`), so changing one needs a
+  sign-off; files it generates cannot reach the compiler unscanned
+  (`include!` is rejected, and every `mod` must load a file the scan
+  read), but what it passes to the linker is not checked. Review build
+  scripts as you would unsafe code.
 - **Procedural macros from dependencies.** They run at build time and can
   generate any code; they fall under the dependency policy.
 
@@ -498,10 +534,10 @@ submodule. A file with the old `100664` mode is read like any other.
 
 | Check | Where | Fails when |
 |---|---|---|
-| `fzkml-unsafe-audit check` | `os-unsafe` → `audit` | a non-listed crate does not inherit the workspace lints; an allow-listed crate lacks a required lint; a crate-wide `allow(unsafe_code)` appears; an unsafe site is outside an allow-listed crate; the inventory is stale; the allow-list names a missing crate or omits owner, scope or issue; code the scan cannot see (`#[path]`, `include!`, `extern crate`, macro indirection, symbolic links, sources or path dependencies outside the scanned packages, `.rs` files outside every package, `[patch]`, `[replace]`, `workspace.exclude`, cargo config beyond the root file's checked aliases and listed codegen flags, `cargo-features`, an unlisted proc-macro crate, `#![feature]`, unparsed syntax, an unpinned `include_str!`/`include_bytes!`/`env!` in a site, a macro that splices its caller's tokens into unsafe code, a named `const` assembly operand, a static under an unsafe attribute whose value uses a name), with raw identifiers treated as plain ones |
+| `fzkml-unsafe-audit check` | `os-unsafe` → `audit` | a non-listed crate does not inherit the workspace lints; an allow-listed crate lacks a required lint; a crate-wide `allow(unsafe_code)` appears; an unsafe site is outside an allow-listed crate; the inventory is stale; the allow-list names a missing crate or omits owner, scope or issue; code the scan cannot see (`#[path]`, `include!`, `extern crate`, macro indirection, symbolic links, sources or path dependencies outside the scanned packages, `.rs` files outside every package, `[patch]`, `[replace]`, `workspace.exclude`, cargo config beyond the root file's checked aliases and listed codegen flags, `cargo-features`, an unlisted proc-macro crate, `#![feature]`, unparsed syntax, an unpinned `include_str!`/`include_bytes!`/`env!` in a site, a macro that splices its caller's tokens into unsafe code, a named `const` assembly operand, a static under an unsafe attribute whose value uses a name, a `mod` that loads a file the scan did not read, a name an unsafe macro body leaves to the call site), with raw identifiers treated as plain ones |
 | Negative cases (`tools/ci/unsafe-negative.sh`) | `os-unsafe` → `audit` | any of the deliberate violations (lints, inventory, allow-list, and each way to hide code from the scan) is *accepted*, or rejected for the wrong reason |
 | Clippy with `-D warnings` | `os-build` | an unsafe block lacks `SAFETY:`, or an unsafe fn lacks `# Safety` |
-| Review gate (`tools/ci/unsafe-review-gate.sh`) | `unsafe-review` (trusted; `unsafe-review (advisory)` reports only) | the base's audit fails on the merge result, the merge result holds a symbolic link or submodule, a `.gitattributes` line or file mode that changes a checkout, a watched file holds a hidden character or is TOML that Python cannot read, or merging would change the inventory, allow-list, signing keys, toolchain files or cargo config and the PR lacks the label or enough signed sign-offs (or, with `count_reviews = true`, eligible approvals of its head commit) |
+| Review gate (`tools/ci/unsafe-review-gate.sh`) | `unsafe-review` (trusted; `unsafe-review (advisory)` reports only) | the base's audit fails on the merge result, the merge result holds a symbolic link or submodule, a `.gitattributes` line or file mode that changes a checkout, a watched file holds a hidden character or is TOML that Python cannot read, or merging would change the inventory, allow-list, signing keys, toolchain files, cargo config, the check's own files or the packages the audit is built from and the PR lacks the label or enough signed sign-offs (or, with `count_reviews = true`, eligible approvals of its head commit) |
 | Review gate tests (`tools/ci/unsafe-review-test.sh`) | `audit` | the gate miscounts reviews (stale, dismissed, self, bot, app, deleted, non-collaborator, unlisted, beyond page 1, exactly 5,000 vs. more), misreads a criss-cross history, rename, deletion, conflict, stacked or retargeted PR, moved base or changed gate, decides on malformed data, an unusable base policy or an API error, counts a review under `count_reviews = false`, lets audit output or a file name into the summary, counts a tag whose body is not its digest's or holds free text, or a workflow loses its trusted/advisory shape; the sign-off script signs an inventory that does not match the code, leaves out an added site or a file it includes, compares a stacked PR with its parent branch instead of `main`, takes an error for a base branch, or shows non-ASCII unescaped |
 
 The negative cases run on every push and PR. Each CI log therefore shows the

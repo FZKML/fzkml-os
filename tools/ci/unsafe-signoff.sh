@@ -247,7 +247,7 @@ if (( ch_code != 0 )); then
   die "cannot compute the unsafe change (status $ch_code); nothing signed"
 fi
 if [[ ! -s "$work/entries" ]]; then
-  echo "Merging PR #$pr into $base_ref changes no unsafe site, allow-list entry, key, toolchain or cargo config line; nothing to sign."
+  echo "Merging PR #$pr into $base_ref changes no unsafe site, allow-list entry, key, toolchain, cargo config line or file of the check itself; nothing to sign."
   exit 0
 fi
 digest="$(change digest-file "$work/entries")"
@@ -285,8 +285,9 @@ if [[ -s "$work/added" ]]; then
       fi
       echo "-- $(show <<<"$entry" | tr '\t' ' ')"
       echo "   $file lines $first-$last:"
-      awk -v a="$first" -v b="$last" 'NR >= a && NR <= b { printf "%6d  %s\n", NR, $0 }' \
-        "$work/tree/$file" | show | sed 's/^/| /'
+      show <"$work/tree/$file" |
+        awk -v a="$first" -v b="$last" 'NR >= a && NR <= b { printf "%6d  %s\n", NR, $0 }' |
+        sed 's/^/| /'
       if [[ -n "$rest" ]]; then
         tr '\t' '\n' <<<"$rest" >>"$work/includes"
       fi
@@ -313,7 +314,7 @@ sys.exit(any(c < 32 and c not in (9, 10, 13) or c == 127 for c in b))' "$work/tr
       od -An -tx1 -v "$work/tree/$inc" | sed 's/^/| /'
     else
       echo "-- $inc: text, $size bytes, sha256 $sum:"
-      awk '{ printf "%6d  %s\n", NR, $0 }' "$work/tree/$inc" | show | sed 's/^/| /'
+      show <"$work/tree/$inc" | awk '{ printf "%6d  %s\n", NR, $0 }' | sed 's/^/| /'
     fi
   done < <(LC_ALL=C sort -u "$work/includes")
   echo
@@ -353,6 +354,65 @@ if (( ${#files[@]} )); then
     echo
   fi
 fi
+# The check's own files (the audit, the gate, its workflows): how they
+# differ from main. Their entries name whole-file digests.
+check_files=()
+while IFS= read -r f; do
+  check_files+=("$f")
+done < <(awk -F'\t' '$3 ~ /^sha256:[0-9a-f]+$/ { print $2 }' "$work/entries" | LC_ALL=C sort -u)
+if (( ${#check_files[@]} )); then
+  echo "== The check itself changes: diff against main of its files (every line prefixed with '| ') =="
+  pure_git --no-pager diff --text --no-color --no-ext-diff --no-textconv \
+    "$trusted" "$merged" -- "${check_files[@]}" | show | sed 's/^/| /'
+  echo
+fi
+# Keys: what each added signing key is, by fingerprint, and whose.
+key_warn=0
+if awk -F'\t' -v p="$signers_path" '$1 == "+" && $2 == p { f = 1 } END { exit !f }' "$work/entries"; then
+  echo "== Signing keys this adds (a key listed here can sign off any unsafe code) =="
+  while IFS= read -r line; do
+    read -r -a words <<<"$line"
+    principals="${words[0]}"
+    ktype=""
+    kb64=""
+    for (( i = 1; i + 1 < ${#words[@]}; i++ )); do
+      if [[ "${words[i]}" =~ ^(ssh-|ecdsa-|sk-) ]]; then
+        ktype="${words[i]}"
+        kb64="${words[i + 1]}"
+        break
+      fi
+    done
+    printf '%s %s\n' "$ktype" "$kb64" >"$work/newkey.pub"
+    fp="$(ssh-keygen -lf "$work/newkey.pub" 2>/dev/null | awk '{ print $2 }')"
+    [[ -n "$fp" ]] || fp="(not a key ssh-keygen reads)"
+    if [[ "$ktype $kb64" == "$key_type $key_b64" ]]; then
+      whose="your own key"
+    else
+      whose="NOT your key"
+      key_warn=1
+    fi
+    echo "-- $(show <<<"$principals"): $(show <<<"$ktype") $fp, $whose"
+    IFS=, read -r -a names <<<"$principals"
+    for name in "${names[@]}"; do
+      if awk -v n="$name" -v k="$ktype $kb64" '
+        /^[[:space:]]*(#|$)/ { next }
+        { split($1, ps, ","); hit = 0
+          for (j in ps) if (ps[j] == n) hit = 1
+          if (!hit) next
+          for (i = 2; i < NF; i++) if ($i " " $(i + 1) == k) next
+          f = 1 }
+        END { exit !f }' "$work/allowed_signers"; then
+        key_warn=1
+        if [[ "$name" == "$login" ]]; then
+          echo "   WARNING: this gives YOUR login $login a key other than the one main lists for you"
+        else
+          echo "   WARNING: main already lists a different key for $(show <<<"$name")"
+        fi
+      fi
+    done
+  done < <(awk -F'\t' -v p="$signers_path" '$1 == "+" && $2 == p { print $3 }' "$work/entries")
+  echo
+fi
 # The entries again, last, so no diff text can stand in for them above the
 # question.
 echo "== The $n_entries entries you are signing (again) =="
@@ -364,6 +424,10 @@ echo
 if [[ "${UNSAFE_SIGNOFF_YES:-}" != 1 ]]; then
   read -r -p "Have you reviewed these $n_entries entries and the code they record, and do you sign them off? Type 'yes': " answer </dev/tty
   [[ "$answer" == yes ]] || { echo "Not signed."; exit 1; }
+  if (( key_warn )); then
+    read -r -p "This adds a signing key that is not yours, or changes whose key a login has. Type 'add key' to sign anyway: " answer </dev/tty
+    [[ "$answer" == "add key" ]] || { echo "Not signed."; exit 1; }
+  fi
 fi
 
 {

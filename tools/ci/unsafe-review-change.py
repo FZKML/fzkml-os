@@ -35,6 +35,15 @@ for the watched files:
   same lines. A file that Python's TOML 1.0 parser cannot read is refused
   (exit status 3): its change could not be shown for what it means.
 
+- The check itself: every file under tools/unsafe-audit/, the gate's
+  scripts (tools/ci/unsafe-review-gate.sh, -change.py, -decide.jq,
+  unsafe-signoff.sh) and its workflows, one entry per file naming the
+  SHA-256 of its bytes (`sha256:HEX`), so a PR that changes how unsafe
+  code is checked needs a sign-off like one that changes unsafe code; and
+  the packages fzkml-unsafe-audit depends on in Cargo.lock, one entry per
+  package (`NAME VERSION SOURCE CHECKSUM`), since the audit is built from
+  them.
+
 `digest` prints the SHA-256 of the entries (each followed by a newline);
 `digest-file` the SHA-256 of a file's bytes.
 `covers` prints how many entries of the file NEEDED (one per line) the
@@ -86,6 +95,14 @@ CARGO_CONFIG = ".cargo/config.toml"
 WATCHED = (INVENTORY, ALLOWLIST, SIGNERS, CARGO_CONFIG) + TOOLCHAINS
 # Watched files compared by meaning.
 TOML_FILES = (ALLOWLIST, CARGO_CONFIG, "rust-toolchain.toml")
+# The check itself, compared file by file (whole-file digests).
+AUDIT_DIR = "tools/unsafe-audit"
+GATE_FILES = ("tools/ci/unsafe-review-gate.sh", "tools/ci/unsafe-review-change.py",
+              "tools/ci/unsafe-review-decide.jq", "tools/ci/unsafe-signoff.sh",
+              ".github/workflows/unsafe-review.yml",
+              ".github/workflows/unsafe-review-advisory.yml")
+AUDIT_PACKAGE = "fzkml-unsafe-audit"
+LOCK = "Cargo.lock"
 
 # Git without any user or system configuration.
 GIT_ENV = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
@@ -225,8 +242,73 @@ def lines_of(path: str, data: bytes | None) -> list[str]:
     return numbered(record_lines(path, data))
 
 
+def tree_files(rev: str, prefix: str) -> list[str]:
+    out = subprocess.run(["git", "ls-tree", "-r", "-z", "--name-only", "--full-tree", rev,
+                          "--", prefix], env=GIT_ENV, capture_output=True, check=True).stdout
+    return [os.fsdecode(p) for p in out.split(b"\0") if p]
+
+
+def whole_files(rev: str) -> dict[str, str]:
+    """PATH -> sha256:HEX for every file of the check itself at REV."""
+    paths = tree_files(rev, AUDIT_DIR) + [p for p in GATE_FILES if blob(rev, p) is not None]
+    out = {}
+    for path in paths:
+        data = blob(rev, path)
+        if data is not None:
+            out[path] = "sha256:" + hashlib.sha256(data).hexdigest()
+    return out
+
+
+def lock_lines(data: bytes | None) -> list[str]:
+    """The packages the audit is built from, as Cargo.lock pins them."""
+    if data is None:
+        return []
+    try:
+        lock = tomllib.loads(data.decode("utf-8"))
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError):
+        raise Refused(f"{LOCK} is not TOML that Python's tomllib reads") from None
+    pkgs = lock.get("package", [])
+    if not isinstance(pkgs, list) or not all(isinstance(p, dict) for p in pkgs):
+        raise Refused(f"{LOCK} has no list of packages")
+    by_name: dict[str, list[dict]] = collections.defaultdict(list)
+    for p in pkgs:
+        by_name[str(p.get("name"))].append(p)
+
+    def resolve(dep: str) -> list[dict]:
+        name, _, version = str(dep).partition(" ")
+        version = version.split(" ")[0]
+        return [p for p in by_name.get(name, []) if not version or p.get("version") == version]
+
+    todo = list(by_name.get(AUDIT_PACKAGE, []))
+    seen: dict[tuple, dict] = {}
+    while todo:
+        p = todo.pop()
+        key = (p.get("name"), p.get("version"), p.get("source"))
+        if key in seen:
+            continue
+        seen[key] = p
+        for dep in p.get("dependencies", []):
+            todo.extend(resolve(dep))
+    return sorted(
+        " ".join(json.dumps(p.get(k), ensure_ascii=True) for k in ("name", "version", "source", "checksum"))
+        for p in seen.values())
+
+
 def entries(base: str, merged: str) -> list[str]:
     result = []
+    before_files, after_files = whole_files(base), whole_files(merged)
+    for path in sorted(set(before_files) | set(after_files)):
+        if before_files.get(path) != after_files.get(path):
+            if path in before_files:
+                result.append(f"-\t{path}\t{before_files[path]}")
+            if path in after_files:
+                result.append(f"+\t{path}\t{after_files[path]}")
+    before_lock = collections.Counter(lock_lines(blob(base, LOCK)))
+    after_lock = collections.Counter(lock_lines(blob(merged, LOCK)))
+    for line in sorted((before_lock - after_lock).elements()):
+        result.append(f"-\t{LOCK}\t{line}")
+    for line in sorted((after_lock - before_lock).elements()):
+        result.append(f"+\t{LOCK}\t{line}")
     for path in WATCHED:
         before = collections.Counter(lines_of(path, blob(base, path)))
         after = collections.Counter(lines_of(path, blob(merged, path)))

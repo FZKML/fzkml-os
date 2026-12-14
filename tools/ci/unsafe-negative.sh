@@ -295,6 +295,19 @@ mkdir -p "$work/tree/kernel/.cargo"
 printf '[alias]\nk = "build"\n' >"$work/tree/kernel/.cargo/config.toml"
 expect_failure "cargo-config-below-the-root" "only .cargo/config.toml at the workspace root is allowed" audit
 
+fresh
+printf '\nmod generated;\n' >>"$work/tree/kernel/src/main.rs"
+expect_failure "module-written-at-build-time" "which is not a committed file of the package" audit
+
+fresh
+printf 'fn main() {}\n' >"$work/tree/kernel/build.rs"
+expect_failure "new-build-script" "unsafe-inventory.txt is out of date" audit
+
+fresh
+# shellcheck disable=SC2016 # literal Rust, not shell
+printf '\n#[allow(unsafe_code)]\nmod hw {\n    macro_rules! halt { () => { unsafe { hlt() } }; }\n}\n' >>"$work/tree/kernel/src/main.rs"
+expect_failure "unsafe-macro-calls-a-name-resolved-at-the-call-site" "forbidden:macro-free-name is not allowed" audit
+
 {
   echo "## Unsafe policy negative cases"
   echo
