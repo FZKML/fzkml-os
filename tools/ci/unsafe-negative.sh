@@ -393,6 +393,25 @@ fresh
 printf '\nmacro_rules! id { ($($t:tt)*) => { $($t)* } }\nid! { mod gen; }\n' >>"$work/tree/kernel/src/main.rs"
 expect_failure "module-inside-a-macro" "forbidden:mod-in-macro is not allowed" audit
 
+# A link attribute links a library file whose bytes no digest covers.
+fresh
+printf '\n#[allow(unsafe_code)]\n#[link(name = "fw")]\nunsafe extern "C" {\n    fn fw_init();\n}\n' >>"$work/tree/kernel/src/main.rs"
+expect_failure "link-attribute" "forbidden:link is not allowed" audit
+
+# Members are package directories spelled exactly: a pattern part with no
+# wildcard is looked up through the file system, which on macOS folds case
+# (`tools/*/Q/..` matches tools/evil/q there), and '..' or a glob can name
+# different directories on different checkouts.
+fresh
+sed -i 's|"tools/qemu"|"tools/qemu/../qemu"|' "$work/tree/Cargo.toml"
+expect_failure "member-with-a-dot-dot-part" "members entry 'tools/qemu/../qemu' is not a package directory" audit
+fresh
+sed -i 's|"tools/qemu"|"tools/qem[u]"|' "$work/tree/Cargo.toml"
+expect_failure "member-as-a-glob" "members entry 'tools/qem[u]' is not a package directory" audit
+fresh
+sed -i 's|^members = \(.*\)$|members = \1\ndefault-members = ["tools/deps-ledger/../qemu"]|' "$work/tree/Cargo.toml"
+expect_failure "default-member-as-a-path" "default-members entry 'tools/deps-ledger/../qemu' is not a package directory" audit
+
 # rustc lexes `cr#""` as three tokens before edition 2021; syn always as
 # one literal, so in a 2018 crate it hides the code up to the next `"#`.
 fresh

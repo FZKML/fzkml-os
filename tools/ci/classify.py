@@ -53,6 +53,9 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Cargo.lock", (FULL,)),
     ("rust-toolchain.toml", (FULL,)),
     (".cargo/*", (FULL,)),
+    # What a checkout writes: every file of every build.
+    (".gitattributes", (FULL,)),
+    ("*/.gitattributes", (FULL,)),
     ("rustfmt.toml", ("build",)),
     ("deny.toml", ("deps",)),
     # Lane scripts select their own lane.

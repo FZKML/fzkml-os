@@ -649,6 +649,77 @@ fn check() -> Result<u8> {
 /// edition 2021 and later do.
 const EDITION: &str = "2024";
 
+/// Workspace members must be the package directories themselves, spelled
+/// exactly, lower-case and without glob patterns: cargo expands a pattern
+/// part with no wildcard by asking the file system, so on a case-insensitive
+/// checkout (macOS, Windows) `tools/*/Q/..` also matches `tools/evil/q` and
+/// adds a package the audit here never sees as a member.
+fn member_problems(root: &Table, packages: &[Package]) -> Vec<String> {
+    let mut problems = Vec::new();
+    let workspace = root.get("workspace");
+    let list = |key: &str| -> Option<Vec<Option<String>>> {
+        let v = workspace.and_then(|w| w.get(key))?;
+        Some(match v.as_array() {
+            Some(a) => a.iter().map(|e| e.as_str().map(str::to_string)).collect(),
+            None => vec![None],
+        })
+    };
+    let members = list("members").unwrap_or_default();
+    let mut named = BTreeSet::new();
+    for (key, entries) in [
+        ("members", members),
+        (
+            "default-members",
+            list("default-members").unwrap_or_default(),
+        ),
+    ] {
+        for entry in entries {
+            match entry {
+                Some(e) if is_member_path(&e) => {
+                    if key == "members" {
+                        named.insert(e);
+                    } else if !named.contains(&e) {
+                        problems.push(format!(
+                            "Cargo.toml: [workspace] default-members entry '{e}' is not in members"
+                        ));
+                    }
+                }
+                other => problems.push(format!(
+                    "Cargo.toml: [workspace] {key} entry {} is not a package directory spelled as [a-z0-9_-] parts with '/' between them (no glob pattern, '.', '..' or capital letter): a case-insensitive checkout can read it as other directories",
+                    other.map_or_else(|| "that is not a string".to_string(), |e| format!("'{}'", scan::plain_text(&e)))
+                )),
+            }
+        }
+    }
+    let dirs: BTreeSet<String> = packages
+        .iter()
+        .map(|p| p.dir.clone())
+        .filter(|d| !d.is_empty())
+        .collect();
+    for d in dirs.difference(&named) {
+        problems.push(format!(
+            "Cargo.toml: package '{}' is a workspace member that [workspace] members does not name as it is",
+            scan::plain_text(d)
+        ));
+    }
+    for d in named.difference(&dirs) {
+        problems.push(format!(
+            "Cargo.toml: [workspace] members names '{d}', which is not a package cargo found"
+        ));
+    }
+    problems
+}
+
+fn is_member_path(e: &str) -> bool {
+    !e.is_empty()
+        && e.split('/').all(|part| {
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+        })
+}
+
 fn build_input_problems(root: &Table, packages: &[Package]) -> Result<Vec<String>> {
     let mut problems = Vec::new();
     let excluded = root
@@ -662,6 +733,7 @@ fn build_input_problems(root: &Table, packages: &[Package]) -> Result<Vec<String
                 .into(),
         );
     }
+    problems.extend(member_problems(root, packages));
     for p in packages {
         let m = slash_path(
             p.manifest
