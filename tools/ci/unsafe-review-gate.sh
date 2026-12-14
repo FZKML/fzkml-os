@@ -27,6 +27,11 @@
 # scanned by the base's audit with a toolchain that ignores the PR's cargo and
 # rustup configuration.
 set -euo pipefail
+# The job log shows text from the PR (the audit's output, refusals, file
+# names). A line of it that starts with `::` would be read by the runner
+# as a workflow command (masks, annotations). This gate issues none, so it
+# turns them off for the rest of the step, with a token nobody can guess.
+echo "::stop-commands::$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
 
 : "${REPO:?}" "${PR:?}" "${HEAD_SHA:?}"
 summary="${GITHUB_STEP_SUMMARY:-/dev/null}"

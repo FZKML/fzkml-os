@@ -225,6 +225,11 @@ impl Scanner<'_> {
             match pinned {
                 Some(files) => {
                     for (path, bytes) in files {
+                        if ASM_MACROS.contains(&kind)
+                            && asm_directive(&String::from_utf8_lossy(&bytes)).is_some()
+                        {
+                            self.push("forbidden:asm-file-directive", span, tokens.clone());
+                        }
                         hasher.update(b"\0");
                         hasher.update(path.as_bytes());
                         hasher.update(b"\0");
@@ -482,8 +487,17 @@ fn free_name(tokens: &TokenStream, bound: &std::collections::BTreeSet<String>) -
             TokenTree::Ident(id) => {
                 let name = ident_name(id);
                 let prev = i.checked_sub(1).and_then(|j| tts.get(j));
-                let ok = punct(prev, ':') // a later segment of a path: its start decides
-                    || punct(prev, '.')
+                let before = i.checked_sub(2).and_then(|j| tts.get(j));
+                // A later segment of a `::` path (its start decides), or a
+                // field or method after a lone `.` (not `..`, `..=`), but
+                // not a value after a lone `:` (`S { f: name() }`).
+                let path_segment = punct(prev, ':')
+                    && matches!(before, Some(TokenTree::Punct(p))
+                        if p.as_char() == ':' && p.spacing() == proc_macro2::Spacing::Joint);
+                let member = punct(prev, '.')
+                    && !matches!(before, Some(TokenTree::Punct(p)) if p.as_char() == '.');
+                let ok = path_segment
+                    || member
                     || punct(prev, '\'')
                     || (punct(prev, '$') && name == "crate")
                     || BARE_WORDS.contains(&name.as_str())
@@ -593,6 +607,7 @@ pub(crate) const FORBIDDEN_KINDS: &[&str] = &[
     "forbidden:asm-const",
     "forbidden:static-value",
     "forbidden:macro-free-name",
+    "forbidden:asm-file-directive",
 ];
 
 /// Macros that read a file or the build environment into the code. Inside a
@@ -608,7 +623,14 @@ const INCLUDE_DATA: &[&str] = &[
 
 /// Built-in macros that compile code the scan cannot see, or unsafe
 /// assembly. They may not be imported under another name.
-const HAZARD_MACROS: &[&str] = &["include", "asm", "global_asm", "naked_asm"];
+const HAZARD_MACROS: &[&str] = &[
+    "include",
+    "include_str",
+    "include_bytes",
+    "asm",
+    "global_asm",
+    "naked_asm",
+];
 
 /// Attribute names that are unsafe to apply (`#[unsafe(..)]` and the
 /// pre-2024 spellings), also looked for inside `cfg_attr`.
@@ -628,6 +650,80 @@ fn contains_ident(tokens: &TokenStream, names: &[&str]) -> bool {
     })
 }
 
+/// Assembler text that could read a file the site's digest does not cover:
+/// `.incbin` or `.include` (any letter case), `.altmacro` (which changes
+/// how macro text is put together), or a statement whose first word comes
+/// from a macro argument (`\\x`), the one way to build a directive's name
+/// from pieces. `.macro`, `.irp` and `.rept` stay usable: their text is all
+/// in the site.
+fn asm_directive(text: &str) -> Option<String> {
+    let lower = text.to_ascii_lowercase();
+    let b = lower.as_bytes();
+    for (i, _) in lower.match_indices('.') {
+        let word: String = b[i + 1..]
+            .iter()
+            .take_while(|c| c.is_ascii_alphanumeric() || **c == b'_')
+            .map(|c| *c as char)
+            .collect();
+        if matches!(word.as_str(), "incbin" | "include" | "altmacro") {
+            return Some(format!(".{word}"));
+        }
+    }
+    for statement in text.split(['\n', ';']) {
+        let mut rest = statement.trim_start();
+        // Labels (`name:`, also `name:insn`) come first.
+        loop {
+            let word = rest
+                .split(|c: char| c.is_whitespace() || c == ',')
+                .next()
+                .unwrap_or("");
+            match word.find(':') {
+                Some(k) => rest = rest[k + 1..].trim_start(),
+                None => break,
+            }
+        }
+        let first = rest
+            .split(|c: char| c.is_whitespace() || c == ',')
+            .next()
+            .unwrap_or("");
+        if first.contains('\\') {
+            return Some(format!(
+                "a statement starting with a macro argument ({first})"
+            ));
+        }
+    }
+    None
+}
+
+/// In the arguments of every assembly macro call in TOKENS: a string with
+/// a file directive, or a macro call other than `include_str!` (pinned)
+/// and `cfg!`, which could put such a directive together (`concat!`).
+fn asm_text_bad(tokens: &TokenStream) -> bool {
+    let tts: Vec<TokenTree> = tokens.clone().into_iter().collect();
+    tts.iter().enumerate().any(|(i, t)| match t {
+        TokenTree::Ident(id) if ASM_MACROS.contains(&ident_name(id).as_str()) => {
+            matches!(tts.get(i + 1), Some(TokenTree::Punct(p)) if p.as_char() == '!')
+                && matches!(tts.get(i + 2), Some(TokenTree::Group(g)) if asm_args_bad(&g.stream()))
+        }
+        TokenTree::Group(g) => asm_text_bad(&g.stream()),
+        _ => false,
+    })
+}
+
+fn asm_args_bad(args: &TokenStream) -> bool {
+    let tts: Vec<TokenTree> = args.clone().into_iter().collect();
+    tts.iter().enumerate().any(|(i, t)| match t {
+        TokenTree::Literal(l) => syn::parse2::<syn::LitStr>(TokenTree::Literal(l.clone()).into())
+            .is_ok_and(|s| asm_directive(&s.value()).is_some()),
+        TokenTree::Ident(id) => {
+            matches!(tts.get(i + 1), Some(TokenTree::Punct(p)) if p.as_char() == '!')
+                && !matches!(ident_name(id).as_str(), "include_str" | "cfg")
+        }
+        TokenTree::Group(g) => asm_args_bad(&g.stream()),
+        _ => false,
+    })
+}
+
 /// Whether a source file calls `include_str!`, `include_bytes!` or
 /// `include!` anywhere (strings and comments aside): the audit's own source
 /// may not, since the file read in would not be one the check watches.
@@ -635,7 +731,7 @@ pub(crate) fn reads_in_files(text: &str) -> Result<bool, String> {
     let tokens: TokenStream = text
         .parse()
         .map_err(|e| format!("cannot tokenize: {e:?}"))?;
-    Ok(contains_macro_call(
+    Ok(contains_ident(
         &tokens,
         &["include", "include_str", "include_bytes"],
     ))
@@ -1021,6 +1117,9 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
             );
         }
         let all = m.to_token_stream();
+        if asm_text_bad(&all) {
+            self.push("forbidden:asm-file-directive", m.span_start(), all.clone());
+        }
         if asm_const_named(&all)
             || (ASM_MACROS.contains(&name.as_str()) && asm_operands_bad(&m.tokens))
         {
@@ -1046,6 +1145,7 @@ mod tests {
         match path {
             "boot.s" => Some(b"hlt".to_vec()),
             "t.bin" => Some(vec![0xf4, 0xc3]),
+            "inc.s" => Some(b"  .INCBIN \"blob.bin\"\n".to_vec()),
             _ => None,
         }
     }
@@ -1289,6 +1389,54 @@ mod tests {
                 "items! { macro_rules! p { () => { unsafe { hlt() } } } }",
                 "forbidden:macro-free-name",
             ),
+            (
+                "macro_rules! p { () => { let _r = unsafe { ..park() }; } }",
+                "forbidden:macro-free-name",
+            ),
+            (
+                "macro_rules! p { () => { let _r = unsafe { 0..=park() }; } }",
+                "forbidden:macro-free-name",
+            ),
+            (
+                "macro_rules! p { () => { unsafe { $crate::Entry { v: f(1usize) } } } }",
+                "forbidden:macro-free-name",
+            ),
+            // Renaming a file-reading macro hides it from every rule.
+            ("use core::include_str as data;", "forbidden:macro-rename"),
+            ("use ::std::include_bytes as raw;", "forbidden:macro-rename"),
+            // Assembler directives that read files or build text.
+            (
+                "core::arch::global_asm!(\".incbin \\\"blob.bin\\\"\");",
+                "forbidden:asm-file-directive",
+            ),
+            (
+                "fn f() { unsafe { core::arch::asm!(\"nop\", \".Include \\\"x.s\\\"\") } }",
+                "forbidden:asm-file-directive",
+            ),
+            (
+                "core::arch::global_asm!(r#\".altmacro\"#);",
+                "forbidden:asm-file-directive",
+            ),
+            (
+                "core::arch::global_asm!(concat!(\".inc\", \"bin x\"));",
+                "forbidden:asm-file-directive",
+            ),
+            (
+                "core::arch::global_asm!(include_str!(\"inc.s\"));",
+                "forbidden:asm-file-directive",
+            ),
+            (
+                "core::arch::global_asm!(r#\".macro m a, b\"#, r#\"  .\\a\\b \"f\"\"#, r#\".endm\"#, r#\"m inc, bin\"#);",
+                "forbidden:asm-file-directive",
+            ),
+            (
+                "core::arch::global_asm!(r#\".macro m a\"#, r#\"x: \\a \"f\"\"#, r#\".endm\"#);",
+                "forbidden:asm-file-directive",
+            ),
+            (
+                "macro_rules! m { () => { core::arch::global_asm!(\".incbin \\\"x\\\"\"); } }",
+                "forbidden:asm-file-directive",
+            ),
             // Values pasted into assembly or into a symbol through a name.
             (
                 "core::arch::global_asm!(\".quad {}\", const OP);",
@@ -1503,6 +1651,11 @@ mod tests {
             "macro_rules! p { () => {\n /// Doc.\n #[allow(unsafe_code)]\n unsafe { let mut x = 0u8; ::core::ptr::write_volatile(&mut x as *mut u8, 1); x.wrapping_add(1) } } }",
             "macro_rules! p { () => { fn f(a: u8) -> u8 { a } unsafe { $crate::g(f(1)) } } }",
             "macro_rules! safe { () => { hlt() } }",
+            "macro_rules! p { () => { unsafe { $crate::S { v: 1 }.run(0..2) } } }",
+            "core::arch::global_asm!(\".pushsection .text.f, \\\"a\\\"\", \"F: .byte {q}\", \".popsection\", q = const cfg!(feature = \"x\") as u8);",
+            "core::arch::global_asm!(include_str!(\"boot.s\"), options(att_syntax, raw));",
+            "fn f() { unsafe { core::arch::asm!(\"mov rax, [rip + .Lmacro_label]\") } }",
+            r#"core::arch::global_asm!(".macro ISR n, err", "isr_\\n:", "    .if \\err == 0", "    push 0", "    .endif", "    push \\n", ".endm", ".irp n, 8, 10", "ISR \\n, 1", ".endr", ".rept 2", "nop", ".endr");"#,
         ] {
             assert!(forbidden(src).is_empty(), "{src}: {:?}", kinds(src));
         }

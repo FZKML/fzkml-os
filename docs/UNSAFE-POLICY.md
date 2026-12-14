@@ -138,7 +138,9 @@ path, `$crate::cpu::hlt()` or `::core::ptr::write_volatile(..)`: a plain
 `hlt()`, `crate::`, `self::` or `super::` path resolves where the macro is
 called, so the code a signed body runs could differ from call site to call
 site. Names the body itself binds (`let`, parameters, items it defines),
-keywords and primitive types are fine.
+keywords and primitive types are fine; a name after a lone `:` (a field
+value, `S { f: g() }`) or after `..` is not a path segment and must be
+anchored too.
 
 ### Code the scan must see
 
@@ -153,7 +155,8 @@ Names are compared as the compiler resolves them, so a raw identifier
 | `#[path = ...]`, also inside `cfg_attr` or written in a macro | loads a module from any file, including one that is not `.rs` or lies outside the package |
 | `mod x;` for which neither `x.rs` nor `x/mod.rs` is a file the scan read | the compiler would load a file written at build time (by a build script, for example), which nothing scans |
 | `mod x;` in a build script, or a `[build-dependencies]` entry with a `path` | code that runs at build time and can rewrite the sources, outside the build script's digest |
-| `include!`, `include_str!` or `include_bytes!` anywhere in the audit's own source | the file read in would change the audit without being a file of the check |
+| `include!`, `include_str!` or `include_bytes!` anywhere in the audit's own source, called or named (a `use` under another name included) | the file read in would change the audit without being a file of the check |
+| in assembly text (an `asm!`, `global_asm!` or `naked_asm!` template, or a file one pins with `include_str!`): `.incbin`, `.include` or `.altmacro` in any letter case, a statement whose first word comes from a macro argument (`.\a`, `\a "f"`), or a macro call other than `include_str!` and `cfg!` among the arguments | the assembler would read in a file whose bytes the site's digest does not cover; `.macro`, `.irp` and `.rept` stay usable, since their text is all in the site |
 | a name in the body of a macro that holds unsafe code, other than a `$crate::` or `::` path or a name the body binds | it resolves where the macro is called, so the signed body does not say what it calls |
 | `include!`, or the word `include` anywhere in a macro's tokens | pastes in a file the scan never parses |
 | inside an unsafe site, `env!`, `option_env!`, or `include_str!`/`include_bytes!` of anything but a literal path below the source file's directory (no `..`) naming a regular file; any of these inside a macro body | the site's digest could not cover what it reads in (an `include_str!` in a macro resolves against wherever the macro is used) |
@@ -164,7 +167,7 @@ Names are compared as the compiler resolves them, so a raw identifier
 | a `macro_rules!` (or a macro invocation) whose tokens hold unsafe code and a metavariable other than `$crate` | each call could put new code into the unsafe code, and a call is no site |
 | a `const` operand of `asm!`, `global_asm!` or `naked_asm!` that is not a literal | its value is pasted into the assembly text, so a const defined elsewhere could change the instructions |
 | a static under an unsafe attribute (`no_mangle`, `export_name`, `link_section`) whose type or value uses a name (anything but primitive types, literals and a pinned `include_bytes!`/`include_str!`), or any such static written inside a macro | what the symbol or section holds would depend on code outside the site's digest (`static BLOB: [u8; 2] = CODE;` in an executable section) |
-| importing `include`, `asm`, `global_asm` or `naked_asm` under another name (`use core::include as inc`) | the call would no longer name the macro |
+| importing `include`, `include_str`, `include_bytes`, `asm`, `global_asm` or `naked_asm` under another name (`use core::include as inc`) | the call would no longer name the macro |
 | `extern crate` other than `core`, `alloc`, `std`, `test`, `proc_macro` | can load a prebuilt library from a `-L` search path |
 | a macro called through a metavariable (`$m!`), or a metavariable anywhere in an attribute (`#[$a]`, `#[cfg_attr(all(), $p = "x")]`) | hides which macro or attribute the expansion uses |
 | a package directory or source path with a character outside `A-Z a-z 0-9 . _ - /`, or a part starting with `-` | the inventory is tab-separated, and paths are shown to the signer and passed to git |
@@ -178,8 +181,11 @@ Names are compared as the compiler resolves them, so a raw identifier
 
 None of these is used today. A PR that needs one changes the audit first.
 
-The toolchain files (`rust-toolchain.toml`, `rust-toolchain`) and
-`.cargo/config.toml` are watched like the inventory: changing the toolchain
+The toolchain file and `.cargo/config.toml` are watched like the
+inventory (only `rust-toolchain.toml` at the workspace root is allowed:
+the legacy `rust-toolchain` file, or one in a subdirectory, fails the
+audit, since rustup reads the legacy file as TOML where line order
+decides, while the change compares it as a set of lines): changing the toolchain
 or the build configuration needs the same review, since a nightly enables
 syntax the scan may not read and the config decides how the kernel is
 built. The TOML files are compared by meaning, as the allow-list is; a

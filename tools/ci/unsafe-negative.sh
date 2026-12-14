@@ -333,6 +333,28 @@ fresh
 printf '\n#[allow(dead_code)]\nconst EXTRA: &str = include_str!("../Cargo.toml");\n' >>"$work/tree/tools/unsafe-audit/src/main.rs"
 expect_failure "audit-reading-a-file-in" "the audit may not use include!, include_str! or include_bytes!" audit
 
+fresh
+printf '\n#[allow(unsafe_code)]\nmod blob {\n    core::arch::global_asm!(".pushsection .text.blob, \\"ax\\"", ".incbin \\"kernel/blob.bin\\"", ".popsection");\n}\n' >>"$work/tree/kernel/src/main.rs"
+printf '\364\353\375' >"$work/tree/kernel/blob.bin"
+expect_failure "assembly-reading-a-file" "forbidden:asm-file-directive is not allowed" audit
+
+fresh
+# shellcheck disable=SC2016 # literal Rust, not shell
+printf '\n#[allow(unsafe_code)]\nmod hw {\n    macro_rules! park { () => { let _r = unsafe { ..park() }; }; }\n}\n' >>"$work/tree/kernel/src/main.rs"
+expect_failure "unsafe-macro-name-after-a-range" "forbidden:macro-free-name is not allowed" audit
+
+fresh
+printf '\nuse core::include_str as data;\n#[allow(dead_code)]\nconst EXTRA: &str = data!("../Cargo.toml");\n' >>"$work/tree/tools/unsafe-audit/src/main.rs"
+expect_failure "audit-reading-a-file-in-under-another-name" "the audit may not use include!, include_str! or include_bytes!" audit
+
+fresh
+printf '[toolchain]\nchannel = "nightly"\n' >"$work/tree/rust-toolchain"
+expect_failure "legacy-toolchain-file" "rust-toolchain: only rust-toolchain.toml at the workspace root is allowed" audit
+
+fresh
+printf '[toolchain]\nchannel = "nightly"\n' >"$work/tree/kernel/rust-toolchain.toml"
+expect_failure "toolchain-file-below-the-root" "kernel/rust-toolchain.toml: only rust-toolchain.toml at the workspace root is allowed" audit
+
 {
   echo "## Unsafe policy negative cases"
   echo
