@@ -672,6 +672,17 @@ fn build_input_problems(
             ));
         }
     }
+    // rustup reads the toolchain file nearest the directory cargo runs in.
+    // Only rust-toolchain.toml at the root, compared by meaning, is
+    // allowed: the legacy rust-toolchain file is read as TOML where line
+    // order decides, but compared as a set of lines.
+    for path in toolchain_files()? {
+        if path != "rust-toolchain.toml" {
+            problems.push(format!(
+                "{path}: only rust-toolchain.toml at the workspace root is allowed"
+            ));
+        }
+    }
     for (path, is_link) in cargo_configs()? {
         if is_link {
             problems.push(format!("{path}: cargo config must not be a symbolic link"));
@@ -871,6 +882,31 @@ fn check_rustflags(v: &Value) -> std::result::Result<(), String> {
 
 /// Every `.cargo/config` and `.cargo/config.toml` in the tree, outside the
 /// root `target` and `.git`, with whether it is a symbolic link.
+/// Every `rust-toolchain` or `rust-toolchain.toml`, at any depth.
+fn toolchain_files() -> Result<Vec<String>> {
+    let mut found = Vec::new();
+    let mut stack = vec![PathBuf::from(".")];
+    while let Some(d) = stack.pop() {
+        for entry in fs::read_dir(&d).map_err(|e| format!("{}: {e}", d.display()))? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            let kind = entry.file_type().map_err(|e| e.to_string())?;
+            let path = entry.path();
+            let rel = slash_path(path.strip_prefix(".").unwrap_or(&path));
+            if rel == "target" || rel == ".git" {
+                continue;
+            }
+            let name = entry.file_name();
+            if name == "rust-toolchain" || name == "rust-toolchain.toml" {
+                found.push(rel);
+            } else if kind.is_dir() {
+                stack.push(path);
+            }
+        }
+    }
+    found.sort();
+    Ok(found)
+}
+
 fn cargo_configs() -> Result<Vec<(String, bool)>> {
     let mut found = Vec::new();
     let mut stack = vec![PathBuf::from(".")];
