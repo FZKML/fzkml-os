@@ -271,12 +271,12 @@ expect_failure "cargo-features" "nightly" \
 fresh
 # shellcheck disable=SC2016 # literal Rust, not shell
 printf '\n#[allow(unsafe_code)]\nmod hw {\n    macro_rules! io { ($e:expr) => { unsafe { $e } } }\n}\n' >>"$work/tree/kernel/src/main.rs"
-expect_failure "macro-splicing-into-unsafe" "forbidden:macro-fragment is not allowed" audit
+expect_failure "macro-splicing-into-unsafe" "forbidden:unsafe-in-macro-rules is not allowed" audit
 
 fresh
 # shellcheck disable=SC2016 # literal Rust, not shell
 printf '\n#[allow(unsafe_code)]\nmod hw {\n    macro_rules! boot_asm { ($($t:tt)*) => { core::arch::global_asm!($($t)*); } }\n}\n' >>"$work/tree/kernel/src/main.rs"
-expect_failure "assembly-forwarding-macro" "forbidden:macro-fragment is not allowed" audit
+expect_failure "assembly-forwarding-macro" "forbidden:unsafe-in-macro-rules is not allowed" audit
 
 fresh
 printf '\nconst OP: u64 = 0x9090;\n#[allow(unsafe_code)]\nmod ga {\n    core::arch::global_asm!(".pushsection .text.g\\n.quad {}\\n.popsection", const super::OP);\n}\n' >>"$work/tree/kernel/src/main.rs"
@@ -306,7 +306,7 @@ expect_failure "new-build-script" "unsafe-inventory.txt is out of date" audit
 fresh
 # shellcheck disable=SC2016 # literal Rust, not shell
 printf '\n#[allow(unsafe_code)]\nmod hw {\n    macro_rules! halt { () => { unsafe { hlt() } }; }\n}\n' >>"$work/tree/kernel/src/main.rs"
-expect_failure "unsafe-macro-calls-a-name-resolved-at-the-call-site" "forbidden:macro-free-name is not allowed" audit
+expect_failure "unsafe-macro-calls-a-name-resolved-at-the-call-site" "forbidden:unsafe-in-macro-rules is not allowed" audit
 
 fresh
 printf 'mod gen;\nfn main() { gen::run(); }\n' >"$work/tree/kernel/build.rs"
@@ -341,7 +341,7 @@ expect_failure "assembly-reading-a-file" "forbidden:asm-file-directive is not al
 fresh
 # shellcheck disable=SC2016 # literal Rust, not shell
 printf '\n#[allow(unsafe_code)]\nmod hw {\n    macro_rules! park { () => { let _r = unsafe { ..park() }; }; }\n}\n' >>"$work/tree/kernel/src/main.rs"
-expect_failure "unsafe-macro-name-after-a-range" "forbidden:macro-free-name is not allowed" audit
+expect_failure "unsafe-macro-name-after-a-range" "forbidden:unsafe-in-macro-rules is not allowed" audit
 
 fresh
 printf '\nuse core::include_str as data;\n#[allow(dead_code)]\nconst EXTRA: &str = data!("../Cargo.toml");\n' >>"$work/tree/tools/unsafe-audit/src/main.rs"
@@ -365,7 +365,11 @@ expect_failure "asm-directive-from-a-placeholder" "forbidden:asm-file-directive 
 
 fresh
 printf '\n#[allow(unsafe_code)]\nmod hw {\n    macro_rules! park { () => { fn g(hlt: u8) -> u8 { hlt } unsafe { hlt() } }; }\n}\n' >>"$work/tree/kernel/src/main.rs"
-expect_failure "unsafe-macro-name-bound-only-in-an-inner-fn" "forbidden:macro-free-name is not allowed" audit
+expect_failure "unsafe-macro-name-bound-only-in-an-inner-fn" "forbidden:unsafe-in-macro-rules is not allowed" audit
+
+fresh
+printf '\n#[allow(unsafe_code)]\nmod hw {\n    macro_rules! park { () => { unsafe { 0u8.cpu_park() } }; }\n}\n' >>"$work/tree/kernel/src/main.rs"
+expect_failure "unsafe-macro-calling-a-method" "forbidden:unsafe-in-macro-rules is not allowed" audit
 
 # Another package of the audit's name, swapped in through the member list:
 # the audit built from this checkout's tools/unsafe-audit refuses the tree.

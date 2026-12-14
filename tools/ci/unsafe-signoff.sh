@@ -300,10 +300,9 @@ if [[ -s "$work/added" ]]; then
         (( first < 1 || first > last )); then
         die "main's audit reports a site it cannot show; nothing signed"
       fi
-      echo "-- $(show <<<"$entry" | tr '\t' ' ')"
-      echo "   $file lines $first-$last:"
-      LC_ALL=C awk -v a="$first" -v b="$last" 'NR >= a && NR <= b { printf "%6d  %s\n", NR, $0 }' \
-        <"$work/tree/$file" | show 2 | sed 's/^/| /'
+      printf -- '-- %s\n' "$entry" | show
+      printf '   %s lines %s-%s:\n' "$file" "$first" "$last" | show
+      change sanitize "$((cols - 2))" "$first" "$last" <"$work/tree/$file" | sed 's/^/| /'
       if [[ -n "$rest" ]]; then
         tr '\t' '\n' <<<"$rest" >>"$work/includes"
       fi
@@ -326,11 +325,11 @@ b.decode("utf-8")
 sys.exit(any(c < 32 and c not in (9, 10, 13) or c == 127 for c in b))' "$work/tree/$inc" 2>/dev/null; then
       (( size <= 65536 )) ||
         die "$inc is a binary file of $size bytes included by a site; too large to show here, so nothing signed"
-      echo "-- $inc: binary, $size bytes, sha256 $sum, as hex:"
+      printf -- '-- %s: binary, %s bytes, sha256 %s, as hex:\n' "$inc" "$size" "$sum" | show
       od -An -tx1 -v "$work/tree/$inc" | sed 's/^/| /'
     else
-      echo "-- $inc: text, $size bytes, sha256 $sum:"
-      LC_ALL=C awk '{ printf "%6d  %s\n", NR, $0 }' <"$work/tree/$inc" | show 2 | sed 's/^/| /'
+      printf -- '-- %s: text, %s bytes, sha256 %s:\n' "$inc" "$size" "$sum" | show
+      change sanitize "$((cols - 2))" 1 0 <"$work/tree/$inc" | sed 's/^/| /'
     fi
   done < <(LC_ALL=C sort -u "$work/includes")
   echo
@@ -418,17 +417,17 @@ if awk -F'\t' -v p="$signers_path" '$1 == "+" && $2 == p { f = 1 } END { exit !f
       whose="NOT your key"
       key_warn=1
     fi
-    echo "-- $(show <<<"$principals"): $(show <<<"$ktype") $fp, $whose"
+    printf -- '-- %s: %s %s, %s\n' "$principals" "$ktype" "$fp" "$whose" | show
     name="$principals"
     if awk -v n="$name" -v k="$ktype $kb64" '
       /^[[:space:]]*(#|$)/ { next }
       tolower($1) == tolower(n) && $3 " " $4 != k { f = 1 }
       END { exit !f }' "$work/allowed_signers"; then
       key_warn=1
-      if [[ "${name,,}" == "${login,,}" ]]; then
+      if [[ "$name" == "$login" ]]; then
         echo "   WARNING: this gives YOUR login $login a key other than the one main lists for you"
       else
-        echo "   WARNING: main already lists a different key for $name"
+        printf '   WARNING: main already lists a different key for %s\n' "$name" | show
       fi
     fi
   done < <(awk -F'\t' -v p="$signers_path" '$1 == "+" && $2 == p { print $3 }' "$work/entries")

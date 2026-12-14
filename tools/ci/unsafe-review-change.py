@@ -5,7 +5,7 @@ Usage: python3 -I tools/ci/unsafe-review-change.py BASE MERGED [entries|digest]
        python3 -I tools/ci/unsafe-review-change.py extract TREE DIR
        python3 -I tools/ci/unsafe-review-change.py digest-file FILE
        python3 -I tools/ci/unsafe-review-change.py covers NEEDED SIGNED...
-       python3 -I tools/ci/unsafe-review-change.py sanitize [WIDTH] < TEXT
+       python3 -I tools/ci/unsafe-review-change.py sanitize [WIDTH [FIRST LAST]] < TEXT
 
 BASE is the base tip and MERGED the result of merging the pull request into
 it (commits or trees). The change is a sorted list of entries, one per line:
@@ -68,7 +68,8 @@ that are not UTF-8 as <0xNN>), so text from a pull request cannot redraw
 the terminal, hide what it says (invisible or blank letters, bidi
 overrides) or look like other text (homoglyphs). Lines longer than WIDTH
 (default 80) are cut, every further piece indented by two spaces, so the
-terminal never wraps PR text to the start of a line.
+terminal never wraps PR text to the start of a line. With FIRST and LAST
+it shows only those lines (LAST 0: to the end), each numbered.
 `extract` writes the regular files of TREE under the empty directory DIR
 from git objects: no .gitattributes (export-ignore, filters, eol) applies,
 and symbolic links and submodules are left out, so the unsafe audit sees
@@ -482,8 +483,16 @@ def extract(tree: str, dest: str) -> int:
     return 0 if batch.wait() == 0 else 2
 
 
-def sanitize(width: int) -> int:
+def sanitize(width: int, first: int = 0, last: int = 0) -> int:
     data = text(sys.stdin.buffer.read())
+    if first:
+        # Lines FIRST to LAST (0: to the end), numbered from the raw text, so
+        # no line tool ever reads the PR's bytes (a NUL ends a line in some).
+        raw = data.split("\n")
+        if data.endswith("\n"):
+            raw.pop()
+        end = last or len(raw)
+        data = "".join(f"{n:6d}  {raw[n - 1]}\n" for n in range(first, min(end, len(raw)) + 1))
     out = []
     for ch in data:
         if ch == "\n":
@@ -532,12 +541,13 @@ def main(argv: list[str]) -> int:
         with open(argv[2], "rb") as f:
             print(hashlib.sha256(f.read()).hexdigest())
         return 0
-    if len(argv) in (2, 3) and argv[1] == "sanitize":
-        width = argv[2] if len(argv) == 3 else "80"
-        if not width.isascii() or not width.isdigit():
+    if len(argv) in (2, 3, 5) and argv[1] == "sanitize":
+        nums = argv[2:] or ["80"]
+        if not all(n.isascii() and n.isdigit() for n in nums) or (len(nums) == 3 and int(nums[1]) < 1):
             print(__doc__.split("\n\n")[1], file=sys.stderr)
             return 2
-        return sanitize(max(20, min(int(width), 1000)))
+        width = max(20, min(int(nums[0]), 1000))
+        return sanitize(width, *(int(n) for n in nums[1:]))
     if len(argv) >= 3 and argv[1] == "covers":
         return covers(argv[2], argv[3:])
     if len(argv) not in (3, 4) or (len(argv) == 4 and argv[3] not in ("entries", "digest")):

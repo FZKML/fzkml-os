@@ -554,10 +554,10 @@ fn check() -> Result<u8> {
     problems.extend(stray_rust_files(&packages)?);
     for s in &sites {
         if scan::FORBIDDEN_KINDS.contains(&s.kind.as_str()) {
-            let why = if s.kind == "forbidden:macro-free-name" {
-                "a name in an unsafe macro's body resolves where the macro is called, \
-                 so the signed code would not say what it calls; write it as a \
-                 `$crate::` or `::` path"
+            let why = if s.kind == "forbidden:unsafe-in-macro-rules" {
+                "a macro_rules body expands where it is called, so its names, methods \
+                 and the caller's tokens could change what the signed unsafe code does; \
+                 put the unsafe code in a function and call that from the macro"
             } else {
                 "it brings in code the unsafe scan cannot see"
             };
