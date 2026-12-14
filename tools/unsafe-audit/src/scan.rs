@@ -490,6 +490,7 @@ pub(crate) const FORBIDDEN_KINDS: &[&str] = &[
     "forbidden:mod-in-macro",
     "forbidden:link",
     "forbidden:unsafe-attr-in-macro",
+    "forbidden:macro-in-macro",
 ];
 
 /// Macros that read a file or the build environment into the code. Inside a
@@ -707,6 +708,22 @@ fn macro_hazard(tokens: &TokenStream) -> Option<&'static str> {
             }
             TokenTree::Ident(id) if ident_name(id) == "mod" => {
                 return Some("forbidden:mod-in-macro");
+            }
+            // A macro an expansion defines is never read by the scan, and can
+            // take `unsafe` from the outer call: `mk!(unsafe)` with a body
+            // `macro_rules! raw { ($e:expr) => { $u { $e } } }`.
+            TokenTree::Ident(id) if ident_name(id) == "macro_rules" => {
+                return Some("forbidden:macro-in-macro");
+            }
+            // `$( .. ) SEP op !`, with a separator of any length (`::` is two
+            // tokens here): a repetition ends in `*`, `+` or `?`, and a `!`
+            // right after one calls a macro whose name the repetition pastes.
+            TokenTree::Punct(p)
+                if p.as_char() == '!'
+                    && i > 0
+                    && matches!(&tts[i - 1], TokenTree::Punct(o) if matches!(o.as_char(), '*' | '+' | '?')) =>
+            {
+                return Some("forbidden:macro-indirection");
             }
             TokenTree::Ident(id) if HAZARD_MACROS.contains(&ident_name(id).as_str()) => {
                 let called = matches!(tts.get(i + 1), Some(TokenTree::Punct(b)) if b.as_char() == '!')
@@ -1262,6 +1279,22 @@ mod tests {
                 "forbidden:mod-in-macro",
             ),
             ("m! { pub(crate) mod gen; }", "forbidden:mod-in-macro"),
+            (
+                "macro_rules! mk { ($u:tt) => { macro_rules! raw { ($e:expr) => { $u { $e } } } }; }",
+                "forbidden:macro-in-macro",
+            ),
+            (
+                "items! { macro_rules! raw { ($e:expr) => { $e } } }",
+                "forbidden:macro-in-macro",
+            ),
+            (
+                "macro_rules! emit { ($($m:ident)::* ! $g:tt) => { $($m)::* ! (\"nop\"); }; }",
+                "forbidden:macro-indirection",
+            ),
+            (
+                "macro_rules! emit { ($($m:ident)'a * ! $g:tt) => { $($m)'a * ! (\"nop\"); }; }",
+                "forbidden:macro-indirection",
+            ),
             (
                 "macro_rules! fw { ($g:tt $u:tt) => { # $g $u extern \"C\" { fn f(); } }; }",
                 "forbidden:macro-indirection",

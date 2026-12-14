@@ -513,8 +513,10 @@ NO_CONVERSION = "* -text"
 
 def attributes_problem(path: str, data: bytes) -> str | None:
     # Git stops reading at a NUL byte, skips a line of 2048 bytes or more and
-    # a file of 100 MiB or more, so what it reads can differ from the lines
-    # checked here. Only short lines of printable ASCII are read alike.
+    # a whole file of 100 MiB or more (one of exactly 100 MiB still passes
+    # GitHub's push limit), so what it reads can differ from the lines
+    # checked here. Only a small file of short printable ASCII lines is read
+    # alike; keep the size limit.
     if len(data) > 65536:
         return f"{path}: over 64 KiB"
     for n, raw in enumerate(data.split(b"\n"), 1):

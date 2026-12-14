@@ -128,9 +128,13 @@ git show "$trusted:tools/ci/unsafe-review-change.py" >"$work/change.py" ||
 change() { python3 -I "$work/change.py" "$@"; }
 # The terminal's width: `show N` cuts lines to it, less N columns for the
 # prefix the caller adds, so no PR text starts a screen line of its own.
-cols="${COLUMNS:-}"
-[[ "$cols" =~ ^[0-9]{1,4}$ ]] || cols="$(tput cols 2>/dev/null || :)"
-[[ "$cols" =~ ^[0-9]{1,4}$ ]] || cols=80
+# The terminal's own width first: tput from macOS's ncurses 5.7, its
+# output a pipe here, never asks the terminal and answers 80, and PR text
+# wrapped by a narrower terminal would start a screen line without the
+# `| ` prefix. With no width to be had, assume a narrow one.
+cols="$({ stty size </dev/tty; } 2>/dev/null | awk '{print $2}' || :)"
+[[ "$cols" =~ ^[0-9]{1,4}$ && "$cols" -gt 0 ]] || cols="${COLUMNS:-}"
+[[ "$cols" =~ ^[0-9]{1,4}$ && "$cols" -gt 0 ]] || cols=40
 show() { change sanitize "$((cols - ${1:-0}))"; }
 git show "$trusted:$signers_path" >"$work/allowed_signers" 2>/dev/null || : >"$work/allowed_signers"
 grep -qvE '^[[:space:]]*(#|$)' "$work/allowed_signers" ||
