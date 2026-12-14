@@ -276,7 +276,8 @@ echo
 # Inventory entries are +/-, the file, then crate, file, item, kind, digest
 # and, for a repeated line, #N. Anything else is not what the audit writes.
 bad_entry="$(awk -F'\t' '$2 == "unsafe-inventory.txt" &&
-  !(NF == 7 || (NF == 8 && $8 ~ /^#[0-9]+$/)) { print NR; exit }' "$work/entries")"
+  !((NF == 7 || (NF == 8 && $8 ~ /^#[0-9]+$/)) &&
+    $7 ~ /^[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]$/) { print NR; exit }' "$work/entries")"
 [[ -z "$bad_entry" ]] || die "inventory entry $bad_entry does not have the audit's columns; nothing signed"
 bad_entry="$(awk -F'\t' '!($1 ~ /^[-+]$/ && NF >= 3 && $2 ~ /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/) { print NR; exit }' "$work/entries")"
 [[ -z "$bad_entry" ]] || die "entry $bad_entry does not name a plain path; nothing signed"
