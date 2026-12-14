@@ -55,10 +55,10 @@ jobs:
           fi
 
       # Report only until the repository variable UNSAFE_REVIEW_ENFORCE is
-      # "true", as DCO_ENFORCE does for sign-offs (CONTRIBUTING.md): with a
-      # single maintainer there is no eligible reviewer other than the author.
-      # The verdict is still computed and written to the job summary; exit 1
-      # (requirement not met) passes with a warning, any other failure fails.
+      # "true" (a switch like DCO_ENFORCE, but separate). The verdict is still
+      # computed and written to the job summary; exit 1 (requirement not met)
+      # passes with a warning, any other failure fails. A green run in this
+      # mode does not mean the requirement is met; the trusted check decides.
       - name: Require unsafe review when merging would change unsafe code
         id: gate
         env:

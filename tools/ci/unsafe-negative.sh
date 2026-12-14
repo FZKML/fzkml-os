@@ -167,6 +167,31 @@ EOF
 expect_failure "path-dependency-outside-workspace" "is not a workspace member, so it is never scanned" \
   cargo run -q -p fzkml-unsafe-audit --offline -- check
 
+# [patch] or [replace] swaps a dependency for a directory that is not a
+# workspace member, so its code (unsafe included) is never scanned.
+vendor_jsonschema() {
+  mkdir -p "$work/tree/vendor/jsonschema/src"
+  printf '[package]\nname = "jsonschema"\nversion = "0.65.0"\nedition = "2024"\n' >"$work/tree/vendor/jsonschema/Cargo.toml"
+  printf '%s\n' "$unsafe_fn" >"$work/tree/vendor/jsonschema/src/lib.rs"
+}
+fresh
+vendor_jsonschema
+printf '\n[patch.crates-io]\njsonschema = { path = "vendor/jsonschema" }\n' >>"$work/tree/Cargo.toml"
+(cd "$work/tree" && cargo update -q -p jsonschema --offline) || true
+expect_failure "root-patch" "Cargo.toml: [patch] is not allowed" \
+  cargo run -q -p fzkml-unsafe-audit --offline -- check
+fresh
+vendor_jsonschema
+printf '\n[replace]\n"jsonschema:0.65.0" = { path = "vendor/jsonschema" }\n' >>"$work/tree/Cargo.toml"
+(cd "$work/tree" && cargo update -q -p jsonschema --offline) || true
+expect_failure "root-replace" "Cargo.toml: [replace] is not allowed" \
+  cargo run -q -p fzkml-unsafe-audit --offline -- check
+fresh
+vendor_jsonschema
+printf '\n[patch.crates-io]\njsonschema = { path = "../../vendor/jsonschema" }\n' >>"$work/tree/tools/qemu/Cargo.toml"
+expect_failure "member-patch" "tools/qemu/Cargo.toml: [patch] is not allowed" \
+  cargo run -q -p fzkml-unsafe-audit --offline -- check
+
 fresh
 printf '\n[target.x86_64-unknown-linux-gnu]\nrustflags = ["-L", "prebuilt"]\n' >>"$work/tree/.cargo/config.toml"
 expect_failure "cargo-config-library-path" "rustflags: '-L' is not allowed" audit

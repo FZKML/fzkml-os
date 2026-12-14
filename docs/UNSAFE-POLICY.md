@@ -490,7 +490,9 @@ such a checkout, so the bytes compiled there would not be the ones signed.
     listed reviewer). Exit 2: no decision; an API, git, tool or data error,
     or a PR, head or base that changed under the run. Exit 2 is never a
     review verdict; re-run once the cause is fixed. Both 1 and 2 fail the
-    check.
+    trusted `unsafe-review` check. The advisory check fails on 2 always,
+    and on 1 only while `UNSAFE_REVIEW_ENFORCE` is `true` (see "Current
+    mode of the review gate" below).
 
   **Two workflows, one authority.**
 
@@ -607,15 +609,18 @@ such a checkout, so the bytes compiled there would not be the ones signed.
 | Review gate tests (`tools/ci/unsafe-review-test.sh`) | `audit` | the gate miscounts reviews (stale, dismissed, self, bot, app, deleted, non-collaborator, unlisted, beyond page 1, exactly 5,000 vs. more), misreads a criss-cross history, rename, deletion, conflict, stacked or retargeted PR, moved base or changed gate, decides on malformed data, an unusable base policy or an API error, counts a review under `count_reviews = false`, lets audit output or a file name into the summary, counts a tag whose body is not its digest's or holds free text, or a workflow loses its trusted/advisory shape; the sign-off script signs an inventory that does not match the code, leaves out an added site or a file it includes, compares or signs a stacked PR against its parent branch instead of `main`, leaves a local or remote ref that blocks the tag's name, takes an error for a base branch, or shows non-ASCII unescaped |
 
 **Current mode of the review gate.** The `unsafe-review (advisory)` check
-**reports** an unmet review in the job summary and as a warning, but does not
-fail, while the project has a single maintainer: no reviewer other than the
-author exists, and GitHub does not let an author approve their own PR. It
-starts failing when a maintainer sets the repository variable
-`UNSAFE_REVIEW_ENFORCE` to `true` (the same switch as `DCO_ENFORCE` in
-CONTRIBUTING.md). A gate error (exit 2, no decision) still fails in either
-mode. The trusted `unsafe-review` check is not affected: it runs from `main`
-and is met by a signed sign-off (see "Signed sign-off (one maintainer)"
-above), once a maintainer key is in `governance/allowed_signers`.
+**reports** an unmet review (gate exit 1) in the job summary and as a
+warning, but does not fail, until a maintainer sets the repository variable
+`UNSAFE_REVIEW_ENFORCE` to `true` (a switch like `DCO_ENFORCE` in
+CONTRIBUTING.md, but a separate variable). A gate error (exit 2, no
+decision) fails in either mode. The advisory check runs the same gate as the
+trusted one, without the audit: under the current policy
+(`count_reviews = false`) both are met only by the `unsafe-review` label and
+a signed sign-off, and none can be made until a maintainer key is in
+`governance/allowed_signers`. So a green advisory check in report mode does
+**not** mean the requirement is met: read its job summary, or the trusted
+`unsafe-review` check, which runs from `main`, is unchanged by this mode and
+still fails on exit 1.
 
 The negative cases run on every push and PR. Each CI log therefore shows the
 policy rejecting, among others, an unsafe block in a non-listed crate and an
