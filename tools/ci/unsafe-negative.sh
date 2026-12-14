@@ -379,6 +379,15 @@ printf '#!\302\240[allow(unused)] /*\n#[allow(unsafe_code)]\npub(crate) fn evil(
 printf '\nmod hw;\n' >>"$work/tree/kernel/src/main.rs"
 expect_failure "file-hidden-behind-a-shebang" "(a shebang) is not allowed" audit
 
+# rustc lexes `cr#""` as three tokens before edition 2021; syn always as
+# one literal, so in a 2018 crate it hides the code up to the next `"#`.
+fresh
+sed -i 's/^edition.workspace = true$/edition = "2018"/' "$work/tree/kernel/Cargo.toml"
+expect_failure "crate-on-another-edition" "edition '2018' is not allowed" audit
+fresh
+sed -i 's|^path = "src/main.rs"$|&\nedition = "2018"|' "$work/tree/kernel/Cargo.toml"
+expect_failure "target-on-another-edition" "edition '2018' is not allowed" audit
+
 # rustdoc compiles doc code blocks outside every lint, and the scan never
 # reads doc text: a library crate must say `doctest = false`.
 fresh

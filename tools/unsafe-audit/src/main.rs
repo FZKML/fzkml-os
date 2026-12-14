@@ -86,6 +86,11 @@ struct Package {
     /// true unless the manifest says `doctest = false`; missing counts as
     /// true). Doc text is never scanned, so none is allowed.
     doctest_targets: Vec<String>,
+    /// The package's edition and every target's: syn lexes with one fixed
+    /// token set, rustc by edition (`cr#""` is one literal from 2021 on and
+    /// three tokens before), so only the edition the scan reads like is
+    /// allowed.
+    editions: Vec<String>,
     /// Path dependencies that are not workspace members, as cargo reports them.
     outside_path_deps: Vec<String>,
     /// Source file of every target (lib, bins, tests, build script), relative
@@ -141,6 +146,16 @@ fn workspace_packages() -> Result<Vec<Package>> {
                         .is_some_and(|k| k.iter().any(|k| k == "proc-macro"))
                 })
             }),
+            editions: std::iter::once(&p["edition"])
+                .chain(
+                    p["targets"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|t| &t["edition"]),
+                )
+                .map(|e| e.as_str().unwrap_or("?").to_string())
+                .collect(),
             doctest_targets: p["targets"]
                 .as_array()
                 .map(|ts| {
@@ -630,6 +645,10 @@ fn check() -> Result<u8> {
 
 /// Ways to make cargo compile Rust the scan never reads: crates outside the
 /// workspace, source replacement, and config that changes what gets built.
+/// The edition every workspace crate and target must use: syn lexes as
+/// edition 2021 and later do.
+const EDITION: &str = "2024";
+
 fn build_input_problems(root: &Table, packages: &[Package]) -> Result<Vec<String>> {
     let mut problems = Vec::new();
     let excluded = root
@@ -681,6 +700,12 @@ fn build_input_problems(root: &Table, packages: &[Package]) -> Result<Vec<String
                     "{m}: target source '{src}' is outside the package's own files, so it is never scanned"
                 ));
             }
+        }
+        if let Some(e) = p.editions.iter().find(|e| e.as_str() != EDITION) {
+            problems.push(format!(
+                "{m}: edition '{}' is not allowed: every crate and target must be on edition {EDITION}, the one the scan reads like (rustc splits some tokens by edition)",
+                e.escape_debug()
+            ));
         }
         for t in &p.doctest_targets {
             problems.push(format!(

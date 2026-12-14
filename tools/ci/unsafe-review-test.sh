@@ -120,6 +120,8 @@ jobs:
 '
 WANT_WORKFLOW="${want_workflow#$'\n'}" wf_check $T "the workflow is exactly the expected trigger, permissions and checkout, build and gate steps" \
   'w["want"] and w["code"] == w["want"]'
+wf_check $T "only printable ASCII and line feeds (no line break YAML sees inside a comment)" \
+  're.fullmatch(r"[ -~\n]*", w["text"])'
 wf_check $T "no defaults, shell, working directory or workflow-wide env" \
   'not re.search(r"(?m)^\s*[\x22\x27]?(defaults|shell|working-directory)[\x22\x27]?\s*:|^[\x22\x27]?env[\x22\x27]?\s*:|^\s*(-\s+)?[\x22\x27?]", w["text"])'
 wf_check $T "the job's result is the gate's: no if, continue-on-error or ||" \
@@ -1219,9 +1221,12 @@ if command -v ssh-keygen >/dev/null; then
     xargs -r -n1 git push -q origin --delete
   git push -q origin "$(git rev-parse HEAD):refs/tags/unsafe-review"
   git tag unsafe-review
+  # On macOS's file system UNSAFE-REVIEW is the same ref file.
+  git tag UNSAFE-REVIEW
   if out="$(HOME="$work/hostile" PATH="$work/bin:$PATH" FAKE="$work/fake" REPO=o/r \
     COLUMNS=200 UNSAFE_SIGNOFF_YES=1 bash "$work/signoff-main.sh" 7 main 2>&1)" &&
     grep -qF "Removed the local refs/tags/unsafe-review: it blocked" <<<"$out" &&
+    grep -qF "Removed the local refs/tags/UNSAFE-REVIEW: it blocked" <<<"$out" &&
     grep -qF "Removed refs/tags/unsafe-review from origin" <<<"$out" &&
     [[ -z "$(git ls-remote --refs origin refs/tags/unsafe-review)" ]]; then
     pass "signoff command: a lone unsafe-review tag, local and on origin, is removed"
@@ -1406,6 +1411,28 @@ if command -v ssh-keygen >/dev/null; then
   commit governance/allowed_signers "$(printf '%s\n%s' "$(signer_line zz maint)" "$(signer_line author maint)")" dupkey
   publish >/dev/null
   run_gate "a key listed for two logins is refused" 1 "a key may be listed for one login only"
+  # The same RSA key with a zero byte before its exponent: other text, the
+  # same key and fingerprint. Only the form ssh-keygen writes is accepted.
+  ssh-keygen -q -t rsa -b 2048 -N '' -C rsa -f "$work/keys/rsa"
+  padded="$(python3 -I - "$work/keys/rsa.pub" <<'PY'
+import base64, sys
+kt, b64 = open(sys.argv[1]).read().split()[:2]
+blob, fields, i = base64.b64decode(b64), [], 0
+while i < len(blob):
+    n = int.from_bytes(blob[i:i + 4], "big")
+    fields.append(blob[i + 4:i + 4 + n])
+    i += 4 + n
+fields[1] = b"\0" + fields[1]
+print(kt, base64.b64encode(b"".join(len(f).to_bytes(4, "big") + f for f in fields)).decode())
+PY
+)"
+  if [[ "$(ssh-keygen -lf <(echo "$padded") | cut -d' ' -f2)" == "$(ssh-keygen -lf "$work/keys/rsa.pub" | cut -d' ' -f2)" ]]; then
+    pass "a padded RSA key has the same fingerprint (the test case is real)"
+  else bad "a padded RSA key has the same fingerprint"; fi
+  base_with_signers && git reset -q --hard origin/main
+  commit governance/allowed_signers "$(printf 'zz namespaces="git" %s\n%s\n%s' "$padded" "$(signer_line author maint)" "$(signer_line rsa rsa)")" padkey
+  publish >/dev/null
+  run_gate "a key written in another form than ssh-keygen's is refused" 1 "is not written the one way ssh-keygen writes it"
   # Your own key moved to another login is flagged, not shown as yours.
   base_with_signers && git reset -q --hard origin/main
   commit governance/allowed_signers "$(signer_line zz maint)" movekey
@@ -1419,7 +1446,9 @@ if command -v ssh-keygen >/dev/null; then
   else bad "signoff command: your key given to another login is flagged:"$'\n'"$out"; fi
   # A key line ssh-keygen cannot read is refused with a reason.
   base_with_signers && git reset -q --hard origin/main
-  commit governance/allowed_signers "$(printf '%s\n%s' "$(signer_line author maint)" 'mallory namespaces="git" ssh-ed25519 AAAA')" badkey
+  # Well formed, but a 31-byte Ed25519 key: change.py takes it, ssh-keygen not.
+  short="$(python3 -I -c 'import base64; f = [b"ssh-ed25519", bytes(31)]; print(base64.b64encode(b"".join(len(x).to_bytes(4, "big") + x for x in f)).decode())')"
+  commit governance/allowed_signers "$(printf '%s\nmallory namespaces="git" ssh-ed25519 %s' "$(signer_line author maint)" "$short")" badkey
   publish >/dev/null
   code=0
   out="$(HOME="$work/hostile" PATH="$work/bin:$PATH" FAKE="$work/fake" REPO=o/r \

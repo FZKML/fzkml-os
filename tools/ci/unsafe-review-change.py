@@ -88,6 +88,8 @@ git configuration.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import collections
 import hashlib
 import json
@@ -211,12 +213,61 @@ def record_lines(path: str, data: bytes | None) -> list[str]:
             # key, so a key on two lines would make which login signed
             # depend on line order.
             key = line.split(" ", 2)[2]
+            why = noncanonical_key(*key.split(" "))
+            if why:
+                raise Refused(f"{path}:{n}: the key is not written the one way "
+                              f"ssh-keygen writes it ({why}), so it could repeat a "
+                              "listed key under different text")
             if key in keys:
                 raise Refused(f"{path}:{n}: this key is also on line {keys[key]}; "
                               "a key may be listed for one login only")
             keys[key] = n
         out.append(line)
     return out
+
+
+# The SSH strings each key type's blob holds after its type name; `mpint`
+# fields must be minimal (OpenSSH ignores extra leading zero bytes).
+KEY_FIELDS = {
+    "ssh-ed25519": ("string",),
+    "sk-ssh-ed25519@openssh.com": ("string", "string"),
+    "ecdsa-sha2-nistp256": ("string", "string"),
+    "ecdsa-sha2-nistp384": ("string", "string"),
+    "ecdsa-sha2-nistp521": ("string", "string"),
+    "sk-ecdsa-sha2-nistp256@openssh.com": ("string", "string", "string"),
+    "ssh-rsa": ("mpint", "mpint"),
+}
+
+
+def noncanonical_key(ktype: str, b64: str) -> str | None:
+    """Why the KTYPE B64 key is not in the one form ssh-keygen writes, or
+    None: the same key in another form (a padded mpint, trailing bytes,
+    loose base64) would be a second line for one key that compares unequal
+    as text."""
+    try:
+        blob = base64.b64decode(b64, validate=True)
+    except binascii.Error:
+        return "not base64"
+    if base64.b64encode(blob).decode() != b64:
+        return "base64 not in canonical form"
+    fields = []
+    i = 0
+    while i < len(blob):
+        if i + 4 > len(blob):
+            return "a truncated field"
+        size = int.from_bytes(blob[i:i + 4], "big")
+        if i + 4 + size > len(blob):
+            return "a truncated field"
+        fields.append(blob[i + 4:i + 4 + size])
+        i += 4 + size
+    kinds = KEY_FIELDS.get(ktype)
+    if kinds is None or len(fields) != 1 + len(kinds) or fields[0] != ktype.encode():
+        return "fields that do not match the key type"
+    for kind, value in zip(kinds, fields[1:]):
+        if kind == "mpint" and value and (
+                value[0] & 0x80 or (value[0] == 0 and (len(value) == 1 or not value[1] & 0x80))):
+            return "a number with extra leading bytes"
+    return None
 
 
 BARE = re.compile(r"[A-Za-z0-9_-]+")

@@ -477,12 +477,13 @@ blocks_tag() { # blocks_tag REF: whether REF stands where the tag must go
   [[ "$1" == refs/tags/unsafe-review || "$1" == "refs/tags/unsafe-review/$digest" ||
      "$1" == "refs/tags/$tag/"* ]]
 }
-while IFS= read -r ref; do
-  blocks_tag "$ref" || continue
+# On a case-insensitive file system (macOS) UNSAFE-REVIEW blocks too, so
+# every local tag is compared in lower case (digest and login are).
+while IFS=$'\t' read -r lower ref; do
+  blocks_tag "$lower" || continue
   git update-ref -d "$ref"
   printf "Removed the local %s: it blocked your tag's name.\n" "$ref" | show
-done < <(git for-each-ref --format='%(refname)' refs/tags/unsafe-review \
-  "refs/tags/unsafe-review/$digest" "refs/tags/$tag/")
+done < <(git for-each-ref --format='%(refname)' refs/tags/ | awk '{ print tolower($0) "\t" $0 }')
 git -c gpg.format=ssh tag -s -f --cleanup=verbatim -F "$work/message" "$tag" "$head" >/dev/null
 verified="$(git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$work/allowed_signers" \
   verify-tag --raw "refs/tags/$tag" 2>&1)" || {
