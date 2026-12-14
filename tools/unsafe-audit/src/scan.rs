@@ -491,6 +491,7 @@ pub(crate) const FORBIDDEN_KINDS: &[&str] = &[
     "forbidden:link",
     "forbidden:unsafe-attr-in-macro",
     "forbidden:macro-in-macro",
+    "forbidden:macro-tt",
 ];
 
 /// Macros that read a file or the build environment into the code. Inside a
@@ -659,6 +660,20 @@ fn contains_call(tokens: &TokenStream, name: &str) -> bool {
                     if g.delimiter() == proc_macro2::Delimiter::Parenthesis)
         }
         TokenTree::Group(g) => contains_call(&g.stream(), name),
+        _ => false,
+    })
+}
+
+/// Whether a `macro_rules!` matcher binds a `tt` fragment (`$x:tt`).
+fn has_tt_fragment(tokens: &TokenStream) -> bool {
+    let tts: Vec<TokenTree> = tokens.clone().into_iter().collect();
+    tts.iter().enumerate().any(|(i, t)| match t {
+        TokenTree::Punct(p) if p.as_char() == '$' => {
+            matches!(tts.get(i + 1), Some(TokenTree::Ident(_)))
+                && matches!(tts.get(i + 2), Some(TokenTree::Punct(c)) if c.as_char() == ':')
+                && matches!(tts.get(i + 3), Some(TokenTree::Ident(f)) if ident_name(f) == "tt")
+        }
+        TokenTree::Group(g) => has_tt_fragment(&g.stream()),
         _ => false,
     })
 }
@@ -1093,6 +1108,15 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
                 m.to_token_stream(),
             );
         }
+        // A `tt` fragment carries any single token from the call: a `!`, a
+        // `#`, a keyword. Pasted next to the body's own tokens it builds
+        // what neither half holds (`$a $b (".incbin ..")` with
+        // `global_asm ! ()` from the call, `$h [..]` with a `#` from it), so
+        // no check of either half alone sees the result. Every other
+        // fragment is one name or literal, or arrives as one opaque piece.
+        if name == "macro_rules" && has_tt_fragment(&m.tokens) {
+            self.push("forbidden:macro-tt", m.span_start(), m.to_token_stream());
+        }
         let all = m.to_token_stream();
         if asm_text_bad(&all) {
             self.push("forbidden:asm-file-directive", m.span_start(), all.clone());
@@ -1279,6 +1303,18 @@ mod tests {
                 "forbidden:mod-in-macro",
             ),
             ("m! { pub(crate) mod gen; }", "forbidden:mod-in-macro"),
+            (
+                "macro_rules! emit { ($a:tt $b:tt $c:tt) => { $a $b (\".incbin \\\"k/fw.bin\\\"\"); }; }",
+                "forbidden:macro-tt",
+            ),
+            (
+                "macro_rules! place { ($h:tt $b:tt $u:tt $n:tt) => { $h [$u($n = \".text.fw\")] #[used] static FW: [u8; 1] = crate::FW_IMAGE; }; }",
+                "forbidden:macro-tt",
+            ),
+            (
+                "macro_rules! munch { ($($rest:tt)*) => {}; }",
+                "forbidden:macro-tt",
+            ),
             (
                 "macro_rules! mk { ($u:tt) => { macro_rules! raw { ($e:expr) => { $u { $e } } } }; }",
                 "forbidden:macro-in-macro",

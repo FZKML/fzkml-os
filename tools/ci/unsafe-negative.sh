@@ -426,6 +426,18 @@ fresh
 printf '\nmacro_rules! emit { ($($m:ident)::* ! $g:tt) => { $($m)::* ! (".incbin \\"kernel/fw.bin\\""); }; }\n#[allow(unsafe_code)]\nmod blob { emit!(core::arch::global_asm!()); }\n' >>"$work/tree/kernel/src/main.rs"
 expect_failure "macro-name-pasted-with-a-long-separator" "forbidden:macro-indirection is not allowed" audit
 
+# A `tt` fragment brings any single token from the call: an assembly
+# macro's `!`, an attribute's `#`. Pasted beside the body's own tokens it
+# builds what neither half holds, so `tt` fragments are refused.
+fresh
+# shellcheck disable=SC2016 # literal macro metavariables
+printf '\nmacro_rules! emit { ($a:tt $b:tt $c:tt) => { $a $b (".incbin \\"kernel/fw.bin\\""); }; }\n#[allow(unsafe_code)]\nmod blob2 { use core::arch::global_asm; emit!(global_asm ! ()); }\n' >>"$work/tree/kernel/src/main.rs"
+expect_failure "assembly-bang-from-a-tt" "forbidden:macro-tt is not allowed" audit
+fresh
+# shellcheck disable=SC2016 # literal macro metavariables
+printf '\nconst FW_IMAGE: [u8; 1] = [0x90];\nmacro_rules! place { ($h:tt $b:tt $u:tt $n:tt) => { $h [$u($n = ".text.fw")] #[used] static FW: [u8; 1] = crate::FW_IMAGE; }; }\n#[allow(unsafe_code)]\nmod blob { place!(# [] unsafe link_section); }\n' >>"$work/tree/kernel/src/main.rs"
+expect_failure "attribute-hash-from-a-tt" "forbidden:macro-tt is not allowed" audit
+
 # Members are package directories spelled exactly: a pattern part with no
 # wildcard is looked up through the file system, which on macOS folds case
 # (`tools/*/Q/..` matches tools/evil/q there), and '..' or a glob can name
