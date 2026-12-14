@@ -28,7 +28,7 @@ wf_check() { # wf_check FILE NAME PYTHON_EXPRESSION_ON_w
   local file="$wfdir/$1"
   if [[ ! -f "$file" ]]; then bad "workflow $1: $2 (file missing)"; return; fi
   if python3 -I - "$file" "$3" <<'PY'; then pass "workflow $1: $2"; else bad "workflow $1: $2"; fi
-import re, sys
+import os, re, sys
 text = open(sys.argv[1]).read()
 w = {"text": text}
 # The few keys checked are simple enough to read without a YAML parser.
@@ -41,6 +41,10 @@ def types(event):
     return {t.strip() for t in m.group(1).split(",")} if m else set()
 w["types"] = types
 w["jobs"] = text.split("\njobs:", 1)[1] if "\njobs:" in text else ""
+# The job without comment and blank lines, and the job it must be.
+w["jobs_code"] = "".join(l + "\n" for l in w["jobs"].split("\n")
+                         if l.strip() and not l.lstrip().startswith("#"))
+w["want_jobs"] = os.environ.get("WANT_JOBS")
 w["checkouts"] = re.findall(r"(?ms)uses: actions/checkout@\S+.*?(?=\n      - |\Z)", text)
 sys.exit(0 if eval(sys.argv[2], {"re": re}, {"w": w}) else 1)
 PY
@@ -69,6 +73,42 @@ wf_check $T "builds the unsafe audit from its own manifest in the base checkout 
   '"cargo build --release --locked --manifest-path tools/unsafe-audit/Cargo.toml -p fzkml-unsafe-audit" in w["text"] and "AUDIT=$PWD/target/release/fzkml-unsafe-audit" in w["text"] and "REAL_CARGO=$(rustup which cargo)" in w["text"] and "REAL_RUSTC=$(rustup which rustc)" in w["text"]'
 wf_check $T "the job is exactly checkout, build, gate, and the gate step is last" \
   'len(re.findall(r"(?m)^\s*-\s", w["jobs"])) == 3 and len(re.findall(r"uses\s*:", w["jobs"])) == 1 and w["jobs"].rstrip().endswith("\n        run: bash tools/ci/unsafe-review-gate.sh")'
+# The whole job, step for step: no shell, working directory, environment
+# or condition that could change what the gate step runs or how its result
+# counts. A change to the job must change this text too.
+want_jobs='
+  unsafe-review:
+    name: unsafe-review
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build the unsafe audit from the base commit
+        run: |
+          rustup toolchain install
+          cargo build --release --locked --manifest-path tools/unsafe-audit/Cargo.toml -p fzkml-unsafe-audit
+          {
+            echo "AUDIT=$PWD/target/release/fzkml-unsafe-audit"
+            echo "REAL_CARGO=$(rustup which cargo)"
+            echo "REAL_RUSTC=$(rustup which rustc)"
+          } >> "$GITHUB_ENV"
+      - name: Require unsafe review when merging would change unsafe code
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GATE_SHA: ${{ github.sha }}
+        run: bash tools/ci/unsafe-review-gate.sh
+'
+WANT_JOBS="${want_jobs#$'\n'}" wf_check $T "the job is exactly the expected checkout, build and gate steps" \
+  'w["want_jobs"] and w["jobs_code"] == w["want_jobs"]'
+wf_check $T "no defaults, shell, working directory or workflow-wide env" \
+  'not re.search(r"(?m)^\s*(defaults|shell|working-directory)\s*:|^env\s*:", w["text"])'
 wf_check $T "the job's result is the gate's: no if, continue-on-error or ||" \
   'not re.search(r"\bif\s*:|continue-on-error|\|\||\bgit\b", w["jobs"])'
 wf_check $T "the PR head is named once, as the gate's HEAD_SHA" \
@@ -280,8 +320,12 @@ cat >"$work/bin/fake-audit" <<'AUDIT'
    -n "${RUSTC_WRAPPER:-}" && -n "${RUSTC_WORKSPACE_WRAPPER:-}" &&
    "${CARGO_NET_OFFLINE:-}" == true && -n "${HOME:-}" && -n "${CARGO_HOME:-}" &&
    "$HOME" != "$CARGO_HOME" && -d "$HOME" && -d "$CARGO_HOME" &&
-   -z "$(ls -A "$HOME")" && -z "$(ls -A "$CARGO_HOME")" ]] || {
+   -z "$(ls -A "$HOME")" && -z "$(ls -A "$CARGO_HOME")" && "$PATH" == /usr/bin:/bin ]] || {
   echo "fake audit: environment not cleaned"; exit 2; }
+# Exactly the variables `env -i` passes (bash adds PWD, SHLVL and _).
+names="$(env -0 | tr '\0\n' '\n ' | sed 's/=.*//' | grep -vxE 'PWD|SHLVL|_|OLDPWD' | sort | tr '\n' ' ')"
+[[ "$names" == "CARGO CARGO_HOME CARGO_NET_OFFLINE CARGO_TERM_COLOR HOME PATH RUSTC RUSTC_WORKSPACE_WRAPPER RUSTC_WRAPPER " ]] || {
+  echo "fake audit: environment not cleaned: $names"; exit 2; }
 [[ -z "$(find . -type l)" ]] || { echo "fake audit: symbolic link in the tree"; exit 1; }
 [[ -e AUDIT-BROKEN ]] && { echo "fake audit: cannot run"; exit 2; }
 if [[ "$1" == sites ]]; then
@@ -369,7 +413,7 @@ run_gate() {
   local out code=0
   rm -f "$work/fake/pr-reads" "$work/fake/calls"
   : >"$work/summary"
-  out="$(cd "$work/w" && PATH="$work/bin:$PATH" FAKE="$work/fake" REPO=o/r PR=7 \
+  out="$(cd "$work/w" && LEAK_CANARY=1 PATH="$work/bin:$PATH" FAKE="$work/fake" REPO=o/r PR=7 \
     HEAD_SHA="$head" GATE_SHA="${GATE_SHA:-}" GH_TOKEN=x DECIDE="$decide" \
     AUDIT="${AUDIT-$work/bin/fake-audit}" REAL_CARGO=/bin/true REAL_RUSTC=/bin/true \
     GITHUB_STEP_SUMMARY="$work/summary" bash "$gate" 2>&1)" || code=$?
@@ -923,6 +967,25 @@ for c in '\013' '\034' '\302\205' '\342\200\250' '\342\200\256' '\033'; do
   else bad "change: character $c in a watched file is refused (status $code)"; fi
   git reset -q --hard "$t4"
 done
+# A `#` line among the records, or a sixth field, could hide part of a site
+# (an item name split by a tab or newline); a header comment is fine.
+for inv in $'# header\nk\tx.rs\tf\tunsafe-block\t000000000001\n#\t2' \
+  $'k\tx.rs\tf\tunsafe-block\t000000000001\textra'; do
+  t4="$(git rev-parse HEAD)"
+  case "$inv" in '#'*) what="newline";; *) what="tab";; esac
+  printf '%s\n' "$inv" >unsafe-inventory.txt
+  git add unsafe-inventory.txt && git commit -q -m split
+  code=0; ch "$t4" HEAD >/dev/null 2>"$work/err" || code=$?
+  if [[ "$code" == 3 ]] && grep -qE "a comment after the first record|more than five fields" "$work/err"; then
+    pass "change: an inventory line split by a ${what%% *} is refused"
+  else bad "change: a split inventory line is refused (status $code): $(cat "$work/err")"; fi
+  git reset -q --hard "$t4"
+done
+printf '# header\n#\n' >unsafe-inventory.txt && git add unsafe-inventory.txt && git commit -q -m header
+code=0; ch "$t3" HEAD >/dev/null 2>"$work/err" || code=$?
+if [[ "$code" == 0 ]]; then pass "change: comments before the first record are fine"
+else bad "change: header comments are fine (status $code): $(cat "$work/err")"; fi
+git reset -q --hard "$t3"
 printf 'k\0x\n' >unsafe-inventory.txt && git add unsafe-inventory.txt && git commit -q -m nul
 publish '[]' >/dev/null
 run_gate "a hidden character in a watched file fails the check" 1 "U+0000 is not allowed in a watched file"
@@ -1131,7 +1194,7 @@ if command -v ssh-keygen >/dev/null; then
   # PR bytes are shown escaped: a source file with terminal escapes and a
   # bidi override in the diff.
   printf 'fn f() {}\n// \033[2J\342\200\256 hidden\n' >evil.rs
-  git add evil.rs && commit unsafe-inventory.txt "$(printf 'k\tsrc.rs\tf\tunsafe-block\t000000000001\nk\tevil.rs\tf\tunsafe-block\tab')" evil >/dev/null
+  git add evil.rs && commit unsafe-inventory.txt "$(printf 'k\tsrc.rs\tf\tunsafe-block\t000000000001\nk\tevil.rs\tf\tunsafe-block\t000000000002')" evil >/dev/null
   publish >/dev/null
   out="$(HOME="$work/hostile" PATH="$work/bin:$PATH" FAKE="$work/fake" REPO=o/r \
     UNSAFE_SIGNOFF_YES=1 bash "$work/signoff-main.sh" 7 main 2>&1)" || true
@@ -1154,15 +1217,16 @@ if command -v ssh-keygen >/dev/null; then
     [[ "$(git ls-remote --tags --refs origin 'unsafe-review/*' | wc -l)" == "$before" ]]; then
     pass "signoff command: an unlisted key is refused before pushing"
   else bad "signoff command: an unlisted key is refused before pushing:"$'\n'"$out"; fi
-  # Entries that do not have the audit's columns (a TAB in a path) are
-  # refused, so the diff shown cannot be for another file than the entry's.
+  # Entries that do not have the audit's columns are refused, so the diff
+  # shown cannot be for another file than the entry's. (A sixth field, a TAB
+  # in a path, the change extractor refuses first; see above.)
   sed -i "s#signingkey = .*#signingkey = $work/keys/maint#" "$work/hostile/.gitconfig"
-  commit unsafe-inventory.txt "$(printf 'k\tkernel\tx/src/lib.rs\tf\tunsafe-block\t000000000004')" tabcol && publish >/dev/null
+  commit unsafe-inventory.txt "$(printf 'k\tx/src/lib.rs\tf\tunsafe-block\tnot-a-digest')" tabcol && publish >/dev/null
   if ! out="$(HOME="$work/hostile" PATH="$work/bin:$PATH" FAKE="$work/fake" REPO=o/r \
     UNSAFE_SIGNOFF_YES=1 bash "$work/signoff-main.sh" 7 2>&1)" &&
     grep -qF "does not have the audit's columns" <<<"$out"; then
-    pass "signoff command: an entry with extra columns is refused"
-  else bad "signoff command: an entry with extra columns is refused:"$'\n'"$out"; fi
+    pass "signoff command: an entry without the audit's digest column is refused"
+  else bad "signoff command: an entry without the audit's digest column is refused:"$'\n'"$out"; fi
   # A site in a file whose name is not a plain path cannot be shown, so it
   # is not signed (the real audit refuses such names before this).
   mkdir -p ':(glob)c' && printf 'unsafe { x() }\n' >':(glob)c/lib.rs' && git add -- ':(literal):(glob)c/lib.rs'

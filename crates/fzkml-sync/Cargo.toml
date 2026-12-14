@@ -8,6 +8,12 @@ repository.workspace = true
 publish.workspace = true
 description = "Kernel synchronisation primitives: spinlocks, IRQ-safe locks, once-cells (KOS-208)"
 
+# Doc code blocks would be compiled outside the lints and the unsafe scan
+# (fzkml-unsafe-audit refuses a target that runs doctests). Examples belong
+# in tests/ or in a ```text block.
+[lib]
+doctest = false
+
 [dependencies]
 # Plain spinlock. Only the spin mutex is built: no lock_api, no std.
 spin = { version = "=0.12.3", default-features = false, features = ["spin_mutex"] }
