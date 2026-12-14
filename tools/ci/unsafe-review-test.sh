@@ -1199,6 +1199,15 @@ if command -v ssh-keygen >/dev/null; then
   done
   PATH="$work/pyfail-state:$PATH" run_gate "sign-off: a failing read of the base's lines is no decision" 2 "cannot read the base's watched lines"
   PATH="$work/pyfail-covers:$PATH" run_gate "sign-off: a failing coverage check is no decision" 2 "cannot check the sign-offs of @author"
+  # A coverage check that succeeds but prints no count counts for nothing:
+  # bash arithmetic would read an empty or bare-word count as 0 missing.
+  for out in x ''; do
+    mkdir -p "$work/pyjunk"
+    # shellcheck disable=SC2016 # $a is for the wrapper, not this shell
+    printf '#!/bin/bash\nfor a; do [[ "$a" == covers ]] && { printf %%s %q; exit 0; }; done\nexec %q "$@"\n' "$out" "$(command -v python3)" >"$work/pyjunk/python3"
+    chmod +x "$work/pyjunk/python3"
+    PATH="$work/pyjunk:$PATH" run_gate "sign-off: a coverage count of '$out' is no decision" 2 "cannot check the sign-offs of @author"
+  done
   commit src.rs "fn safe() {}" safe && publish >/dev/null
   run_gate "sign-off: survives a push that leaves the entries" 0 "| Signed sign-off | signed by @author |"
   git checkout -q main && commit docs.md "unrelated" docs && git push -q origin HEAD:main
