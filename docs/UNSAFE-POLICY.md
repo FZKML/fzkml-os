@@ -178,6 +178,7 @@ Names are compared as the compiler resolves them, so a raw identifier
 | a workspace target that runs doctests (a library without `doctest = false` under `[lib]`) | rustdoc compiles doc code blocks outside every lint of the crate, `forbid(unsafe_code)` included, and the scan does not read doc text; any model of which blocks rustdoc compiles would be one more thing to get wrong |
 | a `.rs` file whose first line starts with `#!` but not `#![` (a shebang) | rustc drops such a line, but only when the next token is not `[`, and it and the scan disagree on what whitespace is: `#!<NO-BREAK SPACE>[..] /*` hides the whole file from the scan while rustc compiles it |
 | a crate or target on an edition other than 2024 | syn lexes Rust as edition 2021 and later do, rustc by the crate's edition: before 2021, `cr#""` is three tokens to rustc and one string to syn, so the code up to the next `"#` is compiled but never scanned |
+| committed build output: a `target/` directory at the root (in any case), a `.fingerprint` or `incremental` directory, or a `.rlib`/`.rmeta` file (the trusted check refuses the merge result) | a fresh checkout writes it after the sources, so cargo takes it as up to date and links machine code built from source the audit never read |
 
 None of these is used today. A PR that needs one changes the audit first.
 
@@ -345,16 +346,21 @@ submodule. A file with the old `100664` mode is read like any other.
     branch has it**, and the login in its name is the principal the
     signature verifies for (the first field of the matching key line, a
     GitHub login). A signer approves when every entry of the PR's change is
-    covered by that signer's valid tags. Because repeats are numbered,
+    covered by that signer's valid tags. A tag counts only whole: each of
+    its entries must be one the PR's change makes, or already hold on the
+    base (a `+` line main has, a `-` line it lacks). So part of a signed
+    change is never signed on its own (half of a refactor of the check, or
+    the new line of a key rotation without dropping the old one); a PR
+    that keeps only part of what was signed needs a new signature. Because repeats are numbered,
     adding a copy of a signed site, in the same PR or a later one, needs a
     new signature. The summary says how many are covered otherwise.
     When `[review] reviewers` lists logins, the signer must be one of them.
   - **Once per entry, not per push.** Entries name unsafe sites by content,
     not commits: pushes of safe code, rebases and merging the base keep a
     sign-off. A new or changed site, allow-list value or key is a new entry
-    and needs signing. In a stack, sign each PR against its parent (the
-    script uses the PR's base); the signatures together cover each child's
-    combined change against `main`, before and after the parents merge.
+    and needs signing. In a stack, sign each PR; the signatures together
+    cover each child's combined change against `main`, and once a parent
+    merges, its entries hold on `main`, so the child's tag still counts.
   - **What it covers.** An inventory line records an unsafe site by crate,
     file, item, kind and a 48-bit digest of its tokens, and the trusted job
     checks the inventory against the code, so a signed entry stands for that
@@ -371,7 +377,8 @@ submodule. A file with the old `100664` mode is read like any other.
     unsafe site calls as part of it, and keep them in the allow-listed
     crate. An entry
     stays signed for good: removing a site and adding the identical site
-    back later needs no new signature.
+    back later needs no new signature, as long as the rest of the tag that
+    signed it still holds on `main` or is part of the same PR.
   - **Keys.** `governance/allowed_signers` lists
     `LOGIN namespaces="git" ssh-ed25519 KEY` lines, and only lines of
     exactly that form (one login in lower case, no other options, no

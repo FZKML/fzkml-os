@@ -38,7 +38,8 @@
 #
 # A sign-off covers its entries for good: later pushes, rebases and merges
 # of the base need nothing more while the PR's entries stay the same, and
-# signing each PR of a stack also covers the stack's combined change.
+# signing each PR of a stack also covers the stack's combined change. It
+# counts only whole: a PR that keeps part of what you signed needs signing.
 #
 # Usage: unsafe-signoff.sh PR [BASE_BRANCH]
 # Needs git 2.38+, OpenSSH 8.2+, Python 3.11+, and Rust through rustup (the
@@ -477,13 +478,17 @@ blocks_tag() { # blocks_tag REF: whether REF stands where the tag must go
   [[ "$1" == refs/tags/unsafe-review || "$1" == "refs/tags/unsafe-review/$digest" ||
      "$1" == "refs/tags/$tag/"* ]]
 }
-# On a case-insensitive file system (macOS) UNSAFE-REVIEW blocks too, so
-# every local tag is compared in lower case (digest and login are).
-while IFS=$'\t' read -r lower ref; do
-  blocks_tag "$lower" || continue
+# On a case-insensitive file system (macOS) UNSAFE-REVIEW, or unſafe-review
+# (long s), blocks too, so every local tag is compared case-folded the way
+# Unicode folds case (digest and login are already lower-case ASCII).
+fold='import sys, unicodedata as u
+for r in sys.stdin.read().splitlines():
+    print(u.normalize("NFKC", u.normalize("NFKC", r).casefold()) + "\t" + r)'
+while IFS=$'\t' read -r folded ref; do
+  blocks_tag "$folded" || continue
   git update-ref -d "$ref"
   printf "Removed the local %s: it blocked your tag's name.\n" "$ref" | show
-done < <(git for-each-ref --format='%(refname)' refs/tags/ | awk '{ print tolower($0) "\t" $0 }')
+done < <(git for-each-ref --format='%(refname)' refs/tags/ | python3 -I -c "$fold")
 git -c gpg.format=ssh tag -s -f --cleanup=verbatim -F "$work/message" "$tag" "$head" >/dev/null
 verified="$(git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$work/allowed_signers" \
   verify-tag --raw "refs/tags/$tag" 2>&1)" || {
