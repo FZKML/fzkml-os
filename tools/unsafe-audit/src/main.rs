@@ -82,6 +82,10 @@ struct Package {
     manifest: PathBuf,
     /// Has a `proc-macro` target: its output never passes through the scanner.
     proc_macro: bool,
+    /// Targets rustdoc would compile doc code blocks of (cargo's `doctest`,
+    /// true unless the manifest says `doctest = false`; missing counts as
+    /// true). Doc text is never scanned, so none is allowed.
+    doctest_targets: Vec<String>,
     /// Path dependencies that are not workspace members, as cargo reports them.
     outside_path_deps: Vec<String>,
     /// Source file of every target (lib, bins, tests, build script), relative
@@ -137,6 +141,15 @@ fn workspace_packages() -> Result<Vec<Package>> {
                         .is_some_and(|k| k.iter().any(|k| k == "proc-macro"))
                 })
             }),
+            doctest_targets: p["targets"]
+                .as_array()
+                .map(|ts| {
+                    ts.iter()
+                        .filter(|t| t["doctest"].as_bool() != Some(false))
+                        .map(|t| t["name"].as_str().unwrap_or("?").to_string())
+                        .collect()
+                })
+                .unwrap_or_default(),
             build_srcs: p["targets"]
                 .as_array()
                 .map(|ts| {
@@ -668,6 +681,12 @@ fn build_input_problems(root: &Table, packages: &[Package]) -> Result<Vec<String
                     "{m}: target source '{src}' is outside the package's own files, so it is never scanned"
                 ));
             }
+        }
+        for t in &p.doctest_targets {
+            problems.push(format!(
+                "{m}: target '{}' runs doctests: doc code blocks are compiled outside every lint and never scanned; set `doctest = false` under [lib]",
+                t.escape_debug()
+            ));
         }
         if p.proc_macro {
             problems.push(format!(

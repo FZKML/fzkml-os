@@ -189,6 +189,16 @@ def record_lines(path: str, data: bytes | None) -> list[str]:
         if bad:
             raise Refused(f"{path}:{n}: character {bad} is not allowed in a watched file")
         line = line.strip(" \t")
+        if path == INVENTORY:
+            # Comments only in the header, before the first record, and no
+            # record with more than the audit's five fields: a `#` line among
+            # the records, or a sixth field, would hide part of a site. (The
+            # audit escapes tabs and newlines in names, so its own lines are
+            # never split; this keeps a hand-made file from being.)
+            if line.startswith("#") and out:
+                raise Refused(f"{path}:{n}: a comment after the first record")
+            if line.count("\t") > 4:
+                raise Refused(f"{path}:{n}: a record with more than five fields")
         if not line or line.startswith("#"):
             continue
         if path == SIGNERS:

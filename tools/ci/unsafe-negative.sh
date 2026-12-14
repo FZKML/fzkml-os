@@ -371,17 +371,30 @@ fresh
 printf '\n#[allow(unsafe_code)]\nmod hw {\n    macro_rules! park { () => { unsafe { 0u8.cpu_park() } }; }\n}\n' >>"$work/tree/kernel/src/main.rs"
 expect_failure "unsafe-macro-calling-a-method" "forbidden:unsafe-in-macro-rules is not allowed" audit
 
+# rustdoc compiles doc code blocks outside every lint, and the scan never
+# reads doc text: a library crate must say `doctest = false`.
 fresh
-printf '#![doc = include_str!("../NOTES.md")]\n' | cat - "$work/tree/tools/qemu/src/main.rs" >"$work/qemu.rs" &&
-  mv "$work/qemu.rs" "$work/tree/tools/qemu/src/main.rs"
+(cd "$work/tree" && cargo fetch --locked >/dev/null)
+mkdir -p "$work/tree/tools/docs/src"
+printf '[package]\nname = "docs"\nversion = "0.1.0"\nedition = "2024"\n\n[lints]\nworkspace = true\n' >"$work/tree/tools/docs/Cargo.toml"
 # shellcheck disable=SC2016 # literal Rust, not shell
-printf '```\nunsafe { core::ptr::read_volatile(&0u8) };\n```\n' >"$work/tree/tools/qemu/NOTES.md"
-expect_failure "doc-read-from-a-file" "forbidden:doctest is not allowed" audit
-
-fresh
-# shellcheck disable=SC2016 # literal Rust, not shell
-printf '\n/// ```\n/// let v = unsafe { core::ptr::read_volatile(&0u8) };\n/// ```\n#[allow(dead_code)]\nfn documented() {}\n' >>"$work/tree/tools/qemu/src/main.rs"
-expect_failure "unsafe-code-in-a-doctest" "forbidden:doctest is not allowed" audit
+printf '//! ```\n//! let v = unsafe { core::ptr::read_volatile(&0u8) };\n//! ```\n' >"$work/tree/tools/docs/src/lib.rs"
+sed -i 's|"tools/unsafe-audit"\]|"tools/unsafe-audit", "tools/docs"]|' "$work/tree/Cargo.toml"
+if ! (cd "$work/tree" && cargo metadata --offline --format-version 1 >/dev/null); then
+  echo "FAILED: lib-crate-with-doctests: cannot bring Cargo.lock up to date" >&2
+  exit 1
+fi
+expect_failure "lib-crate-with-doctests" "target 'docs' runs doctests" audit
+printf '\n[lib]\ndoctest = false\n' >>"$work/tree/tools/docs/Cargo.toml"
+if (cd "$work/tree" && audit) >"$work/doctest-off.log" 2>&1 ||
+  ! grep -qF "runs doctests" "$work/doctest-off.log"; then
+  echo "ok: with doctest = false the crate's doctests are not refused"
+else
+  echo "FAILED: lib-crate-with-doctest-false: still refused:" >&2
+  cat "$work/doctest-off.log" >&2
+  failed=1
+  results+=("| lib-crate-with-doctest-false | **refused** |")
+fi
 
 # A workspace proc-macro crate generates code no scan or signature covers.
 fresh
