@@ -512,6 +512,16 @@ NO_CONVERSION = "* -text"
 
 
 def attributes_problem(path: str, data: bytes) -> str | None:
+    # Git stops reading at a NUL byte, skips a line of 2048 bytes or more and
+    # a file of 100 MiB or more, so what it reads can differ from the lines
+    # checked here. Only short lines of printable ASCII are read alike.
+    if len(data) > 65536:
+        return f"{path}: over 64 KiB"
+    for n, raw in enumerate(data.split(b"\n"), 1):
+        if len(raw) >= 1024:
+            return f"{path}:{n}: a line of 1024 bytes or more, which git may skip"
+        if any(b not in b"\t\r" and not 0x20 <= b < 0x7f for b in raw):
+            return f"{path}:{n}: a byte outside printable ASCII, which git may read differently (a NUL ends what it reads)"
     for n, line in enumerate(text(data).split("\n"), 1):
         line = line.strip(" \t\r")
         if not line or line.startswith("#"):
@@ -618,7 +628,7 @@ def extract(tree: str, dest: str) -> int:
                 print(f"unsafe-review-change: {problem}", file=sys.stderr)
                 return 3
             if path == b".gitattributes" and NO_CONVERSION in (
-                    line.strip(" \t\r") for line in text(data).split("\n")):
+                    line.rstrip("\r") for line in text(data).split("\n")):
                 converts = False
     if converts:
         print(f"unsafe-review-change: the root .gitattributes has no line {NO_CONVERSION!r}, so a "
@@ -707,16 +717,21 @@ def state(rev: str) -> list[str]:
 def covers(needed_path: str, state_path: str, signed_paths: list[str]) -> int:
     """How many of the needed entries the signed tags leave uncovered. A tag
     counts only as a whole: each of its entries must be one this change
-    makes, or already hold on the base (a `+` line the base has, a `-` line
-    it lacks), as when a stacked parent signed with it has merged. So a
-    signature is never split: a PR making part of a signed change (half a
-    refactor, the new line of a key rotation without dropping the old one)
-    is not covered by it."""
+    makes, or hold in what merging leaves (a `+` line the merge result has,
+    a `-` line it lacks), as when a stacked parent signed with it has
+    merged. So a signature is never split: a PR making part of a signed
+    change (half a refactor, the new line of a key rotation without
+    dropping the old one) is not covered by it, and neither is a PR that
+    undoes part of a signed change while using the rest. Holding is judged
+    on the merge result, not the base: on the base, a `+` line this change
+    removes would still seem to hold."""
     needed = collections.Counter(read_entries(needed_path))
-    base = collections.Counter(read_entries(state_path))
+    merged = collections.Counter(read_entries(state_path))
+    for entry, n in needed.items():
+        merged[entry[2:]] += n if entry[0] == "+" else -n
     def holds(entry: str) -> bool:
         sign, rest = entry[0], entry[2:]
-        return (base[rest] > 0) == (sign == "+")
+        return (merged[rest] > 0) == (sign == "+")
     signed = []
     for p in signed_paths:
         tag = collections.Counter(read_entries(p))

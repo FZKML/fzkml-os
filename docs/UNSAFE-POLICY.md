@@ -156,6 +156,7 @@ Names are compared as the compiler resolves them, so a raw identifier
 | in assembly text (an `asm!`, `global_asm!` or `naked_asm!` template, or a file one pins with `include_str!`): `.incbin`, `.include` or `.altmacro` in any letter case, a statement whose first word comes from a macro argument (`.\a`, `\a "f"`), or a macro call other than `include_str!` and `cfg!` among the arguments | the assembler would read in a file whose bytes the site's digest does not cover; `.macro`, `.irp` and `.rept` stay usable, since their text is all in the site |
 | a name in the body of a macro that holds unsafe code, other than a `$crate::` or `::` path or a name the body binds | it resolves where the macro is called, so the signed body does not say what it calls |
 | `include!`, or the word `include` anywhere in a macro's tokens | pastes in a file the scan never parses |
+| in a macro's tokens (a call's or a `macro_rules!` body's): a `#` not followed by literal brackets (`# $g`), a repetition that expands to a macro's name (`$($m)* !`), the name of an assembly or include macro not called right there (`emit!(core::arch::global_asm !)`), or an unsafe attribute's name inside an attribute's brackets | each check reads one token stream, so a call and a body could each hold half of a construct none of them sees whole: an attribute passed in to a body's `# $g`, an `asm` name pasted where its `.incbin` text is, an unsafe `link_section` put on a body's `static` from the call |
 | the keyword `mod` anywhere in a macro's tokens (`id! { mod helper; }`) | the parser leaves macro tokens unread, so the module rules above never see that `mod`: in a build script it loads code outside the script's digest, in a crate a file the build may write |
 | inside an unsafe site, `env!`, `option_env!`, or `include_str!`/`include_bytes!` of anything but a literal path below the source file's directory (no `..`) naming a regular file; any of these inside a macro body | the site's digest could not cover what it reads in (an `include_str!` in a macro resolves against wherever the macro is used) |
 | `#![feature(..)]`, also inside `cfg_attr` | needs a nightly toolchain, and unstable syntax can be left unread by the parser |
@@ -226,7 +227,9 @@ anything but `diff`, `-merge`, `binary`, `-text`, `export-ignore`,
 the check, as does a file mode that is not a regular file, link or
 submodule. A file with the old `100664` mode is read like any other.
 The root `.gitattributes` must also hold the line `* -text` (and no file
-may say `!text`): a file with `text` unspecified is converted by
+may say `!text`, and every `.gitattributes` must be short lines of printable
+ASCII, since git stops at a NUL byte and skips a line of 2048 bytes or more,
+so it could read other lines than the check did): a file with `text` unspecified is converted by
 `core.autocrlf` or `core.eol`, which Git for Windows turns on by default,
 and an `include_bytes!` blob with an LF byte would gain a CR before it on
 such a checkout, so the bytes compiled there would not be the ones signed.
@@ -359,11 +362,13 @@ such a checkout, so the bytes compiled there would not be the ones signed.
     signature verifies for (the first field of the matching key line, a
     GitHub login). A signer approves when every entry of the PR's change is
     covered by that signer's valid tags. A tag counts only whole: each of
-    its entries must be one the PR's change makes, or already hold on the
-    base (a `+` line main has, a `-` line it lacks). So part of a signed
-    change is never signed on its own (half of a refactor of the check, or
-    the new line of a key rotation without dropping the old one); a PR
-    that keeps only part of what was signed needs a new signature. Because repeats are numbered,
+    its entries must be one the PR's change makes, or hold in the
+    merge result (a `+` line merging leaves in place, a `-` line it leaves
+    out). So part of a signed change is never signed on its own (half of a
+    refactor of the check, the new line of a key rotation without dropping
+    the old one, or a PR that undoes one line of a signed change while
+    using the rest); a PR that keeps only part of what was signed needs a
+    new signature. Because repeats are numbered,
     adding a copy of a signed site, in the same PR or a later one, needs a
     new signature. The summary says how many are covered otherwise.
     When `[review] reviewers` lists logins, the signer must be one of them.

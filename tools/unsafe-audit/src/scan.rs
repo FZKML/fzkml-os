@@ -286,7 +286,8 @@ impl Scanner<'_> {
     /// static's type and value, or the whole item.
     fn attrs(&mut self, attrs: &[syn::Attribute], context: &TokenStream) {
         for a in attrs {
-            let tokens = quote::quote! { #a #context };
+            let mut tokens = a.to_token_stream();
+            tokens.extend(context.clone());
             let name = path_name(a.path());
             // Edition 2024 spells these `#[unsafe(no_mangle)]` and so on.
             if name == "unsafe" {
@@ -488,6 +489,7 @@ pub(crate) const FORBIDDEN_KINDS: &[&str] = &[
     "forbidden:asm-file-directive",
     "forbidden:mod-in-macro",
     "forbidden:link",
+    "forbidden:unsafe-attr-in-macro",
 ];
 
 /// Macros that read a file or the build environment into the code. Inside a
@@ -690,7 +692,12 @@ fn has_path_assign(tokens: &TokenStream) -> bool {
 /// What a macro's tokens may hide from the scanner: an `include` anywhere,
 /// a `mod` anywhere (syn leaves macro tokens unparsed, so a `mod x;` there
 /// would load a file no module rule sees), a macro called through a
-/// metavariable (`$m!`), or an attribute built from one (`#[$a]`).
+/// metavariable (`$m!`, `$($m)*!`), an attribute built from one (`#[$a]`,
+/// or `# $a` whose brackets come from the call), the name of an assembly or
+/// include macro handed on as a token instead of called, a `link(..)`, or
+/// an unsafe attribute. Each check works on one token stream, so a call and
+/// a body could each hold half of a construct none of them sees whole: an
+/// attribute passed in from the call to a `static` in the body, say.
 fn macro_hazard(tokens: &TokenStream) -> Option<&'static str> {
     let tts: Vec<TokenTree> = tokens.clone().into_iter().collect();
     for (i, t) in tts.iter().enumerate() {
@@ -700,6 +707,20 @@ fn macro_hazard(tokens: &TokenStream) -> Option<&'static str> {
             }
             TokenTree::Ident(id) if ident_name(id) == "mod" => {
                 return Some("forbidden:mod-in-macro");
+            }
+            TokenTree::Ident(id) if HAZARD_MACROS.contains(&ident_name(id).as_str()) => {
+                let called = matches!(tts.get(i + 1), Some(TokenTree::Punct(b)) if b.as_char() == '!')
+                    && matches!(tts.get(i + 2), Some(TokenTree::Group(_)));
+                if !called {
+                    return Some("forbidden:macro-indirection");
+                }
+            }
+            TokenTree::Ident(id) if ident_name(id) == "link" => {
+                if matches!(tts.get(i + 1), Some(TokenTree::Group(g))
+                    if g.delimiter() == proc_macro2::Delimiter::Parenthesis)
+                {
+                    return Some("forbidden:link");
+                }
             }
             TokenTree::Ident(id) if ident_name(id) == "extern" => {
                 if matches!(tts.get(i + 1), Some(TokenTree::Ident(c)) if ident_name(c) == "crate") {
@@ -712,15 +733,40 @@ fn macro_hazard(tokens: &TokenStream) -> Option<&'static str> {
                 {
                     return Some("forbidden:macro-indirection");
                 }
+                // `$( .. ) sep? op` then `!`: a repetition expands to the
+                // macro's name.
+                if let Some(TokenTree::Group(_)) = tts.get(i + 1) {
+                    let is_op = |t: Option<&TokenTree>| matches!(t, Some(TokenTree::Punct(o)) if matches!(o.as_char(), '*' | '+' | '?'));
+                    let k = if is_op(tts.get(i + 2)) {
+                        i + 3
+                    } else if is_op(tts.get(i + 3)) {
+                        i + 4
+                    } else {
+                        i + 2
+                    };
+                    if matches!(tts.get(k), Some(TokenTree::Punct(b)) if b.as_char() == '!') {
+                        return Some("forbidden:macro-indirection");
+                    }
+                }
             }
             TokenTree::Punct(p) if p.as_char() == '#' => {
                 let mut j = i + 1;
                 if matches!(tts.get(j), Some(TokenTree::Punct(b)) if b.as_char() == '!') {
                     j += 1;
                 }
+                // Brackets that come from a metavariable (`# $a`) make an
+                // attribute no check here reads.
+                if !matches!(tts.get(j), Some(TokenTree::Group(g))
+                    if g.delimiter() == proc_macro2::Delimiter::Bracket)
+                {
+                    return Some("forbidden:macro-indirection");
+                }
                 if let Some(TokenTree::Group(g)) = tts.get(j)
                     && g.delimiter() == proc_macro2::Delimiter::Bracket
                 {
+                    if contains_ident(&g.stream(), UNSAFE_ATTRS) {
+                        return Some("forbidden:unsafe-attr-in-macro");
+                    }
                     // A metavariable anywhere in an attribute, also inside
                     // `cfg_attr(.., $p = "x")`, can turn it into `path`.
                     if contains_dollar(&g.stream()) {
@@ -1216,6 +1262,35 @@ mod tests {
                 "forbidden:mod-in-macro",
             ),
             ("m! { pub(crate) mod gen; }", "forbidden:mod-in-macro"),
+            (
+                "macro_rules! fw { ($g:tt $u:tt) => { # $g $u extern \"C\" { fn f(); } }; }",
+                "forbidden:macro-indirection",
+            ),
+            (
+                "m!([link(name = \"k/fw.bin\", modifiers = \"+verbatim\")] unsafe);",
+                "forbidden:link",
+            ),
+            (
+                "macro_rules! emit { ($($m:tt)*) => { $($m)* (\".incbin \\\"x\\\"\"); }; } emit!(core::arch::global_asm !);",
+                "forbidden:macro-indirection",
+            ),
+            (
+                "macro_rules! emit { ($($m:tt),*) => { $($m),* !(\"nop\"); }; }",
+                "forbidden:macro-indirection",
+            ),
+            (
+                "emit!(core::arch::global_asm !);",
+                "forbidden:macro-indirection",
+            ),
+            ("m!(include_bytes);", "forbidden:macro-indirection"),
+            (
+                "place!(#[unsafe(link_section = \".text.fw\")]);",
+                "forbidden:unsafe-attr-in-macro",
+            ),
+            (
+                "m! { #[no_mangle] fn f() {} }",
+                "forbidden:unsafe-attr-in-macro",
+            ),
             (
                 "#[link(name = \"../../k/libfw.a\", modifiers = \"+verbatim\")] unsafe extern \"C\" { fn f(); }",
                 "forbidden:link",

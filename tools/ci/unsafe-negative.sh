@@ -398,6 +398,22 @@ fresh
 printf '\n#[allow(unsafe_code)]\n#[link(name = "fw")]\nunsafe extern "C" {\n    fn fw_init();\n}\n' >>"$work/tree/kernel/src/main.rs"
 expect_failure "link-attribute" "forbidden:link is not allowed" audit
 
+# A call and a macro body could each hold half of a construct: brackets
+# passed in to a body's `# $g`, an assembly macro's name pasted by a
+# repetition, an unsafe attribute put on a body's static from the call.
+fresh
+# shellcheck disable=SC2016 # literal macro metavariables
+printf '\nmacro_rules! firmware { ($g:tt $u:tt) => { # $g $u extern "C" { fn fw_init(); } }; }\n#[allow(unsafe_code)]\nmod fw { firmware!([link(name = "kernel/fw.bin", kind = "static", modifiers = "+verbatim")] unsafe); }\n' >>"$work/tree/kernel/src/main.rs"
+expect_failure "attribute-brackets-from-a-metavariable" "forbidden:macro-indirection is not allowed" audit
+fresh
+# shellcheck disable=SC2016 # literal macro metavariables
+printf '\nmacro_rules! emit { ($($m:tt)*) => { $($m)* (".incbin \\"kernel/fw.bin\\""); }; }\n#[allow(unsafe_code)]\nmod blob { emit!(core::arch::global_asm !); }\n' >>"$work/tree/kernel/src/main.rs"
+expect_failure "assembly-macro-name-pasted-by-a-repetition" "forbidden:macro-indirection is not allowed" audit
+fresh
+# shellcheck disable=SC2016 # literal macro metavariables
+printf '\nconst FW_IMAGE: [u8; 1] = [0xc3];\nmacro_rules! place { ($($a:tt)*) => { $($a)* #[used] static FW: [u8; 1] = crate::FW_IMAGE; }; }\n#[allow(unsafe_code)]\nmod blob { place!(#[unsafe(link_section = ".text.fw")]); }\n' >>"$work/tree/kernel/src/main.rs"
+expect_failure "unsafe-attribute-passed-to-a-macro-body" "forbidden:unsafe-attr-in-macro is not allowed" audit
+
 # Members are package directories spelled exactly: a pattern part with no
 # wildcard is looked up through the file system, which on macOS folds case
 # (`tools/*/Q/..` matches tools/evil/q there), and '..' or a glob can name
