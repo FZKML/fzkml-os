@@ -540,6 +540,16 @@ for review_toml in 'approvals = 0\nreviewers = []' 'approvals = true\nreviewers 
   approve alice "$h"
   run_gate "an invalid base [review] is no decision: $(printf "%b" "$review_toml" | tr '\n' ' ')" 2 "has no valid [review] section"
 done
+# A base policy tomllib cannot read never lowers the bar, even when the PR
+# repairs it: the change script refuses the base's file before the gate's
+# own [review] parse (whose fallback is then no decision) is reached.
+fresh
+commit governance/unsafe-allowlist.toml "$(printf '[review]\napprovals = 1\n[review')" policy
+git push -q origin HEAD:main
+git checkout -q -b pr && policy 1 '[]' && commit unsafe-inventory.txt "x" inv
+h="$(publish)"
+approve alice "$h"
+run_gate "a base policy that is not TOML is not met, whatever approves" 1 "is not TOML 1.0 that Python's tomllib reads"
 fresh
 commit governance/unsafe-allowlist.toml "$(printf '[review]\napprovals = 1\nreviewers = []\ncount_reviews = false')" policy
 git push -q origin HEAD:main
@@ -796,7 +806,8 @@ GATE_SHA="$(git rev-parse origin/main)" run_gate "a run built from the current b
 git checkout -q main && commit tools/ci/unsafe-review-decide.jq "v2" gate2 && git push -q origin HEAD:main
 git checkout -q pr
 AUDIT=skip GATE_SHA="$g" run_gate "the gate changed on the base since this run started: no decision" 2 "the gate on main changed"
-git push -q origin HEAD:refs/heads/x/refs/heads/main
+# Decoys that sort before and after main: only the exact name is the base.
+git push -q origin HEAD:refs/heads/a/refs/heads/main HEAD:refs/heads/x/refs/heads/main
 GATE_SHA="$(git rev-parse origin/main)" run_gate "a branch whose name ends in refs/heads/main does not confuse the base re-read" 0 "Unsafe review complete"
 
 # ---- the merge result is judged, not the PR head ----------------------------
@@ -1179,6 +1190,15 @@ if command -v ssh-keygen >/dev/null; then
   run_gate "sign-off: none yet is reported" 1 "| Signed sign-off | none ("
   signoff maint >/dev/null
   run_gate "sign-off: the author's signed sign-off passes alone" 0 "| @author | signed this unsafe change |"
+  # A sign-off whose coverage cannot be computed counts for nothing.
+  for sub in state covers; do
+    mkdir -p "$work/pyfail-$sub"
+    # shellcheck disable=SC2016 # $a is for the wrapper, not this shell
+    printf '#!/bin/bash\nfor a; do [[ "$a" == %s ]] && exit 1; done\nexec %q "$@"\n' "$sub" "$(command -v python3)" >"$work/pyfail-$sub/python3"
+    chmod +x "$work/pyfail-$sub/python3"
+  done
+  PATH="$work/pyfail-state:$PATH" run_gate "sign-off: a failing read of the base's lines is no decision" 2 "cannot read the base's watched lines"
+  PATH="$work/pyfail-covers:$PATH" run_gate "sign-off: a failing coverage check is no decision" 2 "cannot check the sign-offs of @author"
   commit src.rs "fn safe() {}" safe && publish >/dev/null
   run_gate "sign-off: survives a push that leaves the entries" 0 "| Signed sign-off | signed by @author |"
   git checkout -q main && commit docs.md "unrelated" docs && git push -q origin HEAD:main
