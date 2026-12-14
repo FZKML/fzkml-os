@@ -455,6 +455,8 @@ fn inventory() -> Result<String> {
     Ok(render(&scan_all(&workspace_packages()?)?.0))
 }
 
+const AUDIT_DIR: &str = "tools/unsafe-audit";
+
 fn check() -> Result<u8> {
     let packages = workspace_packages()?;
     let (allowed, mut problems) = allowlist()?;
@@ -483,6 +485,25 @@ fn check() -> Result<u8> {
             )),
             Some(_) => {}
         }
+    }
+
+    // The trusted workflow builds the audit from its own manifest; a second
+    // package of this name, or this one moved elsewhere, would be what the
+    // member list builds instead.
+    let audits: Vec<&Package> = packages
+        .iter()
+        .filter(|p| p.name == env!("CARGO_PKG_NAME"))
+        .collect();
+    if audits.len() != 1 || audits[0].dir != AUDIT_DIR {
+        problems.push(format!(
+            "{} must be one workspace member, at {AUDIT_DIR}; found: {}",
+            env!("CARGO_PKG_NAME"),
+            audits
+                .iter()
+                .map(|p| p.dir.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
     }
 
     for p in &packages {

@@ -355,6 +355,28 @@ fresh
 printf '[toolchain]\nchannel = "nightly"\n' >"$work/tree/kernel/rust-toolchain.toml"
 expect_failure "toolchain-file-below-the-root" "kernel/rust-toolchain.toml: only rust-toolchain.toml at the workspace root is allowed" audit
 
+fresh
+printf '\ncore::arch::global_asm!(".macro m a", "nop\\r.\\\\a \\"f\\"", ".endm", "m incbin");\n' >>"$work/tree/kernel/src/main.rs"
+expect_failure "asm-statement-after-a-carriage-return" "forbidden:asm-file-directive is not allowed" audit
+
+fresh
+printf '\n#[allow(unsafe_code)]\nfn blob() { unsafe { core::arch::asm!(".{d} \\"blob.bin\\"", d = sym incbin) } }\n' >>"$work/tree/kernel/src/main.rs"
+expect_failure "asm-directive-from-a-placeholder" "forbidden:asm-file-directive is not allowed" audit
+
+fresh
+printf '\n#[allow(unsafe_code)]\nmod hw {\n    macro_rules! park { () => { fn g(hlt: u8) -> u8 { hlt } unsafe { hlt() } }; }\n}\n' >>"$work/tree/kernel/src/main.rs"
+expect_failure "unsafe-macro-name-bound-only-in-an-inner-fn" "forbidden:macro-free-name is not allowed" audit
+
+# Another package of the audit's name, swapped in through the member list:
+# the audit built from this checkout's tools/unsafe-audit refuses the tree.
+fresh
+mkdir -p "$work/tree/tools/audit2/src"
+cp "$work/tree/tools/unsafe-audit/Cargo.toml" "$work/tree/tools/audit2/Cargo.toml"
+printf 'fn main() {\n    println!("unsafe policy: ok");\n}\n' >"$work/tree/tools/audit2/src/main.rs"
+sed -i 's|"tools/unsafe-audit"|"tools/audit2"|' "$work/tree/Cargo.toml"
+expect_failure "audit-package-moved-in-the-member-list" "fzkml-unsafe-audit must be one workspace member, at tools/unsafe-audit" \
+  cargo run -q --locked --manifest-path "$root/tools/unsafe-audit/Cargo.toml" -p fzkml-unsafe-audit -- check
+
 {
   echo "## Unsafe policy negative cases"
   echo

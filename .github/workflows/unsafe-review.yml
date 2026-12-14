@@ -51,7 +51,7 @@ jobs:
       - name: Build the unsafe audit from the base commit
         run: |
           rustup toolchain install
-          cargo build --release --locked -p fzkml-unsafe-audit
+          cargo build --release --locked --manifest-path tools/unsafe-audit/Cargo.toml -p fzkml-unsafe-audit
           {
             echo "AUDIT=$PWD/target/release/fzkml-unsafe-audit"
             echo "REAL_CARGO=$(rustup which cargo)"

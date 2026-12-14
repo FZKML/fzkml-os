@@ -198,7 +198,12 @@ the gate's scripts (`tools/ci/unsafe-review-gate.sh`,
 `unsafe-signoff.sh`), its workflows (`unsafe-review.yml`,
 `unsafe-review-advisory.yml`), the packages `fzkml-unsafe-audit` is
 built from as `Cargo.lock` pins them (name, version, source, checksum),
-and the `[profile]` tables of the root `Cargo.toml`, which its build uses.
+and the root `Cargo.toml` by meaning (its `[workspace]` tables, which the
+audit's manifest inherits from, and `[profile]`, `[patch]` and `[replace]`,
+which its build uses), except the lists of member directories. The audit
+is built from `tools/unsafe-audit/Cargo.toml`, and `check` refuses a tree
+where `fzkml-unsafe-audit` is anywhere else or named twice, so moving it
+in the member list cannot swap in another program.
 A PR that changes how unsafe code is checked needs a sign-off like one
 that changes unsafe code. Files are entered by the SHA-256 of their bytes,
 and the sign-off script shows how they differ from `main`. The audit may
@@ -310,9 +315,12 @@ submodule. A file with the old `100664` mode is read like any other.
     whatever was last pushed to it, so a diff against it could leave out
     code the signature then covers in the PR into `main`. Git runs without your or the PR's
     configuration and attributes, paths are taken literally, everything but
-    printable ASCII is shown as `<U+XXXX>` (so invisible or blank letters,
-    bidi overrides and look-alike letters stand out), and every source line
-    is prefixed with `| ` so it cannot pass for an entry. Then come the
+    printable ASCII is shown as `<U+XXXX>` (a tab as `<TAB>`; so invisible
+    or blank letters, bidi overrides and look-alike letters stand out),
+    every line is cut to the terminal's width with each further piece
+    indented, so the terminal never wraps PR text to the start of a line,
+    and every source line is prefixed with `| ` so it cannot pass for an
+    entry. Then come the
     entries again with their count, and the question. It refuses inventory
     entries without the audit's columns, and a merge result with a
     symbolic link or submodule. It then signs the entries as an annotated tag
@@ -362,7 +370,8 @@ submodule. A file with the old `100664` mode is read like any other.
     back later needs no new signature.
   - **Keys.** `governance/allowed_signers` lists
     `LOGIN namespaces="git" ssh-ed25519 KEY` lines, and only lines of
-    exactly that form (one login, no other options, no comment): a quoted
+    exactly that form (one login in lower case, no other options, no
+    comment): a quoted
     option can hold a second key that a reader, or a script, takes for
     the real one. A change to it is
     watched like unsafe code, and only keys already on the base count, so a
