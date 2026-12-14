@@ -371,6 +371,31 @@ fresh
 printf '\n#[allow(unsafe_code)]\nmod hw {\n    macro_rules! park { () => { unsafe { 0u8.cpu_park() } }; }\n}\n' >>"$work/tree/kernel/src/main.rs"
 expect_failure "unsafe-macro-calling-a-method" "forbidden:unsafe-in-macro-rules is not allowed" audit
 
+fresh
+printf '#![doc = include_str!("../NOTES.md")]\n' | cat - "$work/tree/tools/qemu/src/main.rs" >"$work/qemu.rs" &&
+  mv "$work/qemu.rs" "$work/tree/tools/qemu/src/main.rs"
+# shellcheck disable=SC2016 # literal Rust, not shell
+printf '```\nunsafe { core::ptr::read_volatile(&0u8) };\n```\n' >"$work/tree/tools/qemu/NOTES.md"
+expect_failure "doc-read-from-a-file" "forbidden:doctest is not allowed" audit
+
+fresh
+# shellcheck disable=SC2016 # literal Rust, not shell
+printf '\n/// ```\n/// let v = unsafe { core::ptr::read_volatile(&0u8) };\n/// ```\n#[allow(dead_code)]\nfn documented() {}\n' >>"$work/tree/tools/qemu/src/main.rs"
+expect_failure "unsafe-code-in-a-doctest" "forbidden:doctest is not allowed" audit
+
+# A workspace proc-macro crate generates code no scan or signature covers.
+fresh
+(cd "$work/tree" && cargo fetch --locked >/dev/null)
+mkdir -p "$work/tree/tools/gen/src"
+printf '[package]\nname = "gen"\nversion = "0.1.0"\nedition = "2024"\n\n[lib]\nproc-macro = true\n\n[lints]\nworkspace = true\n' >"$work/tree/tools/gen/Cargo.toml"
+printf 'extern crate proc_macro;\n' >"$work/tree/tools/gen/src/lib.rs"
+sed -i 's|"tools/unsafe-audit"\]|"tools/unsafe-audit", "tools/gen"]|' "$work/tree/Cargo.toml"
+if ! (cd "$work/tree" && cargo metadata --offline --format-version 1 >/dev/null); then
+  echo "FAILED: proc-macro-crate: cannot bring Cargo.lock up to date" >&2
+  exit 1
+fi
+expect_failure "proc-macro-crate" "proc-macro crate 'gen' is not allowed" audit
+
 # Another package of the audit's name, swapped in through the member list:
 # the audit built from this checkout's tools/unsafe-audit refuses the tree.
 fresh

@@ -77,10 +77,10 @@ python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null ||
 command -v ssh-keygen >/dev/null || code=2 die "ssh-keygen is needed"
 
 cd "$(git rev-parse --show-toplevel)"
-for ref in refs/tags/origin/main refs/heads/origin/main refs/tags/main refs/tags/refs/unsafe-signoff/main; do
-  if git show-ref --verify --quiet "$ref"; then
-    echo "warning: $ref exists in this checkout; a short name like origin/main may" \
-      "resolve to it. Delete it (git update-ref -d $ref) and use the command above." >&2
+for fixed_ref in refs/tags/origin/main refs/heads/origin/main refs/tags/main refs/tags/refs/unsafe-signoff/main; do
+  if git show-ref --verify --quiet "$fixed_ref"; then
+    echo "warning: $fixed_ref exists in this checkout; a short name like origin/main may" \
+      "resolve to it. Delete it (git update-ref -d $fixed_ref) and use the command above." >&2
   fi
 done
 signers_path=governance/allowed_signers
@@ -409,8 +409,9 @@ if awk -F'\t' -v p="$signers_path" '$1 == "+" && $2 == p { f = 1 } END { exit !f
       die "the PR adds a key line that is not 'LOGIN namespaces=\"git\" KEYTYPE BASE64'; nothing signed"
     read -r principals _ ktype kb64 <<<"$line"
     printf '%s %s\n' "$ktype" "$kb64" >"$work/newkey.pub"
-    fp="$(ssh-keygen -lf "$work/newkey.pub" 2>/dev/null | awk '{ print $2 }')"
-    [[ -n "$fp" ]] || fp="(not a key ssh-keygen reads)"
+    fp="$(ssh-keygen -lf "$work/newkey.pub" 2>/dev/null | awk '{ print $2 }')" || fp=""
+    [[ -n "$fp" ]] ||
+      die "the PR adds a key line ssh-keygen cannot read (for $principals); nothing signed"
     if [[ "$ktype $kb64" == "$key_type $key_b64" ]]; then
       whose="your own key"
     else
@@ -474,8 +475,12 @@ grep -q "^Good \"git\" signature for $login with " <<<"$verified" || {
 # git from creating your tag; neither can be a valid sign-off, so remove them.
 while IFS= read -r ref; do
   [[ -n "$ref" ]] || continue
-  git push --quiet origin --delete "$ref"
-  echo "Removed $ref from origin: it blocked your tag's name."
+  # The name is the PR's choice: git's messages and ours go through show.
+  git push --quiet origin --delete "$ref" 2>"$work/push.err" || {
+    show <"$work/push.err" >&2
+    die "cannot remove a ref on origin that blocks your tag's name"
+  }
+  printf "Removed %s from origin: it blocked your tag's name.\n" "$ref" | show
 done < <(git ls-remote --refs origin "refs/tags/unsafe-review/$digest" "refs/tags/$tag/*" | cut -f2)
 git push --quiet --force origin "refs/tags/$tag"
 echo "Signed and pushed $tag."

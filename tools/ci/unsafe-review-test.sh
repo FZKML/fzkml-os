@@ -40,6 +40,7 @@ def types(event):
     m = re.search(r"(?m)^  %s:\n(?:    (?!types).*\n)*    types: \[([^\]]*)\]" % event, text)
     return {t.strip() for t in m.group(1).split(",")} if m else set()
 w["types"] = types
+w["jobs"] = text.split("\njobs:", 1)[1] if "\njobs:" in text else ""
 w["checkouts"] = re.findall(r"(?ms)uses: actions/checkout@\S+.*?(?=\n      - |\Z)", text)
 sys.exit(0 if eval(sys.argv[2], {"re": re}, {"w": w}) else 1)
 PY
@@ -66,6 +67,12 @@ wf_check $T "a newer event cancels an older run for the same PR" \
   '"group: unsafe-review-trusted-${{ github.event.pull_request.number }}" in w["text"] and "cancel-in-progress: true" in w["text"]'
 wf_check $T "builds the unsafe audit from its own manifest in the base checkout and hands it to the gate" \
   '"cargo build --release --locked --manifest-path tools/unsafe-audit/Cargo.toml -p fzkml-unsafe-audit" in w["text"] and "AUDIT=$PWD/target/release/fzkml-unsafe-audit" in w["text"] and "REAL_CARGO=$(rustup which cargo)" in w["text"] and "REAL_RUSTC=$(rustup which rustc)" in w["text"]'
+wf_check $T "the job is exactly checkout, build, gate, and the gate step is last" \
+  'len(re.findall(r"(?m)^\s*-\s", w["jobs"])) == 3 and len(re.findall(r"uses\s*:", w["jobs"])) == 1 and w["jobs"].rstrip().endswith("\n        run: bash tools/ci/unsafe-review-gate.sh")'
+wf_check $T "the job's result is the gate's: no if, continue-on-error or ||" \
+  'not re.search(r"\bif\s*:|continue-on-error|\|\||\bgit\b", w["jobs"])'
+wf_check $T "the PR head is named once, as the gate's HEAD_SHA" \
+  'w["jobs"].count("pull_request.head") == 1 and "HEAD_SHA: ${{ github.event.pull_request.head.sha }}" in w["jobs"]'
 wf_check $T "the gate step does not skip the audit" \
   '(lambda v: v and all(x == "$PWD/target/release/fzkml-unsafe-audit" for x in v))(re.findall(r"\bAUDIT\s*[:=]\s*[\"\x27]?([^\s\"\x27]+)", w["text"]))'
 wf_check $A "the advisory run says it skips the audit" \
@@ -192,6 +199,11 @@ SIGNOFFS='["author"]' decision "a sign-off plus another approval makes two" true
   "$(review alice APPROVED $HEAD 2026-01-01T00:00:00Z)"
 SIGNOFFS='["author"]' decision "the base's reviewer list also binds signers" false "" "$L" 1 '["bob"]'
 decision "no sign-off input: reviews only" false "" "$L" 1 '[]'
+SIGNOFFS='["alice"]' decision "a login that differs only in case is one person" false alice "$L" 2 '[]' \
+  "$(review Alice APPROVED $HEAD 2026-01-01T00:00:00Z)"
+SIGNOFFS='["alice"]' decision "the reviewer list matches logins without case" true alice "$L" 1 '["Alice"]'
+decision "the author's approval under another case is still self-approval" false "" "$L" 1 '[]' \
+  "$(review Author APPROVED $HEAD 2026-01-01T00:00:00Z)"
 
 # ---- the gate against git histories and a fake API ------------------------
 
@@ -847,7 +859,7 @@ if grep -nE '\b(awk|sed|grep|cut|tr|head|tail)\b[^|]*"\$work/tree/' "$signoff_sr
   bad "signoff: a line tool reads the merge result's raw bytes"
 else pass "signoff: only Python reads the merge result's raw bytes for display"; fi
 # shellcheck disable=SC2016 # a pattern, not an expansion
-if grep -nE 'echo "[^"]*\$\{?(entry|file|inc|principals|ktype|name)\b' "$signoff_src"; then
+if grep -nE 'echo "[^"]*\$\{?(entry|file|inc|principals|ktype|name|ref)\b' "$signoff_src"; then
   bad "signoff: a line with PR-chosen text is printed without the width cut"
 else pass "signoff: lines with PR-chosen text go through the width cut"; fi
 fresh
@@ -1111,7 +1123,7 @@ if command -v ssh-keygen >/dev/null; then
   git push -q origin --delete "refs/tags/$squat"
   git push -q origin "$(git rev-parse HEAD):refs/tags/${squat%/author}"
   if out="$(HOME="$work/hostile" PATH="$work/bin:$PATH" FAKE="$work/fake" REPO=o/r \
-    UNSAFE_SIGNOFF_YES=1 bash "$work/signoff-main.sh" 7 main 2>&1)" &&
+    COLUMNS=200 UNSAFE_SIGNOFF_YES=1 bash "$work/signoff-main.sh" 7 main 2>&1)" &&
     grep -qF "Removed refs/tags/${squat%/author} from origin" <<<"$out"; then
     pass "signoff command: a ref blocking the tag's name is removed"
   else bad "signoff command: a ref blocking the tag's name is removed:"$'\n'"$out"; fi
@@ -1280,6 +1292,16 @@ if command -v ssh-keygen >/dev/null; then
     grep -qF "WARNING: this gives YOUR login author a key other than the one main lists for you" <<<"$out"; then
     pass "signoff command: an added key is shown by fingerprint, and a second key for your login is flagged"
   else bad "signoff command: an added key is shown by fingerprint and flagged:"$'\n'"$out"; fi
+  # A key line ssh-keygen cannot read is refused with a reason.
+  base_with_signers && git reset -q --hard origin/main
+  commit governance/allowed_signers "$(printf '%s\n%s' "$(signer_line author maint)" 'mallory namespaces="git" ssh-ed25519 AAAA')" badkey
+  publish >/dev/null
+  code=0
+  out="$(HOME="$work/hostile" PATH="$work/bin:$PATH" FAKE="$work/fake" REPO=o/r \
+    UNSAFE_SIGNOFF_YES=1 bash "$work/signoff-main.sh" 7 main 2>&1)" || code=$?
+  if [[ "$code" == 1 ]] && grep -qF "the PR adds a key line ssh-keygen cannot read (for mallory); nothing signed" <<<"$out"; then
+    pass "signoff command: a key line ssh-keygen cannot read is refused with a reason"
+  else bad "signoff command: an unreadable key line (exit $code):"$'\n'"$out"; fi
   # A key line with a quoted option holding your key is refused, not shown
   # as your own key.
   base_with_signers && git reset -q --hard origin/main
