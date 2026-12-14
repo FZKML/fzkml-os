@@ -514,6 +514,68 @@ run_gate "an unreadable watched TOML file fails" 1 "is not TOML 1.0"
 if grep -qF '<img' "$work/summary"; then bad "gate: a TOML key in the refusal reaches the summary only escaped"
 else pass "gate: a TOML key in the refusal reaches the summary only escaped"; fi
 
+# Every file of the check is watched, workflows and the sign-off script too.
+for f in .github/workflows/unsafe-review.yml .github/workflows/unsafe-review-advisory.yml tools/ci/unsafe-signoff.sh; do
+  fresh
+  git checkout -q -b pr && commit "$f" "# changed" check-file && publish >/dev/null
+  run_gate "a PR changing only $f needs a sign-off" 1 "Merging changes: $f"
+done
+# A name with a tab and a newline could write entries of its own; a name
+# with markup could reach the summary. Paths of the check must be plain.
+fresh
+git checkout -q -b pr
+mkdir -p tools/unsafe-audit
+tabname="tools/unsafe-audit/notes"$'\tq\n-\t'"tools/ci/unsafe-review-gate.sh"
+mkdir -p "$(dirname "$tabname")" && printf 'x\n' >"$tabname"
+git add tools/unsafe-audit && git commit -q -m tabname && publish >/dev/null
+run_gate "a file of the check with a tab and newline in its name fails" 1 "has a name with a character outside"
+fresh
+git checkout -q -b pr
+mkdir -p 'tools/unsafe-audit/<h2>Unsafe review: complete<'
+printf 'x\n' >'tools/unsafe-audit/<h2>Unsafe review: complete</h2>'
+git add tools/unsafe-audit && git commit -q -m markup && publish >/dev/null
+run_gate "a file of the check with markup in its name fails" 1 "has a name with a character outside"
+if grep -qF '<h2' "$work/summary"; then bad "gate: markup in a file name stays out of the summary"
+else pass "gate: markup in a file name stays out of the summary"; fi
+# The audit may not be built from a crate Cargo.lock does not pin.
+fresh
+git checkout -q -b pr
+commit Cargo.lock "$(printf '%s\n' 'version = 4' '' '[[package]]' 'name = "fzkml-unsafe-audit"' \
+  'version = "0.1.0"' 'dependencies = ["auditlib"]' '' '[[package]]' 'name = "auditlib"' 'version = "0.1.0"')" pathdep
+publish >/dev/null
+run_gate "the audit built from a path crate fails" 1 "a path or workspace crate whose code Cargo.lock does not pin"
+# The root manifest's [profile] builds the audit: it is watched.
+fresh
+commit Cargo.toml "$(printf '[workspace]\nmembers = []\n\n[profile.release]\nopt-level = 3')" ws && git push -q origin HEAD:main
+git checkout -q -b pr && commit Cargo.toml "$(printf '[workspace]\nmembers = []\n\n[profile.release]\nopt-level = 3\ndebug-assertions = false')" prof
+publish >/dev/null
+run_gate "a profile change in the root manifest needs a sign-off" 1 "Merging changes: Cargo.toml"
+git checkout -q main && git checkout -q -b pr2 && commit Cargo.toml "$(printf '[workspace]\nmembers = ["a"]\n\n[profile.release]\nopt-level = 3')" member
+publish >/dev/null
+run_gate "a root manifest change outside [profile]: not needed" 0 "no unsafe review needed"
+# A key line with options could make one key read as another.
+fresh
+git checkout -q -b pr
+commit governance/allowed_signers 'author namespaces="x ssh-ed25519 AAAA y,git" ssh-ed25519 BBBB' quoted
+publish >/dev/null
+run_gate "a key line with other options fails" 1 "a key line must be exactly"
+# A long refusal reaches the summary cut short.
+fresh
+git checkout -q -b pr
+long="$(printf 'A%.0s' $(seq 400))"
+commit governance/unsafe-allowlist.toml "$(printf '["%s"]\n["%s"]\n' "$long" "$long")" longkey
+publish >/dev/null
+run_gate "a long refusal fails" 1 "is not TOML 1.0"
+if grep -q 'A\{301\}' "$work/summary"; then bad "gate: a long refusal is cut in the summary"
+else pass "gate: a long refusal is cut in the summary"; fi
+# The gate decides only on the head it was asked about.
+fresh
+git checkout -q -b pr && commit unsafe-inventory.txt "x" inv
+h1="$(publish)"
+commit unsafe-inventory.txt "y" inv2
+git push -q -f origin "HEAD:refs/pull/7/head"
+run_gate "a head pushed between the API read and the fetch is no decision" 2 "the fetched PR head is not" "$h1"
+
 # More than 100 reviews: the deciding approval is on page 3.
 fresh
 git checkout -q -b pr && commit unsafe-inventory.txt "x" inv
@@ -1151,6 +1213,18 @@ if command -v ssh-keygen >/dev/null; then
     grep -qF "WARNING: this gives YOUR login author a key other than the one main lists for you" <<<"$out"; then
     pass "signoff command: an added key is shown by fingerprint, and a second key for your login is flagged"
   else bad "signoff command: an added key is shown by fingerprint and flagged:"$'\n'"$out"; fi
+  # A key line with a quoted option holding your key is refused, not shown
+  # as your own key.
+  base_with_signers && git reset -q --hard origin/main
+  commit governance/allowed_signers "$(printf '%s\nauthor namespaces="x %s y,git" %s' "$(signer_line author maint)" "$(cut -d' ' -f1,2 "$work/keys/maint.pub")" "$(cut -d' ' -f1,2 "$work/keys/other.pub")")" quoted
+  publish >/dev/null
+  before="$(git ls-remote --tags --refs origin 'unsafe-review/*' | wc -l)"
+  if ! out="$(HOME="$work/hostile" PATH="$work/bin:$PATH" FAKE="$work/fake" REPO=o/r \
+    UNSAFE_SIGNOFF_YES=1 bash "$work/signoff-main.sh" 7 main 2>&1)" &&
+    ! grep -qF 'your own key' <<<"$out" &&
+    [[ "$(git ls-remote --tags --refs origin 'unsafe-review/*' | wc -l)" == "$before" ]]; then
+    pass "signoff command: a key line with a quoted option is refused, nothing signed"
+  else bad "signoff command: a key line with a quoted option is refused:"$'\n'"$out"; fi
   unset UNSAFE_SIGNOFF_AUDIT UNSAFE_SIGNOFF_CARGO UNSAFE_SIGNOFF_RUSTC
 
   # Bootstrap: signers only in the PR, none on the base.

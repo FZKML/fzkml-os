@@ -89,6 +89,9 @@ struct Package {
     target_srcs: Vec<String>,
     /// The build script's source, if any, in the same form.
     build_srcs: Vec<String>,
+    /// Build-dependencies by path (workspace members or not): their code
+    /// runs at build time, outside every inventoried site.
+    build_path_deps: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -162,6 +165,17 @@ fn workspace_packages() -> Result<Vec<Package>> {
                                 .strip_prefix(&root)
                                 .map_or_else(|_| s.to_string(), slash_path)
                         })
+                        .collect()
+                })
+                .unwrap_or_default(),
+            build_path_deps: p["dependencies"]
+                .as_array()
+                .map(|deps| {
+                    deps.iter()
+                        .filter(|d| d["kind"].as_str() == Some("build"))
+                        .filter(|d| d["path"].is_string())
+                        .filter_map(|d| d["name"].as_str())
+                        .map(str::to_string)
                         .collect()
                 })
                 .unwrap_or_default(),
@@ -312,9 +326,22 @@ fn scan_all(packages: &[Package]) -> Result<(Vec<Site>, Vec<String>)> {
                     ));
                 }
             }
+            // The audit's own source may not read other files in: they would
+            // change the audit without being files of the check.
+            if p.name == "fzkml-unsafe-audit" && scan::reads_in_files(&text)? {
+                problems.push(format!(
+                    "{rel}: the audit may not use include!, include_str! or include_bytes!; the file read in would not be watched as part of the check"
+                ));
+            }
             // A build script runs at build time and can write or change any
-            // file the compiler then reads; the whole script is a site.
+            // file the compiler then reads; the whole script is a site, and
+            // it may not load other files, which its digest would not cover.
             if p.build_srcs.contains(&rel) {
+                if !scan::module_files(&rel, &text, true)?.is_empty() {
+                    problems.push(format!(
+                        "{rel}: a build script may not load modules from other files (`mod x;`); its site's digest covers only the script"
+                    ));
+                }
                 let digest = Sha256::digest(text.as_bytes());
                 sites.push(Site {
                     krate: p.name.clone(),
@@ -604,6 +631,11 @@ fn build_input_problems(
                     "{m}: [{key}] is not allowed; it swaps in code the scan never reads"
                 ));
             }
+        }
+        for dep in &p.build_path_deps {
+            problems.push(format!(
+                "{m}: build-dependency '{dep}' is a path or workspace crate; its code runs at build time and no inventoried site covers it"
+            ));
         }
         for dep in &p.outside_path_deps {
             problems.push(format!(

@@ -308,6 +308,25 @@ fresh
 printf '\n#[allow(unsafe_code)]\nmod hw {\n    macro_rules! halt { () => { unsafe { hlt() } }; }\n}\n' >>"$work/tree/kernel/src/main.rs"
 expect_failure "unsafe-macro-calls-a-name-resolved-at-the-call-site" "forbidden:macro-free-name is not allowed" audit
 
+fresh
+printf 'mod gen;\nfn main() { gen::run(); }\n' >"$work/tree/kernel/build.rs"
+printf 'pub fn run() {}\n' >"$work/tree/kernel/gen.rs"
+expect_failure "build-script-loading-a-module" "a build script may not load modules from other files" audit
+
+fresh
+mkdir -p "$work/tree/kernel/helper/src"
+printf '[package]\nname = "helper"\nversion = "0.1.0"\nedition = "2021"\n\n[lints]\nworkspace = true\n' >"$work/tree/kernel/helper/Cargo.toml"
+printf 'pub fn run() {}\n' >"$work/tree/kernel/helper/src/lib.rs"
+printf 'fn main() {}\n' >"$work/tree/kernel/build.rs"
+printf '\n[build-dependencies]\nhelper = { path = "helper" }\n' >>"$work/tree/kernel/Cargo.toml"
+# The lock is brought up to date, as a PR would commit it.
+(cd "$work/tree" && cargo metadata --offline --format-version 1 >/dev/null 2>&1)
+expect_failure "path-build-dependency" "build-dependency 'helper' is a path or workspace crate" audit
+
+fresh
+printf '\n#[allow(dead_code)]\nconst EXTRA: &str = include_str!("../Cargo.toml");\n' >>"$work/tree/tools/unsafe-audit/src/main.rs"
+expect_failure "audit-reading-a-file-in" "the audit may not use include!, include_str! or include_bytes!" audit
+
 {
   echo "## Unsafe policy negative cases"
   echo
