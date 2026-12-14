@@ -159,9 +159,10 @@ if [[ -z "${pub:-}" ]]; then
 fi
 read -r key_type key_b64 _ <<<"$pub"
 [[ -n "${key_b64:-}" ]] || die "user.signingkey must be a public key or the path of one"
-login="$(awk -v k="$key_type $key_b64" '
+# Values reach awk through ENVIRON, never -v, which rewrites backslashes.
+login="$(k="$key_type $key_b64" awk '
   /^[[:space:]]*(#|$)/ { next }
-  NF == 4 && $3 " " $4 == k { print $1; exit }' "$work/allowed_signers")"
+  NF == 4 && $3 " " $4 == ENVIRON["k"] { print $1; exit }' "$work/allowed_signers")"
 [[ -n "$login" ]] || die "your signing key is not in $signers_path on main"
 [[ "$login" =~ ^[a-z0-9]([a-z0-9-]{0,38})$ ]] ||
   die "$signers_path on main names your key '$login'; it must be one GitHub login"
@@ -292,7 +293,7 @@ awk -F'\t' '$1 == "+" && $2 == "unsafe-inventory.txt" {
 if [[ -s "$work/added" ]]; then
   echo "== Added sites in full, from the merge result (every line prefixed with '| ') =="
   while IFS= read -r entry; do
-    awk -F'\t' -v e="$entry" 'NF >= 7 && $1 "\t" $2 "\t" $3 "\t" $4 "\t" $5 == e' \
+    e="$entry" awk -F'\t' 'NF >= 7 && $1 "\t" $2 "\t" $3 "\t" $4 "\t" $5 == ENVIRON["e"]' \
       "$work/sites" >"$work/where"
     [[ -s "$work/where" ]] ||
       die "main's audit reports no site for an added inventory entry; nothing signed"
@@ -413,17 +414,27 @@ if awk -F'\t' -v p="$signers_path" '$1 == "+" && $2 == p { f = 1 } END { exit !f
     fp="$(ssh-keygen -lf "$work/newkey.pub" 2>/dev/null | awk '{ print $2 }')" || fp=""
     [[ -n "$fp" ]] ||
       die "the PR adds a key line ssh-keygen cannot read (for $principals); nothing signed"
-    if [[ "$ktype $kb64" == "$key_type $key_b64" ]]; then
+    if [[ "$ktype $kb64" == "$key_type $key_b64" && "$principals" == "$login" ]]; then
       whose="your own key"
+    elif [[ "$ktype $kb64" == "$key_type $key_b64" ]]; then
+      whose="YOUR OWN KEY, for another login"
+      key_warn=1
     else
       whose="NOT your key"
       key_warn=1
     fi
     printf -- '-- %s: %s %s, %s\n' "$principals" "$ktype" "$fp" "$whose" | show
     name="$principals"
-    if awk -v n="$name" -v k="$ktype $kb64" '
+    if n="$name" k="$ktype $kb64" awk '
       /^[[:space:]]*(#|$)/ { next }
-      tolower($1) == tolower(n) && $3 " " $4 != k { f = 1 }
+      tolower($1) != tolower(ENVIRON["n"]) && $3 " " $4 == ENVIRON["k"] { f = 1 }
+      END { exit !f }' "$work/allowed_signers"; then
+      key_warn=1
+      printf '   WARNING: main already lists this key for another login\n'
+    fi
+    if n="$name" k="$ktype $kb64" awk '
+      /^[[:space:]]*(#|$)/ { next }
+      tolower($1) == tolower(ENVIRON["n"]) && $3 " " $4 != ENVIRON["k"] { f = 1 }
       END { exit !f }' "$work/allowed_signers"; then
       key_warn=1
       if [[ "$name" == "$login" ]]; then
@@ -458,6 +469,20 @@ fi
   cat "$work/entries"
 } >"$work/message"
 
+# A ref named unsafe-review or unsafe-review/DIGEST, or one below your
+# tag's name, would stop git from creating your tag (a ref cannot be both a
+# name and a directory). None of them can be a valid sign-off: a fetch can
+# bring them in, so remove local copies first.
+blocks_tag() { # blocks_tag REF: whether REF stands where the tag must go
+  [[ "$1" == refs/tags/unsafe-review || "$1" == "refs/tags/unsafe-review/$digest" ||
+     "$1" == "refs/tags/$tag/"* ]]
+}
+while IFS= read -r ref; do
+  blocks_tag "$ref" || continue
+  git update-ref -d "$ref"
+  printf "Removed the local %s: it blocked your tag's name.\n" "$ref" | show
+done < <(git for-each-ref --format='%(refname)' refs/tags/unsafe-review \
+  "refs/tags/unsafe-review/$digest" "refs/tags/$tag/")
 git -c gpg.format=ssh tag -s -f --cleanup=verbatim -F "$work/message" "$tag" "$head" >/dev/null
 verified="$(git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$work/allowed_signers" \
   verify-tag --raw "refs/tags/$tag" 2>&1)" || {
@@ -472,17 +497,18 @@ grep -q "^Good \"git\" signature for $login with " <<<"$verified" || {
 # The tag name carries your login, so only your key can make a tag at that
 # name count. Whatever is there on origin is replaced: an earlier sign-off of
 # yours for the same entries, or a tag someone else pushed to block yours.
-# A ref named unsafe-review/DIGEST, or one below your tag's name, would stop
-# git from creating your tag; neither can be a valid sign-off, so remove them.
+# The refs that block it locally block it on origin too; remove them there.
+# ls-remote matches patterns at the end of a name, so only exact names pass.
 while IFS= read -r ref; do
-  [[ -n "$ref" ]] || continue
+  blocks_tag "$ref" || continue
   # The name is the PR's choice: git's messages and ours go through show.
   git push --quiet origin --delete "$ref" 2>"$work/push.err" || {
     show <"$work/push.err" >&2
     die "cannot remove a ref on origin that blocks your tag's name"
   }
   printf "Removed %s from origin: it blocked your tag's name.\n" "$ref" | show
-done < <(git ls-remote --refs origin "refs/tags/unsafe-review/$digest" "refs/tags/$tag/*" | cut -f2)
+done < <(git ls-remote --refs origin refs/tags/unsafe-review "refs/tags/unsafe-review/$digest" \
+  "refs/tags/$tag/*" | cut -f2)
 git push --quiet --force origin "refs/tags/$tag"
 echo "Signed and pushed $tag."
 
