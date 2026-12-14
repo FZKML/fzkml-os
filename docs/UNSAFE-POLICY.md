@@ -191,6 +191,15 @@ until they expand.
 | Review gate (`tools/ci/unsafe-review-gate.sh`) | `unsafe-review` | merging would change the inventory or allow-list, and the PR lacks the label or enough eligible approvals of its head commit |
 | Review gate tests (`tools/ci/unsafe-review-test.sh`) | `audit` | the gate miscounts reviews (stale, dismissed, self, bot, non-collaborator, unlisted, beyond page 1), misreads a criss-cross history, rename, deletion, conflict or moved base, or passes where it must fail closed |
 
+**Current mode of the review gate.** The `unsafe-review` check **reports** an
+unmet review in the job summary and as a warning, but does not fail, while the
+project has a single maintainer: no reviewer other than the author exists, and
+GitHub does not let an author approve their own PR. It starts failing when a
+maintainer sets the repository variable `UNSAFE_REVIEW_ENFORCE` to `true` (the
+same switch as `DCO_ENFORCE` in CONTRIBUTING.md). In this version of the gate
+an error (an API or git failure, a conflict, a moved head) also exits 1, so it
+is reported the same way; re-run the job to see whether the cause persists.
+
 The negative cases run on every push and PR. Each CI log therefore shows the
 policy rejecting, among others, an unsafe block in a non-listed crate and an
 unsafe block without a `SAFETY:` comment in a listed crate.
