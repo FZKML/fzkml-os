@@ -379,6 +379,20 @@ printf '#!\302\240[allow(unused)] /*\n#[allow(unsafe_code)]\npub(crate) fn evil(
 printf '\nmod hw;\n' >>"$work/tree/kernel/src/main.rs"
 expect_failure "file-hidden-behind-a-shebang" "(a shebang) is not allowed" audit
 
+# syn leaves macro tokens unparsed, so a `mod` written inside a macro call
+# would load a file no module rule sees: in a build script, code outside its
+# digest; in a crate, a file the build writes. Any `mod` in macro tokens is
+# refused.
+fresh
+# shellcheck disable=SC2016 # literal macro metavariables
+printf 'macro_rules! id { ($($t:tt)*) => { $($t)* } }\nid! { mod helper; }\nfn main() { helper::run() }\n' >"$work/tree/kernel/build.rs"
+printf 'pub(crate) fn run() {}\n' >"$work/tree/kernel/helper.rs"
+expect_failure "build-script-module-inside-a-macro" "forbidden:mod-in-macro is not allowed" audit
+fresh
+# shellcheck disable=SC2016 # literal macro metavariables
+printf '\nmacro_rules! id { ($($t:tt)*) => { $($t)* } }\nid! { mod gen; }\n' >>"$work/tree/kernel/src/main.rs"
+expect_failure "module-inside-a-macro" "forbidden:mod-in-macro is not allowed" audit
+
 # rustc lexes `cr#""` as three tokens before edition 2021; syn always as
 # one literal, so in a 2018 crate it hides the code up to the next `"#`.
 fresh
