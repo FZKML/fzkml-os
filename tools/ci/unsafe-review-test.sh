@@ -389,7 +389,8 @@ fresh() {
   mkdir -p "$work/fake"
   cd "$work/w" || exit 1
   echo readme >README
-  git add README && git commit -q -m root
+  printf '* -text\n' >.gitattributes
+  git add README .gitattributes && git commit -q -m root
   git push -q origin HEAD:main
 }
 
@@ -861,28 +862,40 @@ git rm -q many-links-* && git commit -q -m unmany
 publish '[]' >/dev/null
 run_gate "without them the audit runs again" 0 "no unsafe review needed"
 git checkout -q main && git checkout -q -b attrs &&
-  printf 'AUDIT-STALE export-ignore\n' >.gitattributes && touch AUDIT-STALE &&
+  printf '* -text\nAUDIT-STALE export-ignore\n' >.gitattributes && touch AUDIT-STALE &&
   git add .gitattributes AUDIT-STALE && git commit -q -m attrs
 publish '[]' >/dev/null
 run_gate "export-ignore in the PR does not hide files from the audit" 1 "does not match the code"
 # A checkout applies .gitattributes; the audit reads the committed bytes.
 # Anything that could make the two differ is refused.
 git checkout -q main
-for attr in '*.rs working-tree-encoding=ISO-2022-JP' '*.rs eol=crlf' '*.rs text' \
+for attr in '*.rs working-tree-encoding=ISO-2022-JP' '*.rs eol=crlf' '*.rs text' '*.bin !text' \
   '*.rs filter=lfs' '*.rs ident' '[attr]evil filter=x' '*.rs merge=union' '"a b" -text'; do
   git checkout -q -B attrs main && mkdir -p sub && printf '%s\n' "$attr" >sub/.gitattributes &&
     git add sub && git commit -q -m "attr $attr"
   publish '[]' >/dev/null
   run_gate "a .gitattributes line '$attr' is refused" 1 "has a .gitattributes line"
 done
-git checkout -q -B attrs main && printf '*.rs -text diff=rust linguist-generated\n*.bin binary\ndocs/ export-ignore\n' >.gitattributes &&
+git checkout -q -B attrs main && printf '* -text\n*.rs -text diff=rust linguist-generated\n*.bin binary\ndocs/ export-ignore\n' >.gitattributes &&
   git add .gitattributes && git commit -q -m harmless-attrs
 publish '[]' >/dev/null
 run_gate "harmless .gitattributes lines are allowed" 0 "no unsafe review needed"
+# Without '* -text' at the root, Git for Windows (core.autocrlf on by
+# default) writes a CR before every LF of a pinned include_bytes! blob.
+for attrs in '' '# * -text' '*.rs -text'; do
+  git checkout -q -B attrs main && printf '%s\n' "$attrs" >.gitattributes && git add .gitattributes &&
+    git commit -q -m "attrs '$attrs'"
+  publish '[]' >/dev/null
+  run_gate "a root .gitattributes '$attrs' without '* -text' is refused" 1 "the root .gitattributes has no line '* -text'"
+done
+git checkout -q -B attrs main && git rm -q .gitattributes && git commit -q -m no-attrs
+publish '[]' >/dev/null
+run_gate "no root .gitattributes is refused" 1 "the root .gitattributes has no line '* -text'"
+run_gate "and the summary names the line it needs" 1 "or no root line '* -text' there, a file mode"
 # Committed build output: a fresh checkout makes it newer than the sources,
 # so cargo links it instead of compiling the code the audit reads.
 for out in target/debug/k Target/x86_64-unknown-none/debug/k kernel/deps/libx.rlib \
-  sub/.fingerprint/k/out sub/libx.rmeta; do
+  sub/.fingerprint/k/out sub/libx.rmeta kernel/blobs/libfw.a kernel/fw.o kernel/fw.OBJ lib/x.so; do
   git checkout -q -B built main && mkdir -p "$(dirname "$out")" && printf 'elf' >"$out" &&
     git add -f "$out" && git commit -q -m "built $out"
   publish '[]' >/dev/null
@@ -891,18 +904,43 @@ done
 # Names a case-insensitive checkout (macOS, Windows) reads as another file:
 # cargo there builds kernel/cargo.toml as the manifest, or one of two files
 # differing in case, while the audit here reads the other.
-for pair in "kernel/cargo.toml" "src/a.rs src/A.rs" "src/x.rs Src/y.rs" ".cargo/Config" \
-  "Rust-Toolchain" "kernel/Build.rs" "kernel/.CARGO/config.toml" "kernel/cargo.lock" \
-  ".cargo/CONFIG.toml" "Rust-Toolchain.toml" "sub/.GitAttributes" "kernel/Target/x" \
-  "tools/qemu/src/Lib.rs" "tools/qemu/SRC/lib.rs" "kernel/src/main.RS" "kernel/tests/T.rs" \
-  "docs/x." "docs./y" "docs/a~b"; do
+# Each case names the rule that must refuse it, as extract tells the job
+# log, so a case caught by another rule does not hide a broken one.
+spell="in another case, which a case-insensitive checkout reads as it"
+only="only in case: a case-insensitive checkout writes one over the other"
+capital="is a Rust file with a capital letter in its path"
+plain="has a name with a character outside"
+while IFS='|' read -r pair why; do
   git checkout -q -B cased main
   for f in $pair; do mkdir -p "$(dirname "$f")" && printf '// x\n' >"$f" && git add -f "$f"; done
   git commit -q -m "cased $pair"
   publish '[]' >/dev/null
-  run_gate "a name read as another file on a case-insensitive checkout ($pair) is refused" 1 \
-    "a file name a checkout on another system can read as another file"
-done
+  run_gate "a name read as another file on a case-insensitive checkout ($pair) is refused" 1 "$why"
+  run_gate "and the summary says why ($pair)" 1 "a file name a checkout on another system can read as another file"
+done <<EOF_CASES
+kernel/cargo.toml|$spell
+kernel/cargo.lock|$spell
+.cargo/Config|$spell
+.cargo/CONFIG.toml|$spell
+kernel/.CARGO/config.toml|$spell
+Rust-Toolchain|$spell
+Rust-Toolchain.toml|$spell
+sub/.GitAttributes|$spell
+kernel/Target/x|$spell
+kernel/Build.rs|$capital
+tools/qemu/src/Lib.rs|$capital
+tools/qemu/SRC/lib.rs|$capital
+kernel/src/main.RS|$capital
+kernel/tests/T.rs|$capital
+src/a.rs src/A.rs|$capital
+asm/Boot.s asm/boot.s|$only
+data/x.bin Data/y.bin|$only
+docs/A.md docs/a.md|$only
+kernel/Cargo.toml Kernel/Cargo.toml|$only
+docs/x.|$plain
+docs./y|$plain
+docs/a~b|$plain
+EOF_CASES
 # A file the extract cannot write (a name over 255 bytes) stops the check
 # before the audit runs on a partly written tree.
 # Made with plumbing and a separate index: git cannot stat such a name here.
@@ -1074,7 +1112,8 @@ mkdir -p "$work/ex/in"
 if ! ch extract "$evil_tree" "$work/ex/in" 2>/dev/null && [[ ! -e "$work/ex/x" ]]; then
   pass "change: extract refuses a tree entry named .."
 else bad "change: extract refuses a tree entry named .."; fi
-odd_tree="$(printf '100664 blob %s\tx.rs\n' "$b_obj" | git mktree)"
+a_obj="$(printf '* -text\n' | git hash-object -w --stdin)"
+odd_tree="$(printf '100644 blob %s\t.gitattributes\n100664 blob %s\tx.rs\n' "$a_obj" "$b_obj" | git mktree)"
 mkdir -p "$work/ex/odd"
 if ch extract "$odd_tree" "$work/ex/odd" && [[ "$(cat "$work/ex/odd/x.rs")" == hi ]]; then
   pass "change: extract writes a 100664 file, as a checkout does"
@@ -1421,7 +1460,7 @@ if command -v ssh-keygen >/dev/null; then
     grep -qF "cannot write out the merge result as the check does" <<<"$out"; then
     pass "signoff command: a .gitattributes the check refuses is refused"
   else bad "signoff command: a .gitattributes the check refuses is refused:"$'\n'"$out"; fi
-  git rm -q .gitattributes && git commit -q -m no-enc && publish >/dev/null
+  printf '* -text\n' >.gitattributes && git add .gitattributes && git commit -q -m no-enc && publish >/dev/null
   # Without BASE_BRANCH and with GitHub not answering, it stops rather than
   # guess main (an error text is never taken for a branch name).
   touch "$work/fake/fail-pr"

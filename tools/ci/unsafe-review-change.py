@@ -500,9 +500,15 @@ def digest(lines: list[str]) -> str:
 # .gitattributes settings that cannot change what a checkout writes or a
 # merge produces: diff drivers (the scripts here pass --no-ext-diff and
 # --no-textconv), export-ignore, linguist hints, whitespace, delta, and
-# turning text conversion off.
+# turning text conversion off. Not `!text`: unspecified, a checkout falls
+# back to core.autocrlf (on by default in Git for Windows).
 ATTR_OK = re.compile(r"(-|!)?(diff|export-ignore|whitespace|delta|linguist-[A-Za-z0-9-]+)(=\S*)?"
-                     r"|-text|!text|-merge|binary")
+                     r"|-text|-merge|binary")
+
+# The root .gitattributes must turn text conversion off for every file, so
+# no checkout (core.autocrlf, core.eol) rewrites the bytes the audit pinned:
+# an include_bytes! blob with LF bytes in it gains a CR before each.
+NO_CONVERSION = "* -text"
 
 
 def attributes_problem(path: str, data: bytes) -> str | None:
@@ -524,7 +530,9 @@ def attributes_problem(path: str, data: bytes) -> str | None:
 # Build output cargo reads back as up to date: a committed target/ (any
 # case: macOS file systems fold it) or a compiled crate anywhere.
 BUILD_DIRS = {".fingerprint", "incremental"}
-BUILD_SUFFIXES = (".rlib", ".rmeta")
+# Objects and libraries are refused with them: a link attribute or
+# argument could pull one in without its bytes being in any digest.
+BUILD_SUFFIXES = (".rlib", ".rmeta", ".a", ".o", ".obj", ".lib", ".so", ".dylib", ".dll")
 
 
 # Names cargo, rustup or git read, spelled as they read them. A checkout on
@@ -563,8 +571,8 @@ def build_output(path: bytes) -> str | None:
     parts = os.fsdecode(path).split("/")
     if parts[0].lower() == "target":
         return "committed build output (target/)"
-    if any(p in BUILD_DIRS for p in parts[:-1]) or parts[-1].endswith(BUILD_SUFFIXES):
-        return "compiled build output"
+    if any(p in BUILD_DIRS for p in parts[:-1]) or parts[-1].lower().endswith(BUILD_SUFFIXES):
+        return "compiled build output or a linkable object"
     return None
 
 
@@ -600,6 +608,7 @@ def extract(tree: str, dest: str) -> int:
             print(f"unsafe-review-change: {os.fsdecode(path)!r} is {output}: cargo "
                   "would link it instead of compiling the code the audit reads", file=sys.stderr)
             return 3
+    converts = True
     for path, oid, _ in files:
         if path == b".gitattributes" or path.endswith(b"/.gitattributes"):
             data = subprocess.run(["git", "cat-file", "blob", oid], env=GIT_ENV,
@@ -608,6 +617,14 @@ def extract(tree: str, dest: str) -> int:
             if problem:
                 print(f"unsafe-review-change: {problem}", file=sys.stderr)
                 return 3
+            if path == b".gitattributes" and NO_CONVERSION in (
+                    line.strip(" \t\r") for line in text(data).split("\n")):
+                converts = False
+    if converts:
+        print(f"unsafe-review-change: the root .gitattributes has no line {NO_CONVERSION!r}, so a "
+              "checkout with core.autocrlf or core.eol set (Git for Windows by default) can "
+              "rewrite files the audit pinned", file=sys.stderr)
+        return 3
     batch = subprocess.Popen(["git", "cat-file", "--batch"], env=GIT_ENV,
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     root = os.path.realpath(dest)

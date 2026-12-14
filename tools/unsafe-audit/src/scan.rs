@@ -487,6 +487,7 @@ pub(crate) const FORBIDDEN_KINDS: &[&str] = &[
     "forbidden:unsafe-in-macro-rules",
     "forbidden:asm-file-directive",
     "forbidden:mod-in-macro",
+    "forbidden:link",
 ];
 
 /// Macros that read a file or the build environment into the code. Inside a
@@ -728,6 +729,9 @@ fn macro_hazard(tokens: &TokenStream) -> Option<&'static str> {
                     if has_path_assign(&g.stream()) {
                         return Some("forbidden:path-attr");
                     }
+                    if contains_call(&g.stream(), "link") {
+                        return Some("forbidden:link");
+                    }
                 }
             }
             TokenTree::Group(g) => {
@@ -766,7 +770,7 @@ const UNSAFE_CODE: &[&str] = &[
 /// (`\\t`, `\\n`, `\\u{..}`): a name can hold a string literal
 /// (`impl W<{ "..".len() }>`), and a tab or newline in it would split the
 /// inventory line into fields or lines the PR chose.
-fn plain_text(text: &str) -> String {
+pub(crate) fn plain_text(text: &str) -> String {
     let mut out = String::new();
     for c in text.chars() {
         if (' '..='~').contains(&c) && c != '\\' {
@@ -888,6 +892,12 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
         // the parser keeps as unparsed tokens (`macro` 2.0, for one).
         if name == "feature" || (name == "cfg_attr" && contains_call(&meta, "feature")) {
             self.push("forbidden:feature", a.span_start(), a.to_token_stream());
+        }
+        // `#[link(name = "../x/libfw.a", modifiers = "+verbatim")]` links a
+        // committed file whose bytes no digest covers; a plain name a search
+        // path supplies is no better. Linking anything is refused.
+        if name == "link" || contains_call(&meta, "link") {
+            self.push("forbidden:link", a.span_start(), a.to_token_stream());
         }
         visit::visit_attribute(self, a);
     }
@@ -1206,6 +1216,26 @@ mod tests {
                 "forbidden:mod-in-macro",
             ),
             ("m! { pub(crate) mod gen; }", "forbidden:mod-in-macro"),
+            (
+                "#[link(name = \"../../k/libfw.a\", modifiers = \"+verbatim\")] unsafe extern \"C\" { fn f(); }",
+                "forbidden:link",
+            ),
+            (
+                "#[link(name = \"fw\")] unsafe extern \"C\" { fn f(); }",
+                "forbidden:link",
+            ),
+            (
+                "#[cfg_attr(all(), link(name = \"fw\"))] unsafe extern \"C\" { fn f(); }",
+                "forbidden:link",
+            ),
+            (
+                "#[r#link(name = \"fw\")] unsafe extern \"C\" { fn f(); }",
+                "forbidden:link",
+            ),
+            (
+                "m! { #[link(name = \"fw\")] unsafe extern \"C\" { fn f(); } }",
+                "forbidden:link",
+            ),
             (
                 "macro_rules! m { ($n:ident) => { mod $n; } }",
                 "forbidden:mod-in-macro",
