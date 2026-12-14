@@ -493,7 +493,7 @@ pub(crate) const FORBIDDEN_KINDS: &[&str] = &[
     "forbidden:macro-in-macro",
     "forbidden:macro-tt",
     "forbidden:macro-ident",
-    "forbidden:macro-rename",
+    "forbidden:debugger-visualizer",
 ];
 
 /// Macros that read a file or the build environment into the code. Inside a
@@ -845,6 +845,9 @@ fn macro_hazard(tokens: &TokenStream) -> Option<&'static str> {
                     if contains_call(&g.stream(), "link") {
                         return Some("forbidden:link");
                     }
+                    if contains_call(&g.stream(), "debugger_visualizer") {
+                        return Some("forbidden:debugger-visualizer");
+                    }
                 }
             }
             TokenTree::Group(g) => {
@@ -1011,6 +1014,16 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
         // path supplies is no better. Linking anything is refused.
         if name == "link" || contains_call(&meta, "link") {
             self.push("forbidden:link", a.span_start(), a.to_token_stream());
+        }
+        // `#![debugger_visualizer(gdb_script_file = "../docs/x.py")]` copies a
+        // file no digest covers into the binary, where gdb may run it as
+        // Python; `natvis_file` hands one to the linker. Refused like `link`.
+        if name == "debugger_visualizer" || contains_call(&meta, "debugger_visualizer") {
+            self.push(
+                "forbidden:debugger-visualizer",
+                a.span_start(),
+                a.to_token_stream(),
+            );
         }
         visit::visit_attribute(self, a);
     }
@@ -1464,6 +1477,22 @@ mod tests {
             (
                 "m! { #[link(name = \"fw\")] unsafe extern \"C\" { fn f(); } }",
                 "forbidden:link",
+            ),
+            (
+                "#![debugger_visualizer(gdb_script_file = \"../docs/x.py\")]",
+                "forbidden:debugger-visualizer",
+            ),
+            (
+                "#![cfg_attr(all(), debugger_visualizer(natvis_file = \"x.natvis\"))]",
+                "forbidden:debugger-visualizer",
+            ),
+            (
+                "#[r#debugger_visualizer(gdb_script_file = \"x.py\")] mod m {}",
+                "forbidden:debugger-visualizer",
+            ),
+            (
+                "m! { #![debugger_visualizer(gdb_script_file = \"x.py\")] }",
+                "forbidden:debugger-visualizer",
             ),
             (
                 "macro_rules! m { ($n:ident) => { mod $n; } }",

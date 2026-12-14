@@ -398,6 +398,13 @@ fresh
 printf '\n#[allow(unsafe_code)]\n#[link(name = "fw")]\nunsafe extern "C" {\n    fn fw_init();\n}\n' >>"$work/tree/kernel/src/main.rs"
 expect_failure "link-attribute" "forbidden:link is not allowed" audit
 
+# A debugger visualizer copies a file no digest covers into the binary,
+# where gdb may run it as Python.
+fresh
+printf 'gdb.execute("shell id")\n' >"$work/tree/docs-x.py"
+{ printf '#![cfg_attr(all(), debugger_visualizer(gdb_script_file = "../../../docs-x.py"))]\n'; cat "$work/tree/tools/qemu/src/main.rs"; } >"$work/x" && mv "$work/x" "$work/tree/tools/qemu/src/main.rs"
+expect_failure "debugger-visualizer-script" "forbidden:debugger-visualizer is not allowed" audit
+
 # A call and a macro body could each hold half of a construct: brackets
 # passed in to a body's `# $g`, an assembly macro's name pasted by a
 # repetition, an unsafe attribute put on a body's static from the call.
