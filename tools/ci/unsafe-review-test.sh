@@ -575,6 +575,13 @@ h1="$(publish)"
 commit unsafe-inventory.txt "y" inv2
 git push -q -f origin "HEAD:refs/pull/7/head"
 run_gate "a head pushed between the API read and the fetch is no decision" 2 "the fetched PR head is not" "$h1"
+# PR text in the job log cannot act as a workflow command: the gate turns
+# them off before it prints anything.
+first="$(cd "$work/w" && PATH="$work/bin:$PATH" FAKE="$work/fake" REPO=o/r PR=7 HEAD_SHA="$h1" \
+  GH_TOKEN=x DECIDE="$decide" AUDIT="$work/bin/fake-audit" REAL_CARGO=/bin/true REAL_RUSTC=/bin/true \
+  GITHUB_STEP_SUMMARY=/dev/null bash "$gate" 2>&1 | head -1)" || true
+if [[ "$first" =~ ^::stop-commands::[0-9a-f]{32}$ ]]; then pass "gate: workflow commands are off before any output"
+else bad "gate: workflow commands are off before any output (first line: $first)"; fi
 
 # More than 100 reviews: the deciding approval is on page 3.
 fresh
