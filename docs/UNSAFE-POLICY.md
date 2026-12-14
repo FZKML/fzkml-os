@@ -157,6 +157,8 @@ Names are compared as the compiler resolves them, so a raw identifier
 | a name in the body of a macro that holds unsafe code, other than a `$crate::` or `::` path or a name the body binds | it resolves where the macro is called, so the signed body does not say what it calls |
 | `include!`, or the word `include` anywhere in a macro's tokens | pastes in a file the scan never parses |
 | in a macro's tokens (a call's or a `macro_rules!` body's): a `#` not followed by literal brackets (`# $g`), a repetition that expands to a macro's name (`$($m)* !`), the name of an assembly or include macro not called right there (`emit!(core::arch::global_asm !)`), or an unsafe attribute's name inside an attribute's brackets | each check reads one token stream, so a call and a body could each hold half of a construct none of them sees whole: an attribute passed in to a body's `# $g`, an `asm` name pasted where its `.incbin` text is, an unsafe `link_section` put on a body's `static` from the call |
+| `macro_rules!` inside a macro's tokens (a macro defined by an expansion) | the scan never reads that definition, and it can take `unsafe` from the outer call (`mk!(unsafe)` defining `raw!` as `unsafe { $e }`), so each later `raw!(..)` would be unsafe code with no site |
+| a `!` right after `*`, `+` or `?` in a macro's tokens | that is where a repetition ends, whatever its separator (`$($m)::* !`), so the `!` calls a macro whose name the repetition pastes |
 | the keyword `mod` anywhere in a macro's tokens (`id! { mod helper; }`) | the parser leaves macro tokens unread, so the module rules above never see that `mod`: in a build script it loads code outside the script's digest, in a crate a file the build may write |
 | inside an unsafe site, `env!`, `option_env!`, or `include_str!`/`include_bytes!` of anything but a literal path below the source file's directory (no `..`) naming a regular file; any of these inside a macro body | the site's digest could not cover what it reads in (an `include_str!` in a macro resolves against wherever the macro is used) |
 | `#![feature(..)]`, also inside `cfg_attr` | needs a nightly toolchain, and unstable syntax can be left unread by the parser |
@@ -337,7 +339,8 @@ such a checkout, so the bytes compiled there would not be the ones signed.
     configuration and attributes, paths are taken literally, everything but
     printable ASCII is shown as `<U+XXXX>` (a tab as `<TAB>`; so invisible
     or blank letters, bidi overrides and look-alike letters stand out),
-    every line is cut to the terminal's width with each further piece
+    every line is cut to the terminal's width (read from the terminal
+    itself, then `COLUMNS`, else 40) with each further piece
     indented, so the terminal never wraps PR text to the start of a line,
     and every source line is prefixed with `| ` so it cannot pass for an
     entry. Then come the

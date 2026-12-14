@@ -414,6 +414,18 @@ fresh
 printf '\nconst FW_IMAGE: [u8; 1] = [0xc3];\nmacro_rules! place { ($($a:tt)*) => { $($a)* #[used] static FW: [u8; 1] = crate::FW_IMAGE; }; }\n#[allow(unsafe_code)]\nmod blob { place!(#[unsafe(link_section = ".text.fw")]); }\n' >>"$work/tree/kernel/src/main.rs"
 expect_failure "unsafe-attribute-passed-to-a-macro-body" "forbidden:unsafe-attr-in-macro is not allowed" audit
 
+# A macro an expansion defines is never read, and can take `unsafe` from
+# the outer call: later calls of it would be unsafe code with no site.
+fresh
+# shellcheck disable=SC2016 # literal macro metavariables
+printf '\nmacro_rules! mk { ($u:tt) => { macro_rules! raw { ($e:expr) => { $u { $e } } } }; }\n#[allow(unsafe_code)]\n#[macro_use]\nmod io { mk!(unsafe); }\n' >>"$work/tree/kernel/src/main.rs"
+expect_failure "macro-defined-by-a-macro" "forbidden:macro-in-macro is not allowed" audit
+# A repetition with a separator of two tokens (`::`) pasting a macro name.
+fresh
+# shellcheck disable=SC2016 # literal macro metavariables
+printf '\nmacro_rules! emit { ($($m:ident)::* ! $g:tt) => { $($m)::* ! (".incbin \\"kernel/fw.bin\\""); }; }\n#[allow(unsafe_code)]\nmod blob { emit!(core::arch::global_asm!()); }\n' >>"$work/tree/kernel/src/main.rs"
+expect_failure "macro-name-pasted-with-a-long-separator" "forbidden:macro-indirection is not allowed" audit
+
 # Members are package directories spelled exactly: a pattern part with no
 # wildcard is looked up through the file system, which on macOS folds case
 # (`tools/*/Q/..` matches tools/evil/q there), and '..' or a glob can name

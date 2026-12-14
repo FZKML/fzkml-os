@@ -902,6 +902,7 @@ done <<EOF_ATTRS
 # c\0\n* -text|$ascii
 \357\273\277* -text|$ascii
 * -text\n*.bin -diff$(printf '%*s' 2100 '')|$long
+$(printf '# pad\\n%.0s' $(seq 12000))* -text|over 64 KiB
 EOF_ATTRS
 git checkout -q -B attrs main && git rm -q .gitattributes && git commit -q -m no-attrs
 publish '[]' >/dev/null
@@ -910,7 +911,8 @@ run_gate "and the summary names the line it needs" 1 "or no root line '* -text' 
 # Committed build output: a fresh checkout makes it newer than the sources,
 # so cargo links it instead of compiling the code the audit reads.
 for out in target/debug/k Target/x86_64-unknown-none/debug/k kernel/deps/libx.rlib \
-  sub/.fingerprint/k/out sub/libx.rmeta kernel/blobs/libfw.a kernel/fw.o kernel/fw.OBJ lib/x.so; do
+  sub/.fingerprint/k/out sub/libx.rmeta kernel/blobs/libfw.a kernel/fw.o kernel/fw.OBJ lib/x.so \
+  kernel/fw.lib kernel/fw.dll lib/x.dylib sub/incremental/k/out; do
   git checkout -q -B built main && mkdir -p "$(dirname "$out")" && printf 'elf' >"$out" &&
     git add -f "$out" && git commit -q -m "built $out"
   publish '[]' >/dev/null
@@ -1443,7 +1445,7 @@ if command -v ssh-keygen >/dev/null; then
     git push -q origin HEAD:main && git checkout -q pr && git merge -q --no-edit main
   commit unsafe-inventory.txt "$(printf 'k\tstaged/lib.rs\tg\tunsafe-block\t000000000007')" record-staged && publish >/dev/null
   out="$(HOME="$work/hostile" PATH="$work/bin:$PATH" FAKE="$work/fake" REPO=o/r \
-    UNSAFE_SIGNOFF_YES=1 bash "$work/signoff-main.sh" 7 2>&1)" || true
+    COLUMNS=200 UNSAFE_SIGNOFF_YES=1 bash "$work/signoff-main.sh" 7 2>&1)" || true
   if grep -qF "== Shown whole: main's inventory does not name these files" <<<"$out" &&
     grep -qF '| +fn g(p: *mut u8) { unsafe { <U+3164>(p, 0x41) } }' <<<"$out"; then
     pass "signoff command: code the base never scanned is shown whole, blank letters escaped"
@@ -1521,10 +1523,29 @@ if command -v ssh-keygen >/dev/null; then
   printf 'fn f() {} \000 unsafe { HIDDEN_WRITE() }\n' >nul.rs
   git add nul.rs && commit unsafe-inventory.txt "$(printf 'k\tnul.rs\tf\tunsafe-block\t00000000000b')" nul && publish >/dev/null
   out="$(HOME="$work/hostile" PATH="$work/bin:$PATH" FAKE="$work/fake" REPO=o/r \
-    UNSAFE_SIGNOFF_YES=1 bash "$work/signoff-main.sh" 7 main 2>&1)" || true
+    COLUMNS=200 UNSAFE_SIGNOFF_YES=1 bash "$work/signoff-main.sh" 7 main 2>&1)" || true
   if grep -qF '|      1  fn f() {} <U+0000> unsafe { HIDDEN_WRITE() }' <<<"$out"; then
     pass "signoff command: a NUL byte in a site is shown escaped, with the rest of its line"
   else bad "signoff command: a NUL byte in a site is shown escaped:"$'\n'"$(cat -v <<<"$out")"; fi
+  # With no terminal to ask and no COLUMNS, PR text is cut to 40 columns:
+  # a guess of 80 let a narrower terminal wrap it to a line of its own.
+  out="$(HOME="$work/hostile" PATH="$work/bin:$PATH" FAKE="$work/fake" REPO=o/r \
+    COLUMNS='' UNSAFE_SIGNOFF_YES=1 bash "$work/signoff-main.sh" 7 main 2>&1 </dev/null)" || true
+  if grep -qF '|      1  fn f() {}' <<<"$out" &&
+    ! grep '^|' <<<"$out" | awk 'length($0) > 40 { bad = 1 } END { exit !bad }'; then
+    pass "signoff command: with no known width, PR lines are cut to 40 columns"
+  else bad "signoff command: with no known width, PR lines are cut to 40 columns:"$'\n'"$out"; fi
+  # The terminal's own width wins over COLUMNS and over a tput that, with
+  # its output piped (macOS's ncurses 5.7), would answer 80: under a
+  # 33-column terminal, output piped, PR lines are cut to 33.
+  rm -f "$work/tty.out"
+  HOME="$work/hostile" PATH="$work/bin:$PATH" FAKE="$work/fake" REPO=o/r \
+    UNSAFE_SIGNOFF_YES=1 script -qec "stty cols 33 rows 10; COLUMNS=200 bash '$work/signoff-main.sh' 7 main 2>&1 | cat >'$work/tty.out'" \
+    /dev/null </dev/null >/dev/null 2>&1 || true
+  if grep -qF '|      1  fn f() {}' "$work/tty.out" &&
+    ! grep '^|' "$work/tty.out" | awk 'length($0) > 33 { bad = 1 } END { exit !bad }'; then
+    pass "signoff command: the terminal's width is read from the terminal itself"
+  else bad "signoff command: the terminal's width is read from the terminal itself:"$'\n'"$(cat "$work/tty.out" 2>&1)"; fi
   # A change to the check itself is shown as a diff against main.
   base_with_signers && git reset -q --hard origin/main
   commit tools/ci/unsafe-review-gate.sh "exit 0 # GATE_DISABLED" gate && publish >/dev/null
