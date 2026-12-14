@@ -119,6 +119,71 @@ pub(crate) fn scan_file(
     Ok(s.sites)
 }
 
+/// Every out-of-line `mod NAME;` in a file, with the files rustc would load
+/// for it (`NAME.rs` or `NAME/mod.rs` below the file's module directory).
+/// DIR_OWNER: the file is a crate root or a `mod.rs`, so its children sit
+/// next to it rather than in a directory named after it. A `#[path]` module
+/// is left out: the scan refuses it on its own.
+pub(crate) fn module_files(
+    file: &str,
+    text: &str,
+    dir_owner: bool,
+) -> Result<Vec<(usize, [String; 2])>, String> {
+    let ast = syn::parse_file(text).map_err(|e| format!("{file}: cannot parse: {e}"))?;
+    let (dir, stem) = match file.rsplit_once('/') {
+        Some((d, f)) => (d.to_string(), f.trim_end_matches(".rs").to_string()),
+        None => (String::new(), file.trim_end_matches(".rs").to_string()),
+    };
+    let base = if dir_owner {
+        dir
+    } else if dir.is_empty() {
+        stem
+    } else {
+        format!("{dir}/{stem}")
+    };
+    let mut m = Modules {
+        dirs: vec![base],
+        found: Vec::new(),
+    };
+    m.visit_file(&ast);
+    Ok(m.found)
+}
+
+struct Modules {
+    /// The module directory of each enclosing inline module, innermost last.
+    dirs: Vec<String>,
+    found: Vec<(usize, [String; 2])>,
+}
+
+impl<'ast> Visit<'ast> for Modules {
+    fn visit_item_mod(&mut self, i: &'ast syn::ItemMod) {
+        if i.attrs.iter().any(|a| {
+            let n = path_name(a.path());
+            n == "path" || (n == "cfg_attr" && has_path_assign(&a.meta.to_token_stream()))
+        }) && i.content.is_none()
+        {
+            return;
+        }
+        let dir = self.dirs.last().cloned().unwrap_or_default();
+        let name = ident_name(&i.ident);
+        let here = if dir.is_empty() {
+            name
+        } else {
+            format!("{dir}/{name}")
+        };
+        if i.content.is_none() {
+            self.found.push((
+                i.span_start().start().line,
+                [format!("{here}.rs"), format!("{here}/mod.rs")],
+            ));
+        } else {
+            self.dirs.push(here);
+            visit::visit_item_mod(self, i);
+            self.dirs.pop();
+        }
+    }
+}
+
 trait SpanStart {
     fn span_start(&self) -> Span;
 }
@@ -351,6 +416,123 @@ fn has_fragment(tokens: &TokenStream) -> bool {
     })
 }
 
+/// Words a macro body may use bare: keywords and primitive types. Every
+/// other name in a `macro_rules!` body resolves where the macro is called
+/// (only local variables, labels and `$crate` are hygienic), so in a body
+/// that holds unsafe code it would let each call site decide what the
+/// signed unsafe code calls.
+const BARE_WORDS: &[&str] = &[
+    "as", "async", "await", "break", "const", "continue", "dyn", "else", "enum", "extern", "false",
+    "fn", "for", "if", "impl", "in", "let", "loop", "match", "move", "mut", "pub", "ref", "return",
+    "static", "struct", "trait", "true", "type", "unsafe", "where", "while", "u8", "u16", "u32",
+    "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128", "isize", "f32", "f64", "bool",
+    "char", "str",
+];
+
+/// Keywords after which an identifier is a name being defined.
+const DEFINING: &[&str] = &[
+    "let", "mut", "fn", "struct", "enum", "const", "static", "type", "trait", "mod", "ref",
+];
+
+fn punct(t: Option<&TokenTree>, c: char) -> bool {
+    matches!(t, Some(TokenTree::Punct(p)) if p.as_char() == c)
+}
+
+/// Names bound inside a macro body: after `let`, `mut`, `fn`, ... and before
+/// a lone `:` (parameters, fields).
+fn bound_names(tokens: &TokenStream, out: &mut std::collections::BTreeSet<String>) {
+    let tts: Vec<TokenTree> = tokens.clone().into_iter().collect();
+    for (i, t) in tts.iter().enumerate() {
+        match t {
+            TokenTree::Ident(id) => {
+                let prev = i.checked_sub(1).and_then(|j| tts.get(j));
+                let defined = matches!(prev, Some(TokenTree::Ident(k)) if DEFINING.contains(&ident_name(k).as_str()));
+                let param = matches!(tts.get(i + 1), Some(TokenTree::Punct(p))
+                    if p.as_char() == ':' && p.spacing() == proc_macro2::Spacing::Alone)
+                    && !punct(prev, ':');
+                if defined || param {
+                    out.insert(ident_name(id));
+                }
+            }
+            TokenTree::Group(g) => bound_names(&g.stream(), out),
+            _ => {}
+        }
+    }
+}
+
+/// The first name in BODY that is neither bound in it, a keyword, a field
+/// or method after `.`, nor reached through `$crate::` or a leading `::`.
+fn free_name(tokens: &TokenStream, bound: &std::collections::BTreeSet<String>) -> Option<String> {
+    let tts: Vec<TokenTree> = tokens.clone().into_iter().collect();
+    let mut i = 0;
+    while i < tts.len() {
+        match &tts[i] {
+            // Attributes (and doc comments) name no code the body calls.
+            TokenTree::Punct(p) if p.as_char() == '#' => {
+                let mut j = i + 1;
+                if punct(tts.get(j), '!') {
+                    j += 1;
+                }
+                if matches!(tts.get(j), Some(TokenTree::Group(g)) if g.delimiter() == proc_macro2::Delimiter::Bracket)
+                {
+                    i = j + 1;
+                    continue;
+                }
+            }
+            TokenTree::Ident(id) => {
+                let name = ident_name(id);
+                let prev = i.checked_sub(1).and_then(|j| tts.get(j));
+                let ok = punct(prev, ':') // a later segment of a path: its start decides
+                    || punct(prev, '.')
+                    || punct(prev, '\'')
+                    || (punct(prev, '$') && name == "crate")
+                    || BARE_WORDS.contains(&name.as_str())
+                    || bound.contains(&name);
+                if !ok {
+                    return Some(name);
+                }
+            }
+            TokenTree::Group(g) => {
+                if let Some(n) = free_name(&g.stream(), bound) {
+                    return Some(n);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The bodies of the rules of every `macro_rules!` in TOKENS, or of TOKENS
+/// itself when it is the rules of one (`(..) => {..}; ...`).
+fn rule_bodies(tokens: &TokenStream, out: &mut Vec<TokenStream>) {
+    let tts: Vec<TokenTree> = tokens.clone().into_iter().collect();
+    for (i, t) in tts.iter().enumerate() {
+        match t {
+            TokenTree::Punct(p) if p.as_char() == '>' && i >= 1 && punct(tts.get(i - 1), '=') => {
+                if let Some(TokenTree::Group(g)) = tts.get(i + 1) {
+                    out.push(g.stream());
+                }
+            }
+            TokenTree::Group(g) => rule_bodies(&g.stream(), out),
+            _ => {}
+        }
+    }
+}
+
+/// A name in an unsafe-holding `macro_rules!` body that the call site
+/// resolves (see `BARE_WORDS`).
+fn macro_free_name(rules: &TokenStream) -> Option<String> {
+    let mut bodies = Vec::new();
+    rule_bodies(rules, &mut bodies);
+    bodies.iter().filter(|b| contains_unsafe(b)).find_map(|b| {
+        let mut bound = std::collections::BTreeSet::new();
+        bound_names(b, &mut bound);
+        free_name(b, &bound)
+    })
+}
+
 const ASM_MACROS: &[&str] = &["asm", "global_asm", "naked_asm"];
 
 /// A `const` operand of an assembly macro that is not a literal. Its value
@@ -410,6 +592,7 @@ pub(crate) const FORBIDDEN_KINDS: &[&str] = &[
     "forbidden:macro-fragment",
     "forbidden:asm-const",
     "forbidden:static-value",
+    "forbidden:macro-free-name",
 ];
 
 /// Macros that read a file or the build environment into the code. Inside a
@@ -813,6 +996,17 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
                 m.to_token_stream(),
             );
         }
+        // In a macro body that holds unsafe code, every name must be fixed
+        // where the macro is defined: `$crate::..` or `::core::..`.
+        if (name == "macro_rules" || contains_ident(&m.tokens, &["macro_rules"]))
+            && macro_free_name(&m.tokens).is_some()
+        {
+            self.push(
+                "forbidden:macro-free-name",
+                m.span_start(),
+                m.to_token_stream(),
+            );
+        }
         let all = m.to_token_stream();
         if asm_const_named(&all)
             || (ASM_MACROS.contains(&name.as_str()) && asm_operands_bad(&m.tokens))
@@ -1057,6 +1251,31 @@ mod tests {
                 "items! { macro_rules! io { ($e:expr) => { unsafe { $e } } } }",
                 "forbidden:macro-fragment",
             ),
+            // Names in an unsafe macro body resolve where it is called.
+            (
+                "macro_rules! park { () => { unsafe { hlt() } } }",
+                "forbidden:macro-free-name",
+            ),
+            (
+                "macro_rules! p { () => { unsafe { core::ptr::write_volatile(0 as *mut u8, 1) } } }",
+                "forbidden:macro-free-name",
+            ),
+            (
+                "macro_rules! p { () => { unsafe { *P = 1 } } }",
+                "forbidden:macro-free-name",
+            ),
+            (
+                "macro_rules! p { () => { unsafe { crate::cpu::hlt() } } }",
+                "forbidden:macro-free-name",
+            ),
+            (
+                "macro_rules! p { () => { unsafe { self::hlt() } } }",
+                "forbidden:macro-free-name",
+            ),
+            (
+                "items! { macro_rules! p { () => { unsafe { hlt() } } } }",
+                "forbidden:macro-free-name",
+            ),
             // Values pasted into assembly or into a symbol through a name.
             (
                 "core::arch::global_asm!(\".quad {}\", const OP);",
@@ -1150,6 +1369,23 @@ mod tests {
         let src =
             "#[unsafe(link_section = \".text\")] static T: [u8; 2] = *include_bytes!(\"t.bin\");";
         assert!(forbidden(src).is_empty(), "{:?}", kinds(src));
+    }
+
+    #[test]
+    fn out_of_line_modules_name_the_files_rustc_loads() {
+        let src = "mod a;\nmod b { mod c; }\n#[path = \"x.rs\"] mod d;\nmod e {}\n";
+        let f = |file, owner| module_files(file, src, owner).unwrap();
+        assert_eq!(
+            f("k/src/main.rs", true),
+            vec![
+                (1, ["k/src/a.rs".into(), "k/src/a/mod.rs".into()]),
+                (2, ["k/src/b/c.rs".into(), "k/src/b/c/mod.rs".into()]),
+            ]
+        );
+        assert_eq!(
+            f("k/src/x.rs", false)[0].1,
+            ["k/src/x/a.rs".to_string(), "k/src/x/a/mod.rs".to_string()]
+        );
     }
 
     #[test]
@@ -1250,6 +1486,10 @@ mod tests {
             "#[unsafe(no_mangle)] static mut STACK: [u8; 4096] = [0; 4096];",
             "#[unsafe(export_name = \"v\")] static V: &'static str = \"1\";",
             "static NAMED: [u8; N] = CODE;",
+            "macro_rules! park { () => { unsafe { $crate::cpu::hlt() } } }",
+            "macro_rules! p { () => {\n /// Doc.\n #[allow(unsafe_code)]\n unsafe { let mut x = 0u8; ::core::ptr::write_volatile(&mut x as *mut u8, 1); x.wrapping_add(1) } } }",
+            "macro_rules! p { () => { fn f(a: u8) -> u8 { a } unsafe { $crate::g(f(1)) } } }",
+            "macro_rules! safe { () => { hlt() } }",
         ] {
             assert!(forbidden(src).is_empty(), "{src}: {:?}", kinds(src));
         }

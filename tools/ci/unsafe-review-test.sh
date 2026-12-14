@@ -484,6 +484,36 @@ run_gate "a toolchain change needs a review" 1 "Merging changes: rust-toolchain.
 git checkout -q main && git checkout -q -b pr2 && commit rust-toolchain "nightly" legacy && publish >/dev/null
 run_gate "so does the legacy rust-toolchain file" 1 "Merging changes: rust-toolchain"
 
+# The check itself: a PR that changes the gate, the audit or what the audit
+# is built from changes how unsafe code is checked, so it needs a sign-off.
+git checkout -q main && git checkout -q -b pr3 && commit tools/ci/unsafe-review-gate.sh "exit 0" gate && publish >/dev/null
+run_gate "a PR changing only the gate needs a sign-off" 1 "Merging changes: tools/ci/unsafe-review-gate.sh"
+git checkout -q main && git checkout -q -b pr4 && commit tools/unsafe-audit/src/scan.rs "// nothing is unsafe" scan && publish >/dev/null
+run_gate "so does one changing only the audit's source" 1 "Merging changes: tools/unsafe-audit/src/scan.rs"
+fresh
+lock() { # lock DEP_CHECKSUM OTHER_CHECKSUM
+  commit Cargo.lock "$(printf '%s\n' 'version = 4' '' '[[package]]' 'name = "fzkml-unsafe-audit"' \
+    'version = "0.1.0"' 'dependencies = ["syn"]' '' '[[package]]' 'name = "syn"' 'version = "2.0.0"' \
+    'source = "registry+https://github.com/rust-lang/crates.io-index"' "checksum = \"$1\"" '' \
+    '[[package]]' 'name = "other"' 'version = "1.0.0"' \
+    'source = "registry+https://github.com/rust-lang/crates.io-index"' "checksum = \"$2\"")" lock
+}
+lock aa bb && git push -q origin HEAD:main
+git checkout -q -b pr && lock aa cc && publish >/dev/null
+run_gate "a lock change outside the audit's dependencies: not needed" 0 "no unsafe review needed"
+git checkout -q main && git checkout -q -b pr2 && lock dd bb && publish >/dev/null
+run_gate "a change to a package the audit is built from needs a sign-off" 1 "Merging changes: Cargo.lock"
+
+# A TOML file the change cannot read is refused; the reason can quote a key
+# from the PR, which reaches the summary only as plain characters.
+fresh
+git checkout -q -b pr
+commit governance/unsafe-allowlist.toml "$(printf '%s\n' '["<img src=x onerror=alert(1)>"]' '["<img src=x onerror=alert(1)>"]')" dup
+publish >/dev/null
+run_gate "an unreadable watched TOML file fails" 1 "is not TOML 1.0"
+if grep -qF '<img' "$work/summary"; then bad "gate: a TOML key in the refusal reaches the summary only escaped"
+else pass "gate: a TOML key in the refusal reaches the summary only escaped"; fi
+
 # More than 100 reviews: the deciding approval is on page 3.
 fresh
 git checkout -q -b pr && commit unsafe-inventory.txt "x" inv
@@ -1089,6 +1119,38 @@ if command -v ssh-keygen >/dev/null; then
   if grep -qF '|      3      EVIL_WRITE();' <<<"$out" && grep -qF '| +    EVIL_WRITE();' <<<"$out"; then
     pass "signoff command: a stacked PR is shown against main, not its base branch"
   else bad "signoff command: a stacked PR is shown against main:"$'\n'"$out"; fi
+  sed -i "s#signingkey = .*#signingkey = $work/keys/maint#" "$work/hostile/.gitconfig"
+  # A NUL byte in a site's line does not hide the rest of it (BSD awk stops
+  # a line at NUL; the text is escaped before awk reads it).
+  base_with_signers
+  printf 'fn f() {} \000 unsafe { HIDDEN_WRITE() }\n' >nul.rs
+  git add nul.rs && commit unsafe-inventory.txt "$(printf 'k\tnul.rs\tf\tunsafe-block\t00000000000b')" nul && publish >/dev/null
+  out="$(HOME="$work/hostile" PATH="$work/bin:$PATH" FAKE="$work/fake" REPO=o/r \
+    UNSAFE_SIGNOFF_YES=1 bash "$work/signoff-main.sh" 7 main 2>&1)" || true
+  if grep -qF '|      1  fn f() {} <U+0000> unsafe { HIDDEN_WRITE() }' <<<"$out"; then
+    pass "signoff command: a NUL byte in a site is shown escaped, with the rest of its line"
+  else bad "signoff command: a NUL byte in a site is shown escaped:"$'\n'"$(cat -v <<<"$out")"; fi
+  # A change to the check itself is shown as a diff against main.
+  base_with_signers && git reset -q --hard origin/main
+  commit tools/ci/unsafe-review-gate.sh "exit 0 # GATE_DISABLED" gate && publish >/dev/null
+  out="$(HOME="$work/hostile" PATH="$work/bin:$PATH" FAKE="$work/fake" REPO=o/r \
+    UNSAFE_SIGNOFF_YES=1 bash "$work/signoff-main.sh" 7 main 2>&1)" || true
+  if grep -qF '== The check itself changes: diff against main of its files' <<<"$out" &&
+    grep -qF '| +exit 0 # GATE_DISABLED' <<<"$out"; then
+    pass "signoff command: a change to the check itself is shown as a diff against main"
+  else bad "signoff command: a change to the check itself is shown:"$'\n'"$out"; fi
+  # A key the PR adds is shown by fingerprint, and one that is not the
+  # signer's, or that changes a login's key, is called out.
+  base_with_signers && git reset -q --hard origin/main
+  commit governance/allowed_signers "$(printf '%s\n%s' "$(signer_line author maint)" "$(signer_line author other)")" addkey
+  publish >/dev/null
+  fp="$(ssh-keygen -lf "$work/keys/other.pub" | awk '{ print $2 }')"
+  out="$(HOME="$work/hostile" PATH="$work/bin:$PATH" FAKE="$work/fake" REPO=o/r \
+    UNSAFE_SIGNOFF_YES=1 bash "$work/signoff-main.sh" 7 main 2>&1)" || true
+  if grep -qF -- "-- author: ssh-ed25519 $fp, NOT your key" <<<"$out" &&
+    grep -qF "WARNING: this gives YOUR login author a key other than the one main lists for you" <<<"$out"; then
+    pass "signoff command: an added key is shown by fingerprint, and a second key for your login is flagged"
+  else bad "signoff command: an added key is shown by fingerprint and flagged:"$'\n'"$out"; fi
   unset UNSAFE_SIGNOFF_AUDIT UNSAFE_SIGNOFF_CARGO UNSAFE_SIGNOFF_RUSTC
 
   # Bootstrap: signers only in the PR, none on the base.

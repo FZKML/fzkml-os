@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 use scan::Site;
+use sha2::{Digest, Sha256};
 use toml::{Table, Value};
 
 const ALLOWLIST: &str = "governance/unsafe-allowlist.toml";
@@ -86,6 +87,8 @@ struct Package {
     /// Source file of every target (lib, bins, tests, build script), relative
     /// to the workspace root, or the absolute path if it is outside it.
     target_srcs: Vec<String>,
+    /// The build script's source, if any, in the same form.
+    build_srcs: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -131,6 +134,24 @@ fn workspace_packages() -> Result<Vec<Package>> {
                         .is_some_and(|k| k.iter().any(|k| k == "proc-macro"))
                 })
             }),
+            build_srcs: p["targets"]
+                .as_array()
+                .map(|ts| {
+                    ts.iter()
+                        .filter(|t| {
+                            t["kind"]
+                                .as_array()
+                                .is_some_and(|k| k.iter().any(|k| k == "custom-build"))
+                        })
+                        .filter_map(|t| t["src_path"].as_str())
+                        .map(|s| {
+                            Path::new(s)
+                                .strip_prefix(&root)
+                                .map_or_else(|_| s.to_string(), slash_path)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
             target_srcs: p["targets"]
                 .as_array()
                 .map(|ts| {
@@ -274,10 +295,38 @@ fn scan_all(packages: &[Package]) -> Result<(Vec<Site>, Vec<String>)> {
                 ));
             }
         }
+        let scanned: BTreeSet<String> = files.iter().map(|f| slash_path(f)).collect();
         for file in files {
             let text = fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
             let rel = slash_path(&file);
             sites.extend(scan::scan_file(&p.name, &rel, &text, &read_included)?);
+            // A `mod x;` must load a file the scan read: one a build script
+            // writes before compiling would never be scanned.
+            let dir_owner =
+                rel == "mod.rs" || rel.ends_with("/mod.rs") || p.target_srcs.contains(&rel);
+            for (line, candidates) in scan::module_files(&rel, &text, dir_owner)? {
+                if !candidates.iter().any(|c| scanned.contains(c)) {
+                    problems.push(format!(
+                        "{rel}:{line}: this `mod` loads {} or {}, which is not a committed file of the package; a file written at build time is never scanned",
+                        candidates[0], candidates[1]
+                    ));
+                }
+            }
+            // A build script runs at build time and can write or change any
+            // file the compiler then reads; the whole script is a site.
+            if p.build_srcs.contains(&rel) {
+                let digest = Sha256::digest(text.as_bytes());
+                sites.push(Site {
+                    krate: p.name.clone(),
+                    file: rel.clone(),
+                    item: "(build-script)".into(),
+                    kind: "build-script".into(),
+                    digest: digest.iter().take(6).map(|b| format!("{b:02x}")).collect(),
+                    line: 1,
+                    end_line: text.lines().count().max(1),
+                    includes: Vec::new(),
+                });
+            }
         }
     }
     sites.sort();
@@ -457,15 +506,26 @@ fn check() -> Result<u8> {
     problems.extend(stray_rust_files(&packages)?);
     for s in &sites {
         if scan::FORBIDDEN_KINDS.contains(&s.kind.as_str()) {
+            let why = if s.kind == "forbidden:macro-free-name" {
+                "a name in an unsafe macro's body resolves where the macro is called, \
+                 so the signed code would not say what it calls; write it as a \
+                 `$crate::` or `::` path"
+            } else {
+                "it brings in code the unsafe scan cannot see"
+            };
             problems.push(format!(
-                "{}: {} is not allowed: it brings in code the unsafe scan cannot see",
+                "{}: {} is not allowed: {why}",
                 s.location(),
                 s.kind
             ));
         }
-        // A macro definition is recorded so that changing its body needs a
-        // review, wherever it lives; it is not unsafe code by itself.
-        if !allowed_names.contains(s.krate.as_str()) && s.kind != "macro-def" {
+        // A macro definition and a build script are recorded so that
+        // changing them needs a review, wherever they live; neither is
+        // unsafe code by itself.
+        if !allowed_names.contains(s.krate.as_str())
+            && s.kind != "macro-def"
+            && s.kind != "build-script"
+        {
             problems.push(format!(
                 "{}: {} in '{}', which is not on the unsafe allow-list",
                 s.location(),

@@ -193,7 +193,11 @@ ch_code=0
 python3 -I "$change" "$base" "$merged" entries >"$tmp/entries" 2>"$tmp/entries.err" || ch_code=$?
 case "$ch_code" in
   0) ;;
-  3) unmet "$(LC_ALL=C tr -cd '[:print:]' <"$tmp/entries.err")" ;;
+  3)
+    # The reason can quote TOML keys from the PR: the job log gets it whole,
+    # the summary only plain characters.
+    cat "$tmp/entries.err" >&2
+    unmet "$(LC_ALL=C tr -c 'A-Za-z0-9 ._:,()/-' '?' <"$tmp/entries.err" | cut -c1-300) (the job log has it in full)" ;;
   *) undecided "cannot compute the unsafe change" ;;
 esac
 digest="$(python3 -I "$change" "$base" "$merged" digest)" || undecided "cannot compute the unsafe change"
@@ -201,9 +205,9 @@ digest="$(python3 -I "$change" "$base" "$merged" digest)" || undecided "cannot c
 changed="$(cut -f2 "$tmp/entries" | sort -u)"
 
 if [[ ! -s "$tmp/entries" ]]; then
-  echo "Merging ${head:0:12} into $base_name (${base:0:12}) changes no unsafe site, allow-list entry, sign-off key, toolchain or cargo config line; no unsafe review needed."
+  echo "Merging ${head:0:12} into $base_name (${base:0:12}) changes no unsafe site, allow-list entry, sign-off key, toolchain or cargo config line, file of the check itself or package it is built from; no unsafe review needed."
   { echo "## Unsafe review: not needed"; echo
-    echo "Merging changes no unsafe site, allow-list entry, sign-off key, toolchain or cargo config line."; echo; evaluated; } >> "$summary"
+    echo "Merging changes no unsafe site, allow-list entry, sign-off key, toolchain or cargo config line, file of the check itself or package it is built from."; echo; evaluated; } >> "$summary"
   exit 0
 fi
 echo "Merging changes: $(tr '\n' ' ' <<<"$changed")"
