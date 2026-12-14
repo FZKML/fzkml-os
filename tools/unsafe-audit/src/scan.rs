@@ -18,6 +18,11 @@ pub(crate) struct Site {
     pub(crate) digest: String,
     /// Not part of the identity; used for messages only.
     pub(crate) line: usize,
+    /// Last line of the tokens the digest covers; with `line`, the span the
+    /// sign-off script shows. Not part of the identity.
+    pub(crate) end_line: usize,
+    /// Files whose bytes the digest covers (`include_str!`/`include_bytes!`).
+    pub(crate) includes: Vec<String>,
 }
 
 impl Site {
@@ -31,9 +36,65 @@ impl Site {
     pub(crate) fn location(&self) -> String {
         format!("{}:{}", self.file, self.line)
     }
+
+    /// The inventory line, then the first and last line of the site and the
+    /// files it includes, tab-separated: what `sites` prints.
+    pub(crate) fn sites_line(&self) -> String {
+        let mut s = format!(
+            "{}\t{}\t{}",
+            self.inventory_line(),
+            self.line,
+            self.end_line
+        );
+        for f in &self.includes {
+            s.push('\t');
+            s.push_str(f);
+        }
+        s
+    }
 }
 
-pub(crate) fn scan_file(krate: &str, file: &str, text: &str) -> Result<Vec<Site>, String> {
+/// The first and last source line any of TOKENS comes from (0, 0 when
+/// none has a line: tokens made up by the scanner).
+fn line_range(tokens: &TokenStream) -> (usize, usize) {
+    let mut lines = Vec::new();
+    collect_lines(tokens, &mut lines);
+    match (lines.iter().min(), lines.iter().max()) {
+        (Some(&lo), Some(&hi)) => (lo, hi),
+        _ => (0, 0),
+    }
+}
+
+fn collect_lines(tokens: &TokenStream, out: &mut Vec<usize>) {
+    for t in tokens.clone() {
+        let spans = match &t {
+            TokenTree::Group(g) => {
+                collect_lines(&g.stream(), out);
+                vec![g.span_open(), g.span_close()]
+            }
+            t => vec![t.span()],
+        };
+        for span in spans {
+            out.extend(
+                [span.start().line, span.end().line]
+                    .into_iter()
+                    .filter(|&l| l > 0),
+            );
+        }
+    }
+}
+
+/// Reads a file named by `include_str!`/`include_bytes!` in a site, as a
+/// path relative to the workspace root; `None` when it is not a plain,
+/// regular file inside the workspace.
+pub(crate) type ReadIncluded<'a> = &'a dyn Fn(&str) -> Option<Vec<u8>>;
+
+pub(crate) fn scan_file(
+    krate: &str,
+    file: &str,
+    text: &str,
+    read: ReadIncluded<'_>,
+) -> Result<Vec<Site>, String> {
     let ast = syn::parse_file(text).map_err(|e| {
         let at = e.span().start();
         format!("{file}:{}:{}: cannot parse: {e}", at.line, at.column + 1)
@@ -41,6 +102,7 @@ pub(crate) fn scan_file(krate: &str, file: &str, text: &str) -> Result<Vec<Site>
     let mut s = Scanner {
         krate,
         file,
+        read,
         path: Vec::new(),
         sites: Vec::new(),
     };
@@ -73,59 +135,133 @@ impl<T: ToTokens> SpanStart for T {
 struct Scanner<'a> {
     krate: &'a str,
     file: &'a str,
+    read: ReadIncluded<'a>,
     path: Vec<String>,
     sites: Vec<Site>,
 }
 
 impl Scanner<'_> {
     fn push(&mut self, kind: &str, span: Span, tokens: TokenStream) {
-        let digest = Sha256::digest(tokens.to_string().as_bytes());
+        // A site's digest covers its tokens, so whatever they read in must be
+        // part of it too: the bytes of each file `include_str!` or
+        // `include_bytes!` names (`global_asm!(include_str!("boot.s"))`).
+        // Anything that cannot be pinned that way is refused: `include!`,
+        // `env!`, a computed path, or an include inside a macro, where the
+        // path is resolved against wherever the macro is expanded.
+        let mut hasher = Sha256::new();
+        hasher.update(tokens.to_string().as_bytes());
+        let mut includes = Vec::new();
+        if !kind.starts_with("forbidden:") && contains_macro_call(&tokens, INCLUDE_DATA) {
+            let pinned = if matches!(kind, "macro-def" | "unsafe-in-macro") {
+                None
+            } else {
+                self.included(&tokens)
+            };
+            match pinned {
+                Some(files) => {
+                    for (path, bytes) in files {
+                        hasher.update(b"\0");
+                        hasher.update(path.as_bytes());
+                        hasher.update(b"\0");
+                        hasher.update(Sha256::digest(&bytes));
+                        includes.push(path);
+                    }
+                }
+                None => self.push("forbidden:include", span, tokens.clone()),
+            }
+        }
+        let digest = hasher.finalize();
         let hex: String = digest.iter().take(6).map(|b| format!("{b:02x}")).collect();
         let item = if self.path.is_empty() {
             "(crate)".to_string()
         } else {
             self.path.join("::")
         };
+        let (lo, hi) = line_range(&tokens);
+        let line = span.start().line;
+        includes.sort();
+        includes.dedup();
         self.sites.push(Site {
             krate: self.krate.to_string(),
             file: self.file.to_string(),
             item,
             kind: kind.to_string(),
             digest: hex,
-            line: span.start().line,
+            line: if lo == 0 { line } else { line.min(lo) },
+            end_line: hi.max(line),
+            includes,
         });
     }
 
-    fn attrs(&mut self, attrs: &[syn::Attribute]) {
+    /// Unsafe attributes on an item. Each site digests the attribute and
+    /// CONTEXT, what the attribute makes unsafe: a fn's signature, a
+    /// static's type and value, or the whole item.
+    fn attrs(&mut self, attrs: &[syn::Attribute], context: &TokenStream) {
         for a in attrs {
+            let tokens = quote::quote! { #a #context };
             let name = path_name(a.path());
             // Edition 2024 spells these `#[unsafe(no_mangle)]` and so on.
             if name == "unsafe" {
                 let inner = match &a.meta {
-                    syn::Meta::List(l) => l
-                        .tokens
-                        .clone()
-                        .into_iter()
-                        .next()
-                        .map_or_else(|| "?".into(), |t| t.to_string()),
+                    syn::Meta::List(l) => l.tokens.clone().into_iter().next().map_or_else(
+                        || "?".into(),
+                        |t| match t {
+                            TokenTree::Ident(i) => ident_name(&i),
+                            t => t.to_string(),
+                        },
+                    ),
                     _ => "?".into(),
                 };
-                self.push(
-                    &format!("unsafe-attr:{inner}"),
-                    a.span_start(),
-                    a.to_token_stream(),
-                );
+                self.push(&format!("unsafe-attr:{inner}"), a.span_start(), tokens);
+            } else if name == "cfg_attr" && contains_ident(&a.meta.to_token_stream(), UNSAFE_ATTRS)
+            {
+                self.push("unsafe-attr:cfg_attr", a.span_start(), tokens);
             } else if matches!(
                 name.as_str(),
                 "no_mangle" | "export_name" | "link_section" | "naked"
             ) {
-                self.push(
-                    &format!("unsafe-attr:{name}"),
-                    a.span_start(),
-                    a.to_token_stream(),
-                );
+                self.push(&format!("unsafe-attr:{name}"), a.span_start(), tokens);
             }
         }
+    }
+
+    /// Every file the include macros in TOKENS read, with its bytes, or
+    /// `None` if any data macro there cannot be pinned to a plain file next
+    /// to this source file.
+    fn included(&self, tokens: &TokenStream) -> Option<Vec<(String, Vec<u8>)>> {
+        let mut out = Vec::new();
+        let tts: Vec<TokenTree> = tokens.clone().into_iter().collect();
+        for (i, t) in tts.iter().enumerate() {
+            match t {
+                TokenTree::Ident(id) if INCLUDE_DATA.contains(&ident_name(id).as_str()) => {
+                    if !matches!(tts.get(i + 1), Some(TokenTree::Punct(p)) if p.as_char() == '!') {
+                        continue;
+                    }
+                    if !matches!(ident_name(id).as_str(), "include_str" | "include_bytes") {
+                        return None;
+                    }
+                    let Some(TokenTree::Group(g)) = tts.get(i + 2) else {
+                        return None;
+                    };
+                    let lit = syn::parse2::<syn::LitStr>(g.stream()).ok()?.value();
+                    if lit.is_empty()
+                        || lit.starts_with('/')
+                        || lit.split('/').any(|c| c == ".." || c.is_empty())
+                    {
+                        return None;
+                    }
+                    let path = match self.file.rsplit_once('/') {
+                        Some((dir, _)) => format!("{dir}/{lit}"),
+                        None => lit,
+                    };
+                    let bytes = (self.read)(&path)?;
+                    out.push((path, bytes));
+                }
+                TokenTree::Group(g) => out.extend(self.included(&g.stream())?),
+                _ => {}
+            }
+        }
+        Some(out)
     }
 
     fn named<F: FnOnce(&mut Self)>(&mut self, name: String, f: F) {
@@ -135,11 +271,124 @@ impl Scanner<'_> {
     }
 }
 
+/// An identifier as the compiler resolves it: `r#include` names `include`.
+fn ident_name(i: &proc_macro2::Ident) -> String {
+    let s = i.to_string();
+    match s.strip_prefix("r#") {
+        Some(bare) => bare.to_string(),
+        None => s,
+    }
+}
+
 fn path_name(p: &syn::Path) -> String {
     p.segments
         .last()
-        .map(|s| s.ident.to_string())
+        .map(|s| ident_name(&s.ident))
         .unwrap_or_default()
+}
+
+/// An attribute `attrs` records as a site: `#[unsafe(..)]`, a `cfg_attr`
+/// that can produce one, or a pre-2024 spelling of one.
+fn is_unsafe_attr(a: &syn::Attribute) -> bool {
+    let name = path_name(a.path());
+    name == "unsafe"
+        || (name == "cfg_attr" && contains_ident(&a.meta.to_token_stream(), UNSAFE_ATTRS))
+        || matches!(
+            name.as_str(),
+            "no_mangle" | "export_name" | "link_section" | "naked"
+        )
+}
+
+/// Identifiers a static under an unsafe attribute may use in its type and
+/// value: primitive types, literals' keywords and the pinned include macros.
+/// A name (a const, a const fn, a type) would make what the symbol or
+/// section holds depend on code outside the site's digest.
+const PLAIN_DATA_IDENTS: &[&str] = &[
+    "u8",
+    "u16",
+    "u32",
+    "u64",
+    "u128",
+    "usize",
+    "i8",
+    "i16",
+    "i32",
+    "i64",
+    "i128",
+    "isize",
+    "f32",
+    "f64",
+    "bool",
+    "char",
+    "str",
+    "as",
+    "true",
+    "false",
+    "mut",
+    "static",
+    "include_bytes",
+    "include_str",
+];
+
+fn plain_data(tokens: &TokenStream) -> bool {
+    tokens.clone().into_iter().all(|t| match t {
+        TokenTree::Ident(i) => PLAIN_DATA_IDENTS.contains(&ident_name(&i).as_str()),
+        TokenTree::Group(g) => plain_data(&g.stream()),
+        _ => true,
+    })
+}
+
+/// A metavariable other than `$crate`: a macro body using one splices the
+/// caller's tokens into what it expands to.
+fn has_fragment(tokens: &TokenStream) -> bool {
+    let tts: Vec<TokenTree> = tokens.clone().into_iter().collect();
+    tts.iter().enumerate().any(|(i, t)| match t {
+        TokenTree::Punct(p) if p.as_char() == '$' => {
+            !matches!(tts.get(i + 1), Some(TokenTree::Ident(c)) if c == "crate")
+        }
+        TokenTree::Group(g) => has_fragment(&g.stream()),
+        _ => false,
+    })
+}
+
+const ASM_MACROS: &[&str] = &["asm", "global_asm", "naked_asm"];
+
+/// A `const` operand of an assembly macro that is not a literal. Its value
+/// is pasted into the assembly text, so a named const would let code
+/// outside the site's digest change the instructions.
+fn asm_operands_bad(operands: &TokenStream) -> bool {
+    let tts: Vec<TokenTree> = operands.clone().into_iter().collect();
+    for op in tts.split(|t| matches!(t, TokenTree::Punct(p) if p.as_char() == ',')) {
+        if let Some(TokenTree::Ident(k)) = op.first()
+            && ident_name(k) == "const"
+        {
+            let value = &op[1..];
+            let literal = match value {
+                [TokenTree::Literal(_)] => true,
+                [TokenTree::Punct(m), TokenTree::Literal(_)] => m.as_char() == '-',
+                _ => false,
+            };
+            if !literal {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Any assembly macro call in TOKENS with a `const` operand that is not a
+/// literal (also inside macro bodies, which the visitor never parses).
+fn asm_const_named(tokens: &TokenStream) -> bool {
+    let tts: Vec<TokenTree> = tokens.clone().into_iter().collect();
+    tts.iter().enumerate().any(|(i, t)| match t {
+        TokenTree::Ident(id) if ASM_MACROS.contains(&ident_name(id).as_str()) => {
+            matches!(tts.get(i + 1), Some(TokenTree::Punct(p)) if p.as_char() == '!')
+                && matches!(tts.get(i + 2), Some(TokenTree::Group(g))
+                    if asm_operands_bad(&g.stream()) || asm_const_named(&g.stream()))
+        }
+        TokenTree::Group(g) => asm_const_named(&g.stream()),
+        _ => false,
+    })
 }
 
 fn is_allow_unsafe_code(a: &syn::Attribute) -> bool {
@@ -148,12 +397,178 @@ fn is_allow_unsafe_code(a: &syn::Attribute) -> bool {
         && a.meta.to_token_stream().to_string().contains("unsafe_code")
 }
 
-fn contains_unsafe(tokens: &TokenStream) -> bool {
+/// Site kinds that `check` rejects outright: each one lets the compiler read
+/// code this scanner never sees, or hides what a macro expands to.
+pub(crate) const FORBIDDEN_KINDS: &[&str] = &[
+    "forbidden:path-attr",
+    "forbidden:include",
+    "forbidden:extern-crate",
+    "forbidden:macro-indirection",
+    "forbidden:macro-rename",
+    "forbidden:feature",
+    "forbidden:unparsed",
+    "forbidden:macro-fragment",
+    "forbidden:asm-const",
+    "forbidden:static-value",
+];
+
+/// Macros that read a file or the build environment into the code. Inside a
+/// site, only `include_str!`/`include_bytes!` of a plain path are allowed,
+/// and the file's bytes become part of the site's digest.
+const INCLUDE_DATA: &[&str] = &[
+    "include",
+    "include_str",
+    "include_bytes",
+    "env",
+    "option_env",
+];
+
+/// Built-in macros that compile code the scan cannot see, or unsafe
+/// assembly. They may not be imported under another name.
+const HAZARD_MACROS: &[&str] = &["include", "asm", "global_asm", "naked_asm"];
+
+/// Attribute names that are unsafe to apply (`#[unsafe(..)]` and the
+/// pre-2024 spellings), also looked for inside `cfg_attr`.
+const UNSAFE_ATTRS: &[&str] = &[
+    "unsafe",
+    "no_mangle",
+    "export_name",
+    "link_section",
+    "naked",
+];
+
+fn contains_ident(tokens: &TokenStream, names: &[&str]) -> bool {
     tokens.clone().into_iter().any(|t| match t {
-        TokenTree::Ident(i) => i == "unsafe",
-        TokenTree::Group(g) => contains_unsafe(&g.stream()),
+        TokenTree::Ident(i) => names.contains(&ident_name(&i).as_str()),
+        TokenTree::Group(g) => contains_ident(&g.stream(), names),
         _ => false,
     })
+}
+
+/// A call `NAME!` of one of NAMES, anywhere in the stream.
+fn contains_macro_call(tokens: &TokenStream, names: &[&str]) -> bool {
+    let tts: Vec<TokenTree> = tokens.clone().into_iter().collect();
+    tts.iter().enumerate().any(|(i, t)| match t {
+        TokenTree::Ident(id) => {
+            names.contains(&ident_name(id).as_str())
+                && matches!(tts.get(i + 1), Some(TokenTree::Punct(p)) if p.as_char() == '!')
+        }
+        TokenTree::Group(g) => contains_macro_call(&g.stream(), names),
+        _ => false,
+    })
+}
+
+/// `NAME(..)` anywhere in the stream, as in `cfg_attr(x, feature(..))`.
+fn contains_call(tokens: &TokenStream, name: &str) -> bool {
+    let tts: Vec<TokenTree> = tokens.clone().into_iter().collect();
+    tts.iter().enumerate().any(|(i, t)| match t {
+        TokenTree::Ident(id) => {
+            ident_name(id) == name
+                && matches!(tts.get(i + 1), Some(TokenTree::Group(g))
+                    if g.delimiter() == proc_macro2::Delimiter::Parenthesis)
+        }
+        TokenTree::Group(g) => contains_call(&g.stream(), name),
+        _ => false,
+    })
+}
+
+fn contains_dollar(tokens: &TokenStream) -> bool {
+    tokens.clone().into_iter().any(|t| match t {
+        TokenTree::Punct(p) => p.as_char() == '$',
+        TokenTree::Group(g) => contains_dollar(&g.stream()),
+        _ => false,
+    })
+}
+
+/// Crates every toolchain provides; `extern crate` of anything else could load
+/// a prebuilt library from a `-L` search path.
+const SYSROOT_CRATES: &[&str] = &["core", "alloc", "std", "test", "proc_macro"];
+
+/// `path` followed by a lone `=`, anywhere in the stream: the `#[path = ..]`
+/// attribute, also inside `cfg_attr` or written inside a macro.
+fn has_path_assign(tokens: &TokenStream) -> bool {
+    let tts: Vec<TokenTree> = tokens.clone().into_iter().collect();
+    tts.iter().enumerate().any(|(i, t)| match t {
+        TokenTree::Ident(id) => {
+            ident_name(id) == "path"
+                && matches!(tts.get(i + 1), Some(TokenTree::Punct(p))
+                    if p.as_char() == '=' && p.spacing() == proc_macro2::Spacing::Alone)
+        }
+        TokenTree::Group(g) => has_path_assign(&g.stream()),
+        _ => false,
+    })
+}
+
+/// What a macro's tokens may hide from the scanner: an `include` anywhere,
+/// a macro called through a metavariable (`$m!`), or an attribute built from
+/// one (`#[$a]`).
+fn macro_hazard(tokens: &TokenStream) -> Option<&'static str> {
+    let tts: Vec<TokenTree> = tokens.clone().into_iter().collect();
+    for (i, t) in tts.iter().enumerate() {
+        match t {
+            TokenTree::Ident(id) if ident_name(id) == "include" => {
+                return Some("forbidden:include");
+            }
+            TokenTree::Ident(id) if ident_name(id) == "extern" => {
+                if matches!(tts.get(i + 1), Some(TokenTree::Ident(c)) if ident_name(c) == "crate") {
+                    return Some("forbidden:extern-crate");
+                }
+            }
+            TokenTree::Punct(p) if p.as_char() == '$' => {
+                if matches!(tts.get(i + 2), Some(TokenTree::Punct(b)) if b.as_char() == '!')
+                    && matches!(tts.get(i + 1), Some(TokenTree::Ident(_)))
+                {
+                    return Some("forbidden:macro-indirection");
+                }
+            }
+            TokenTree::Punct(p) if p.as_char() == '#' => {
+                let mut j = i + 1;
+                if matches!(tts.get(j), Some(TokenTree::Punct(b)) if b.as_char() == '!') {
+                    j += 1;
+                }
+                if let Some(TokenTree::Group(g)) = tts.get(j)
+                    && g.delimiter() == proc_macro2::Delimiter::Bracket
+                {
+                    // A metavariable anywhere in an attribute, also inside
+                    // `cfg_attr(.., $p = "x")`, can turn it into `path`.
+                    if contains_dollar(&g.stream()) {
+                        return Some("forbidden:macro-indirection");
+                    }
+                    if has_path_assign(&g.stream()) {
+                        return Some("forbidden:path-attr");
+                    }
+                }
+            }
+            TokenTree::Group(g) => {
+                if let Some(k) = macro_hazard(&g.stream()) {
+                    return Some(k);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The `unsafe` keyword, an assembly macro (which needs no `unsafe` in some
+/// positions), an unsafe attribute (edition 2021 spells them without
+/// `unsafe`), or a `macro_rules` (a macro defined inside an invocation gets
+/// no `macro-def` site of its own), anywhere in a macro's tokens.
+fn contains_unsafe(tokens: &TokenStream) -> bool {
+    contains_ident(
+        tokens,
+        &[
+            "unsafe",
+            "asm",
+            "global_asm",
+            "naked_asm",
+            "no_mangle",
+            "export_name",
+            "link_section",
+            "naked",
+            "macro_rules",
+        ],
+    )
 }
 
 fn type_name(t: &syn::Type) -> String {
@@ -162,16 +577,16 @@ fn type_name(t: &syn::Type) -> String {
 
 impl<'ast> Visit<'ast> for Scanner<'_> {
     fn visit_item_mod(&mut self, i: &'ast syn::ItemMod) {
-        self.attrs(&i.attrs);
+        self.attrs(&i.attrs, &i.to_token_stream());
         if i.unsafety.is_some() {
             self.push("unsafe-mod", i.span_start(), i.to_token_stream());
         }
-        self.named(i.ident.to_string(), |s| visit::visit_item_mod(s, i));
+        self.named(ident_name(&i.ident), |s| visit::visit_item_mod(s, i));
     }
 
     fn visit_item_fn(&mut self, i: &'ast syn::ItemFn) {
-        self.named(i.sig.ident.to_string(), |s| {
-            s.attrs(&i.attrs);
+        self.named(ident_name(&i.sig.ident), |s| {
+            s.attrs(&i.attrs, &i.sig.to_token_stream());
             if i.sig.unsafety.is_some() {
                 s.push("unsafe-fn", i.span_start(), i.to_token_stream());
             }
@@ -180,8 +595,8 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
     }
 
     fn visit_impl_item_fn(&mut self, i: &'ast syn::ImplItemFn) {
-        self.named(i.sig.ident.to_string(), |s| {
-            s.attrs(&i.attrs);
+        self.named(ident_name(&i.sig.ident), |s| {
+            s.attrs(&i.attrs, &i.sig.to_token_stream());
             if i.sig.unsafety.is_some() {
                 s.push("unsafe-fn", i.span_start(), i.to_token_stream());
             }
@@ -190,8 +605,8 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
     }
 
     fn visit_trait_item_fn(&mut self, i: &'ast syn::TraitItemFn) {
-        self.named(i.sig.ident.to_string(), |s| {
-            s.attrs(&i.attrs);
+        self.named(ident_name(&i.sig.ident), |s| {
+            s.attrs(&i.attrs, &i.sig.to_token_stream());
             if i.sig.unsafety.is_some() {
                 s.push("unsafe-fn", i.span_start(), i.to_token_stream());
             }
@@ -200,7 +615,7 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
     }
 
     fn visit_item_impl(&mut self, i: &'ast syn::ItemImpl) {
-        self.attrs(&i.attrs);
+        self.attrs(&i.attrs, &i.to_token_stream());
         let name = match &i.trait_ {
             Some((_, path, _)) => format!(
                 "<impl {} for {}>",
@@ -223,8 +638,8 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
     }
 
     fn visit_item_trait(&mut self, i: &'ast syn::ItemTrait) {
-        self.attrs(&i.attrs);
-        self.named(i.ident.to_string(), |s| {
+        self.attrs(&i.attrs, &i.to_token_stream());
+        self.named(ident_name(&i.ident), |s| {
             if i.unsafety.is_some() {
                 s.push("unsafe-trait", i.span_start(), i.to_token_stream());
             }
@@ -233,7 +648,7 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
     }
 
     fn visit_item_foreign_mod(&mut self, i: &'ast syn::ItemForeignMod) {
-        self.attrs(&i.attrs);
+        self.attrs(&i.attrs, &i.to_token_stream());
         self.named("<extern>".into(), |s| {
             s.push("extern-block", i.span_start(), i.to_token_stream());
             visit::visit_item_foreign_mod(s, i);
@@ -241,13 +656,129 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
     }
 
     fn visit_item_static(&mut self, i: &'ast syn::ItemStatic) {
-        self.named(i.ident.to_string(), |s| {
-            s.attrs(&i.attrs);
+        self.named(ident_name(&i.ident), |s| {
+            s.attrs(&i.attrs, &i.to_token_stream());
+            if i.attrs.iter().any(is_unsafe_attr)
+                && !(plain_data(&i.ty.to_token_stream()) && plain_data(&i.expr.to_token_stream()))
+            {
+                s.push(
+                    "forbidden:static-value",
+                    i.span_start(),
+                    i.to_token_stream(),
+                );
+            }
             if matches!(i.mutability, syn::StaticMutability::Mut(_)) {
                 s.push("static-mut", i.span_start(), i.to_token_stream());
             }
             visit::visit_item_static(s, i);
         });
+    }
+
+    fn visit_attribute(&mut self, a: &'ast syn::Attribute) {
+        let name = path_name(a.path());
+        let meta = a.meta.to_token_stream();
+        if name == "path" || (name == "cfg_attr" && has_path_assign(&meta)) {
+            self.push("forbidden:path-attr", a.span_start(), a.to_token_stream());
+        }
+        // Language features need a nightly toolchain and can bring syntax
+        // the parser keeps as unparsed tokens (`macro` 2.0, for one).
+        if name == "feature" || (name == "cfg_attr" && contains_call(&meta, "feature")) {
+            self.push("forbidden:feature", a.span_start(), a.to_token_stream());
+        }
+        visit::visit_attribute(self, a);
+    }
+
+    fn visit_use_rename(&mut self, r: &'ast syn::UseRename) {
+        if HAZARD_MACROS.contains(&ident_name(&r.ident).as_str()) {
+            self.push(
+                "forbidden:macro-rename",
+                r.span_start(),
+                r.to_token_stream(),
+            );
+        }
+        visit::visit_use_rename(self, r);
+    }
+
+    fn visit_item_macro(&mut self, i: &'ast syn::ItemMacro) {
+        // A `macro_rules!` body can expand into an unsafe block anywhere, so
+        // every definition is a site: changing a body changes the inventory.
+        if let Some(name) = &i.ident
+            && path_name(&i.mac.path) == "macro_rules"
+        {
+            self.path.push(format!("{}!", ident_name(name)));
+            self.push("macro-def", i.span_start(), i.mac.tokens.clone());
+            self.path.pop();
+        }
+        visit::visit_item_macro(self, i);
+    }
+
+    fn visit_item_extern_crate(&mut self, i: &'ast syn::ItemExternCrate) {
+        if !SYSROOT_CRATES.contains(&ident_name(&i.ident).as_str()) {
+            self.push(
+                "forbidden:extern-crate",
+                i.span_start(),
+                i.to_token_stream(),
+            );
+        }
+        visit::visit_item_extern_crate(self, i);
+    }
+
+    // syn keeps syntax it does not parse (`macro` 2.0, `safe fn`, unstable
+    // forms) as raw tokens, and the visitor never looks inside them.
+    fn visit_item(&mut self, i: &'ast syn::Item) {
+        if let syn::Item::Verbatim(t) = i {
+            self.push("forbidden:unparsed", i.span_start(), t.clone());
+        }
+        visit::visit_item(self, i);
+    }
+
+    fn visit_expr(&mut self, i: &'ast syn::Expr) {
+        if let syn::Expr::Verbatim(t) = i {
+            self.push("forbidden:unparsed", i.span_start(), t.clone());
+        }
+        visit::visit_expr(self, i);
+    }
+
+    fn visit_pat(&mut self, i: &'ast syn::Pat) {
+        if let syn::Pat::Verbatim(t) = i {
+            self.push("forbidden:unparsed", i.span_start(), t.clone());
+        }
+        visit::visit_pat(self, i);
+    }
+
+    fn visit_type(&mut self, i: &'ast syn::Type) {
+        if let syn::Type::Verbatim(t) = i {
+            self.push("forbidden:unparsed", i.span_start(), t.clone());
+        }
+        visit::visit_type(self, i);
+    }
+
+    fn visit_foreign_item(&mut self, i: &'ast syn::ForeignItem) {
+        if let syn::ForeignItem::Verbatim(t) = i {
+            self.push("forbidden:unparsed", i.span_start(), t.clone());
+        }
+        visit::visit_foreign_item(self, i);
+    }
+
+    fn visit_impl_item(&mut self, i: &'ast syn::ImplItem) {
+        if let syn::ImplItem::Verbatim(t) = i {
+            self.push("forbidden:unparsed", i.span_start(), t.clone());
+        }
+        visit::visit_impl_item(self, i);
+    }
+
+    fn visit_trait_item(&mut self, i: &'ast syn::TraitItem) {
+        if let syn::TraitItem::Verbatim(t) = i {
+            self.push("forbidden:unparsed", i.span_start(), t.clone());
+        }
+        visit::visit_trait_item(self, i);
+    }
+
+    fn visit_type_param_bound(&mut self, i: &'ast syn::TypeParamBound) {
+        if let syn::TypeParamBound::Verbatim(t) = i {
+            self.push("forbidden:unparsed", i.span_start(), t.clone());
+        }
+        visit::visit_type_param_bound(self, i);
     }
 
     fn visit_expr_unsafe(&mut self, i: &'ast syn::ExprUnsafe) {
@@ -261,10 +792,39 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
             "asm" | "global_asm" | "naked_asm" => {
                 self.push(&name, m.span_start(), m.to_token_stream());
             }
+            "include" => {
+                self.push("forbidden:include", m.span_start(), m.to_token_stream());
+            }
             _ if contains_unsafe(&m.tokens) => {
                 self.push("unsafe-in-macro", m.span_start(), m.to_token_stream());
             }
             _ => {}
+        }
+        if let Some(kind) = macro_hazard(&m.tokens) {
+            self.push(kind, m.span_start(), m.to_token_stream());
+        }
+        // A macro whose body holds unsafe code and takes the caller's tokens
+        // would let every call put new code into that unsafe code, and a
+        // call is no site of its own: such a body may take no fragments.
+        if contains_unsafe(&m.tokens) && has_fragment(&m.tokens) {
+            self.push(
+                "forbidden:macro-fragment",
+                m.span_start(),
+                m.to_token_stream(),
+            );
+        }
+        let all = m.to_token_stream();
+        if asm_const_named(&all)
+            || (ASM_MACROS.contains(&name.as_str()) && asm_operands_bad(&m.tokens))
+        {
+            self.push("forbidden:asm-const", m.span_start(), all.clone());
+        }
+        // A static under an unsafe attribute, written inside a macro: the
+        // visitor cannot check that its value is plain data.
+        if contains_ident(&m.tokens, &["static"])
+            && contains_ident(&m.tokens, &["no_mangle", "export_name", "link_section"])
+        {
+            self.push("forbidden:static-value", m.span_start(), all);
         }
         visit::visit_macro(self, m);
     }
@@ -274,8 +834,21 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
 mod tests {
     use super::*;
 
+    /// Files the tests' include macros may read.
+    fn read(path: &str) -> Option<Vec<u8>> {
+        match path {
+            "boot.s" => Some(b"hlt".to_vec()),
+            "t.bin" => Some(vec![0xf4, 0xc3]),
+            _ => None,
+        }
+    }
+
+    fn scan_t(src: &str) -> Result<Vec<Site>, String> {
+        scan_file("c", "f.rs", src, &read)
+    }
+
     fn kinds(src: &str) -> Vec<(String, String)> {
-        scan_file("c", "f.rs", src)
+        scan_t(src)
             .unwrap()
             .into_iter()
             .map(|s| (s.item, s.kind))
@@ -312,6 +885,7 @@ mod tests {
             ("T", "unsafe-trait"),
             ("<extern>", "extern-block"),
             ("G", "static-mut"),
+            ("m!", "macro-def"),
             ("(crate)", "unsafe-in-macro"),
             ("inner::f", "unsafe-block"),
         ];
@@ -331,15 +905,353 @@ mod tests {
 
     #[test]
     fn identity_ignores_lines_and_formatting_but_not_content() {
-        let a = scan_file("c", "f.rs", "fn f() { unsafe { g() } }").unwrap();
-        let b = scan_file(
-            "c",
-            "f.rs",
-            "\n\n// moved\nfn f() {\n    unsafe {\n        g()\n    }\n}",
-        )
-        .unwrap();
-        let c = scan_file("c", "f.rs", "fn f() { unsafe { h() } }").unwrap();
+        let a = scan_t("fn f() { unsafe { g() } }").unwrap();
+        let b = scan_t("\n\n// moved\nfn f() {\n    unsafe {\n        g()\n    }\n}").unwrap();
+        let c = scan_t("fn f() { unsafe { h() } }").unwrap();
         assert_eq!(a[0].inventory_line(), b[0].inventory_line());
         assert_ne!(a[0].inventory_line(), c[0].inventory_line());
+    }
+
+    fn forbidden(src: &str) -> Vec<String> {
+        kinds(src)
+            .into_iter()
+            .map(|(_, k)| k)
+            .filter(|k| FORBIDDEN_KINDS.contains(&k.as_str()))
+            .collect()
+    }
+
+    #[test]
+    fn rejects_code_the_scan_cannot_see() {
+        let cases = [
+            ("#[path = \"x.txt\"] mod m;", "forbidden:path-attr"),
+            (
+                "#[cfg_attr(all(), path = \"x.txt\")] mod m;",
+                "forbidden:path-attr",
+            ),
+            (
+                "#[cfg_attr(a, cfg_attr(b, path = \"x\"))] mod m;",
+                "forbidden:path-attr",
+            ),
+            ("fn f() { #[path = \"x\"] mod m; }", "forbidden:path-attr"),
+            ("include!(\"x.rs\");", "forbidden:include"),
+            ("fn f() { std::include!(\"x.rs\") }", "forbidden:include"),
+            (
+                "macro_rules! m { () => { include!(\"x\") } }",
+                "forbidden:include",
+            ),
+            (
+                "macro_rules! m { ($i:ident) => { $i!(\"x\"); } } m!(include);",
+                "forbidden:include",
+            ),
+            (
+                "macro_rules! m { ($i:ident) => { $i!(\"x\"); } }",
+                "forbidden:macro-indirection",
+            ),
+            (
+                "macro_rules! m { ($a:meta) => { #[$a] mod y; } }",
+                "forbidden:macro-indirection",
+            ),
+            (
+                "macro_rules! m { () => { #[path = \"x\"] mod y; } }",
+                "forbidden:path-attr",
+            ),
+            (
+                "macro_rules! m { () => { #[cfg_attr(all(), path = \"x\")] mod y; } }",
+                "forbidden:path-attr",
+            ),
+            ("extern crate evil;", "forbidden:extern-crate"),
+            (
+                "use core::include as inc; inc!(\"x\");",
+                "forbidden:macro-rename",
+            ),
+            (
+                "use core::arch::{global_asm as ga};",
+                "forbidden:macro-rename",
+            ),
+            (
+                "fn f() { use core::arch::asm as a; }",
+                "forbidden:macro-rename",
+            ),
+            (
+                "macro_rules! m { ($p:ident) => { #[cfg_attr(all(), $p = \"x\")] mod e; } } m!(path);",
+                "forbidden:macro-indirection",
+            ),
+            (
+                "macro_rules! m { ($a:meta) => { #[cfg_attr(all(), $a)] mod e; } }",
+                "forbidden:macro-indirection",
+            ),
+            (
+                "macro_rules! m { () => { extern crate evil; } }",
+                "forbidden:extern-crate",
+            ),
+            // Raw identifiers name the same thing to the compiler.
+            ("r#include!(\"x.txt\");", "forbidden:include"),
+            ("#[r#path = \"x.txt\"] mod m;", "forbidden:path-attr"),
+            (
+                "#[r#cfg_attr(all(), r#path = \"x.txt\")] mod m;",
+                "forbidden:path-attr",
+            ),
+            ("use core::r#include as inc;", "forbidden:macro-rename"),
+            ("extern crate r#evil;", "forbidden:extern-crate"),
+            (
+                "macro_rules! m { () => { r#include!(\"x\") } }",
+                "forbidden:include",
+            ),
+            // Nightly features, and syntax syn keeps unparsed.
+            ("#![feature(decl_macro)]", "forbidden:feature"),
+            (
+                "#![cfg_attr(all(), feature(decl_macro))]",
+                "forbidden:feature",
+            ),
+            (
+                "macro poke($v:expr) { unsafe { core::ptr::write_volatile(0 as *mut u8, $v) } }",
+                "forbidden:unparsed",
+            ),
+            // A site that reads a file or the environment into its tokens.
+            (
+                "core::arch::global_asm!(include_str!(\"missing.s\"));",
+                "forbidden:include",
+            ),
+            (
+                "core::arch::global_asm!(include_str!(\"../boot.s\"));",
+                "forbidden:include",
+            ),
+            (
+                "core::arch::global_asm!(include_str!(concat!(\"bo\", \"ot.s\")));",
+                "forbidden:include",
+            ),
+            (
+                "macro_rules! m { () => { core::arch::global_asm!(include_str!(\"boot.s\")); } }",
+                "forbidden:include",
+            ),
+            (
+                "fn f() { unsafe { core::arch::asm!(concat!(include_str!(\"a.s\"))) } }",
+                "forbidden:include",
+            ),
+            (
+                "fn f() { unsafe { core::arch::asm!(env!(\"ASM\")) } }",
+                "forbidden:include",
+            ),
+            (
+                "#[unsafe(link_section = \".text\")] static T: [u8; 2] = *include_bytes!(\"u.bin\");",
+                "forbidden:include",
+            ),
+            // A macro that splices the caller's tokens into unsafe code.
+            (
+                "macro_rules! io { ($e:expr) => { unsafe { $e } } }",
+                "forbidden:macro-fragment",
+            ),
+            (
+                "macro_rules! ga { ($($t:tt)*) => { core::arch::global_asm!($($t)*); } }",
+                "forbidden:macro-fragment",
+            ),
+            (
+                "macro_rules! s { ($n:ident) => { #[unsafe(no_mangle)] pub extern \"C\" fn $n() {} } }",
+                "forbidden:macro-fragment",
+            ),
+            (
+                "macro_rules! m { ($t:ty) => { unsafe impl Send for $t {} } }",
+                "forbidden:macro-fragment",
+            ),
+            (
+                "items! { macro_rules! io { ($e:expr) => { unsafe { $e } } } }",
+                "forbidden:macro-fragment",
+            ),
+            // Values pasted into assembly or into a symbol through a name.
+            (
+                "core::arch::global_asm!(\".quad {}\", const OP);",
+                "forbidden:asm-const",
+            ),
+            (
+                "fn f() { unsafe { core::arch::asm!(\"mov rax, {}\", const { size_of::<S>() }) } }",
+                "forbidden:asm-const",
+            ),
+            (
+                "macro_rules! m { () => { core::arch::global_asm!(\".quad {}\", const OP); } }",
+                "forbidden:asm-const",
+            ),
+            (
+                "#[unsafe(link_section = \".text.blob\")] static BLOB: [u8; 2] = CODE;",
+                "forbidden:static-value",
+            ),
+            (
+                "#[unsafe(export_name = \"x\")] static X: [u8; N] = [0; N];",
+                "forbidden:static-value",
+            ),
+            (
+                "#[cfg_attr(all(), unsafe(no_mangle))] static X: u8 = f();",
+                "forbidden:static-value",
+            ),
+            (
+                "items! { #[unsafe(link_section = \".text\")] static B: [u8; 2] = CODE; }",
+                "forbidden:static-value",
+            ),
+        ];
+        for (src, want) in cases {
+            assert!(
+                forbidden(src).contains(&want.to_string()),
+                "{src}: want {want}, got {:?}",
+                kinds(src)
+            );
+        }
+    }
+
+    #[test]
+    fn records_what_hides_behind_cfg_attr_and_macros() {
+        let k = kinds("#[cfg_attr(all(), unsafe(no_mangle))] pub extern \"C\" fn s() {}");
+        assert!(
+            k.contains(&("s".into(), "unsafe-attr:cfg_attr".into())),
+            "{k:?}"
+        );
+        let k = kinds("#[cfg_attr(a, cfg_attr(b, export_name = \"memcpy\"))] fn s() {}");
+        assert!(
+            k.contains(&("s".into(), "unsafe-attr:cfg_attr".into())),
+            "{k:?}"
+        );
+        let k = kinds("macro_rules! ga { () => { core::arch::global_asm!(\"ret\"); } }");
+        assert!(k.iter().any(|(_, kind)| kind == "unsafe-in-macro"), "{k:?}");
+        let k = kinds(
+            "mod m { macro_rules! poke { () => { core::ptr::write_volatile(0 as *mut u8, 0) } } }",
+        );
+        assert!(
+            k.contains(&("m::poke!".into(), "macro-def".into())),
+            "{k:?}"
+        );
+    }
+
+    #[test]
+    fn raw_identifiers_are_recorded_like_plain_ones() {
+        let k = kinds("mod g { core::arch::r#global_asm!(\"ret\"); }");
+        assert!(k.contains(&("g".into(), "global_asm".into())), "{k:?}");
+        let k = kinds("fn f() { unsafe { core::arch::r#asm!(\"nop\") } }");
+        assert!(k.contains(&("f".into(), "asm".into())), "{k:?}");
+        let k = kinds("#[r#no_mangle] pub extern \"C\" fn s() {}");
+        assert!(
+            k.contains(&("s".into(), "unsafe-attr:no_mangle".into())),
+            "{k:?}"
+        );
+        let k = kinds("#[unsafe(r#export_name = \"x\")] pub extern \"C\" fn s() {}");
+        assert!(
+            k.contains(&("s".into(), "unsafe-attr:export_name".into())),
+            "{k:?}"
+        );
+    }
+
+    #[test]
+    fn an_included_file_is_part_of_the_site() {
+        let src = "core::arch::global_asm!(include_str!(\"boot.s\"));";
+        assert!(forbidden(src).is_empty(), "{:?}", kinds(src));
+        let line = |boot: &[u8]| {
+            let boot = boot.to_vec();
+            let reader = move |p: &str| (p == "k/boot.s").then(|| boot.clone());
+            scan_file("c", "k/f.rs", src, &reader).unwrap()[0].inventory_line()
+        };
+        assert_ne!(line(b"hlt"), line(b"wrmsr"));
+        let src =
+            "#[unsafe(link_section = \".text\")] static T: [u8; 2] = *include_bytes!(\"t.bin\");";
+        assert!(forbidden(src).is_empty(), "{:?}", kinds(src));
+    }
+
+    #[test]
+    fn a_site_reports_its_lines_and_included_files() {
+        let src = "fn f() {\n    unsafe {\n        g()\n    }\n}\ncore::arch::global_asm!(\n    include_str!(\"boot.s\")\n);\n";
+        let sites = scan_t(src).unwrap();
+        let block = sites.iter().find(|s| s.kind == "unsafe-block").unwrap();
+        assert_eq!((block.line, block.end_line), (2, 4));
+        assert!(block.includes.is_empty());
+        let ga = sites.iter().find(|s| s.kind == "global_asm").unwrap();
+        assert_eq!((ga.line, ga.end_line), (6, 8));
+        assert_eq!(ga.includes, vec!["boot.s".to_string()]);
+        assert!(
+            ga.sites_line().ends_with("\t6\t8\tboot.s"),
+            "{}",
+            ga.sites_line()
+        );
+        let attr =
+            scan_t("#[unsafe(no_mangle)]\npub extern \"C\" fn f(\n    a: u8,\n) {\n    g(a)\n}\n")
+                .unwrap()
+                .into_iter()
+                .find(|s| s.kind == "unsafe-attr:no_mangle")
+                .unwrap();
+        assert_eq!((attr.line, attr.end_line), (1, 4));
+    }
+
+    #[test]
+    fn an_unsafe_attribute_covers_what_it_applies_to() {
+        let site = |src: &str| {
+            scan_t(src)
+                .unwrap()
+                .into_iter()
+                .find(|s| s.kind == "unsafe-attr:link_section")
+                .unwrap()
+                .inventory_line()
+        };
+        let a = site("#[unsafe(link_section = \".text\")] static T: [u8; 2] = [0xf4, 0xc3];");
+        let b = site("#[unsafe(link_section = \".text\")] static T: [u8; 2] = [0x0f, 0x30];");
+        assert_ne!(a, b);
+        let fsite = |src: &str| {
+            scan_t(src)
+                .unwrap()
+                .into_iter()
+                .find(|s| s.kind == "unsafe-attr:no_mangle")
+                .unwrap()
+                .inventory_line()
+        };
+        let a = fsite("#[unsafe(no_mangle)] pub extern \"C\" fn f(a: u8) { g(a) }");
+        let b = fsite("#[unsafe(no_mangle)] pub extern \"C\" fn f(a: u64) { g(a) }");
+        let c = fsite("#[unsafe(no_mangle)] pub extern \"C\" fn f(a: u8) { h(a) }");
+        assert_ne!(a, b, "the signature is part of the site");
+        assert_eq!(a, c, "the body has its own sites");
+    }
+
+    #[test]
+    fn a_macro_or_unsafe_attribute_inside_an_invocation_is_a_site() {
+        let src = "items! { macro_rules! poke { () => { core::ptr::write_volatile(0 as *mut u16, 1) }; } }";
+        let k = kinds(src);
+        assert!(
+            k.contains(&("(crate)".into(), "unsafe-in-macro".into())),
+            "{k:?}"
+        );
+        let a = scan_t(src).unwrap();
+        let b = scan_t(&src.replace("1)", "2)")).unwrap();
+        assert_ne!(a[0].inventory_line(), b[0].inventory_line());
+        let k = kinds("items! { #[export_name = \"memset\"] pub extern \"C\" fn f() {} }");
+        assert!(
+            k.contains(&("(crate)".into(), "unsafe-in-macro".into())),
+            "{k:?}"
+        );
+    }
+
+    #[test]
+    fn a_macro_body_change_changes_its_site() {
+        let a = scan_t("macro_rules! p { () => { f(1) } }").unwrap();
+        let b = scan_t("macro_rules! p { () => { f(2) } }").unwrap();
+        assert_ne!(a[0].inventory_line(), b[0].inventory_line());
+    }
+
+    #[test]
+    fn allows_ordinary_code_near_the_forbidden_patterns() {
+        for src in [
+            "extern crate alloc; extern crate core; extern crate std;",
+            "fn f(p: &P, path: &str) -> bool { assert!(p.path == path); p.path == path }",
+            "fn f(path: &str) -> String { format!(\"{path}\", path = path) }",
+            "#[doc = \"path = x\"] fn f() {}",
+            "struct S { path: u8 } fn f() -> S { S { path: 1 } }",
+            "macro_rules! m { ($x:expr) => { $x + 1 }; }",
+            "#[cfg(test)] mod t {}",
+            "use core::include; use std::fmt::Write as _; use a::b as c;",
+            "#[cfg_attr(test, derive(Debug))] struct S;",
+            "#[cfg(feature = \"x\")] fn f() {} #[cfg_attr(feature = \"x\", derive(Debug))] struct S;",
+            "const V: &str = env!(\"CARGO_PKG_VERSION\"); static F: &[u8] = include_bytes!(\"f.bin\");",
+            "fn r#match() {} fn f(r#type: u8) -> u8 { r#type }",
+            "macro_rules! io { () => { unsafe { $crate::f() } } }",
+            "fn f() { unsafe { core::arch::asm!(\"mov rax, {}\", const 4096, sym g) } }",
+            "core::arch::global_asm!(\".quad {}\", const -1);",
+            "#[unsafe(no_mangle)] static mut STACK: [u8; 4096] = [0; 4096];",
+            "#[unsafe(export_name = \"v\")] static V: &'static str = \"1\";",
+            "static NAMED: [u8; N] = CODE;",
+        ] {
+            assert!(forbidden(src).is_empty(), "{src}: {:?}", kinds(src));
+        }
     }
 }

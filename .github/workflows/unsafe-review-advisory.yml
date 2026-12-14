@@ -40,7 +40,8 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          files=(tools/ci/unsafe-review-gate.sh tools/ci/unsafe-review-decide.jq)
+          files=(tools/ci/unsafe-review-gate.sh tools/ci/unsafe-review-decide.jq
+            tools/ci/unsafe-review-change.py)
           from="$BASE_SHA"
           for f in "${files[@]}"; do
             git cat-file -e "$BASE_SHA:$f" 2>/dev/null || from="$HEAD_SHA"
@@ -59,4 +60,7 @@ jobs:
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          # Feedback only: the trusted run checks the inventory against the
+          # code with the base's audit.
+          AUDIT: skip
         run: bash "$RUNNER_TEMP/gate/tools/ci/unsafe-review-gate.sh"

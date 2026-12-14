@@ -1,7 +1,9 @@
 # KOS-008, trusted verdict. A pull request into main whose merge would change
-# unsafe-inventory.txt or the unsafe allow-list needs the `unsafe-review`
-# label and approvals of its head from eligible reviewers other than its
-# author (docs/UNSAFE-POLICY.md). This is the check to require on main.
+# unsafe-inventory.txt, the unsafe allow-list or governance/allowed_signers
+# needs the `unsafe-review` label and approvals: reviews of its head from
+# eligible reviewers other than its author, or a maintainer's SSH-signed
+# sign-off of its unsafe change (docs/UNSAFE-POLICY.md). This is the check to
+# require on main.
 #
 # Why pull_request_target: GitHub runs this file, and the gate it calls, as
 # they are on the base branch, so a pull request cannot edit the workflow or
@@ -10,9 +12,10 @@
 # objects for `git merge-tree` and `git diff`, and the policy is read from the
 # base. The token is read-only.
 #
-# pull_request_target has no review trigger. After a review is submitted or
-# dismissed, re-run this job, or remove and re-add the label; the gate reads
-# the reviews as they are at run time. The advisory workflow
+# pull_request_target has no review or tag trigger. After a review is
+# submitted or dismissed, re-run this job, or remove and re-add the label;
+# tools/ci/unsafe-signoff.sh re-runs it after signing. The gate reads the
+# reviews and the sign-off tag as they are at run time. The advisory workflow
 # (unsafe-review-advisory.yml) reports on review events, without authority.
 name: unsafe-review
 
@@ -33,7 +36,7 @@ jobs:
   unsafe-review:
     name: unsafe-review
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 25
     steps:
       # The base commit this run was started for: the workflow's own commit.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -41,6 +44,19 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
+
+      # The audit that checks the inventory against the code is built here,
+      # from the base commit, so a pull request cannot change or skip it. The
+      # gate runs it on the PR only as data (see unsafe-review-gate.sh, 3a).
+      - name: Build the unsafe audit from the base commit
+        run: |
+          rustup toolchain install
+          cargo build --release --locked -p fzkml-unsafe-audit
+          {
+            echo "AUDIT=$PWD/target/release/fzkml-unsafe-audit"
+            echo "REAL_CARGO=$(rustup which cargo)"
+            echo "REAL_RUSTC=$(rustup which rustc)"
+          } >> "$GITHUB_ENV"
 
       - name: Require unsafe review when merging would change unsafe code
         env:

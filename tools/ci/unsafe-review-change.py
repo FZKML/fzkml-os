@@ -1,0 +1,378 @@
+#!/usr/bin/env python3
+"""KOS-008: the unsafe change of a merge, as a set of signed-off entries.
+
+Usage: python3 -I tools/ci/unsafe-review-change.py BASE MERGED [entries|digest]
+       python3 -I tools/ci/unsafe-review-change.py extract TREE DIR
+       python3 -I tools/ci/unsafe-review-change.py digest-file FILE
+       python3 -I tools/ci/unsafe-review-change.py covers NEEDED SIGNED...
+       python3 -I tools/ci/unsafe-review-change.py sanitize < TEXT
+
+BASE is the base tip and MERGED the result of merging the pull request into
+it (commits or trees). The change is a sorted list of entries, one per line:
+
+    -<TAB>FILE<TAB>LINE     a line merging removes
+    +<TAB>FILE<TAB>LINE     a line merging adds
+
+for the watched files:
+
+- unsafe-inventory.txt and governance/allowed_signers: their lines (split on
+  LF only), compared as sets after numbering repeats: the second copy of a
+  line is `LINE<TAB>#2`, the third `#3`, so adding a copy of a signed line is
+  a new entry. Comments and blank lines are dropped, runs of spaces and tabs
+  in allowed_signers folded. Order and position do not matter: both files
+  are lists of records. A watched file holding a control
+  character other than tab and LF, or an invisible format character (bidi
+  overrides, zero-width), is refused: exit status 3.
+- rust-toolchain (the legacy file): its lines, as for the inventory, so
+  changing the toolchain needs a sign-off.
+- governance/unsafe-allowlist.toml, rust-toolchain.toml and
+  .cargo/config.toml: their meaning, not their text. Each file is parsed and
+  flattened to `key.path = JSON` lines, arrays of tables keyed by name
+  (`crate[NAME].scope = "..."`), so moving a value from one table to another
+  is a different change even when the text lines are the same. Keys and
+  names other than plain [A-Za-z0-9_-] words are written as JSON strings and
+  values as ASCII-only JSON, so two different files never flatten to the
+  same lines. A file that Python's TOML 1.0 parser cannot read is refused
+  (exit status 3): its change could not be shown for what it means.
+
+`digest` prints the SHA-256 of the entries (each followed by a newline);
+`digest-file` the SHA-256 of a file's bytes.
+`covers` prints how many entries of the file NEEDED (one per line) the
+SIGNED files do not cover, counting repeats: an entry needed N times is
+covered when one SIGNED file holds it at least N times.
+`sanitize` copies standard input to standard output with every character
+outside printable ASCII, except tab and LF, shown as <U+XXXX> (and bytes
+that are not UTF-8 as <0xNN>), so text from a pull request cannot redraw
+the terminal, hide what it says (invisible or blank letters, bidi
+overrides) or look like other text (homoglyphs).
+`extract` writes the regular files of TREE under the empty directory DIR
+from git objects: no .gitattributes (export-ignore, filters, eol) applies,
+and symbolic links and submodules are left out, so the unsafe audit sees
+exactly the committed bytes and nothing outside DIR. Because a checkout
+(CI, a clone, a release build) does apply .gitattributes, a TREE whose
+.gitattributes could make the checked-out bytes differ from the committed
+ones (text, eol, crlf, working-tree-encoding, filter, ident, merge drivers,
+macro attributes) is refused with exit status 3: the compiler would read
+other code than the audit.
+A maintainer signs entries (tools/ci/unsafe-signoff.sh); the unsafe-review
+gate counts a sign-off when every entry of the current change is among the
+entries that person has signed. Files are read from git objects, so the
+result depends neither on the working tree, the current directory nor any
+git configuration.
+"""
+
+from __future__ import annotations
+
+import collections
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import tomllib
+import unicodedata
+
+INVENTORY = "unsafe-inventory.txt"
+ALLOWLIST = "governance/unsafe-allowlist.toml"
+SIGNERS = "governance/allowed_signers"
+# The toolchain decides what syntax compiles: a nightly allows features
+# whose syntax the audit's parser keeps unread, so a change to it is
+# reviewed like a change to unsafe code. rustup reads either file name.
+TOOLCHAINS = ("rust-toolchain.toml", "rust-toolchain")
+# Build configuration: aliases (the documented `cargo kernel`) and codegen
+# flags. The audit only allows this one cargo config file.
+CARGO_CONFIG = ".cargo/config.toml"
+WATCHED = (INVENTORY, ALLOWLIST, SIGNERS, CARGO_CONFIG) + TOOLCHAINS
+# Watched files compared by meaning.
+TOML_FILES = (ALLOWLIST, CARGO_CONFIG, "rust-toolchain.toml")
+
+# Git without any user or system configuration.
+GIT_ENV = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
+               LC_ALL="C")
+GIT_ENV.pop("GIT_CONFIG_PARAMETERS", None)
+GIT_ENV.pop("GIT_CONFIG_COUNT", None)
+
+
+def blob(rev: str, path: str) -> bytes | None:
+    """The file at REV:PATH, or None when REV has no such file."""
+    spec = f"{rev}:{path}"
+    exists = subprocess.run(["git", "cat-file", "-e", spec], env=GIT_ENV,
+                            capture_output=True)
+    if exists.returncode != 0:
+        # Distinguish "no such file" from "no such revision".
+        rev_ok = subprocess.run(["git", "rev-parse", "--verify", "--quiet",
+                                 f"{rev}^{{tree}}"], env=GIT_ENV, capture_output=True)
+        if rev_ok.returncode != 0:
+            raise SystemExit(f"unsafe-review-change: no revision {rev}")
+        return None
+    out = subprocess.run(["git", "cat-file", "blob", spec], env=GIT_ENV,
+                         capture_output=True, check=True)
+    return out.stdout
+
+
+class Refused(Exception):
+    """A watched file the change cannot be shown faithfully for."""
+
+
+def text(data: bytes) -> str:
+    return data.decode("utf-8", errors="surrogateescape")
+
+
+# Letters and marks that draw nothing: Hangul fillers, combining grapheme
+# joiner, Khmer inherent vowels, Mongolian and other variation selectors,
+# the braille blank.
+BLANK = {0x115F, 0x1160, 0x3164, 0xFFA0, 0x034F, 0x17B4, 0x17B5, 0x2800}
+BLANK_RANGES = ((0x180B, 0x180F), (0xFE00, 0xFE0F), (0xE0100, 0xE01EF))
+
+
+def hidden_char(line: str) -> str | None:
+    """The first control, invisible or blank character in LINE, if any."""
+    for ch in line:
+        if ch == "\t":
+            continue
+        cp = ord(ch)
+        cat = unicodedata.category(ch)
+        if (cat in ("Cc", "Cf", "Zl", "Zp") or ch == "\ufeff" or cp in BLANK
+                or any(lo <= cp <= hi for lo, hi in BLANK_RANGES)):
+            return f"U+{cp:04X}"
+    return None
+
+
+def record_lines(path: str, data: bytes | None) -> list[str]:
+    if data is None:
+        return []
+    out = []
+    for n, line in enumerate(text(data).split("\n"), 1):
+        line = line.removesuffix("\r")
+        bad = hidden_char(line)
+        if bad:
+            raise Refused(f"{path}:{n}: character {bad} is not allowed in a watched file")
+        line = line.strip(" \t")
+        if not line or line.startswith("#"):
+            continue
+        if path == SIGNERS:
+            line = re.sub(r"[ \t]+", " ", line)
+        out.append(line)
+    return out
+
+
+BARE = re.compile(r"[A-Za-z0-9_-]+")
+
+
+def segment(key: str) -> str:
+    """KEY as written in a flattened path: bare if it is a plain word."""
+    return key if BARE.fullmatch(key) else json.dumps(key, ensure_ascii=True)
+
+
+def tagged(value):
+    """TOML dates and times, kept apart from strings that read the same."""
+    return {"$toml": type(value).__name__, "value": value.isoformat()}
+
+
+def flatten(value, prefix: str, out: list[str]) -> None:
+    if isinstance(value, dict):
+        if not value and prefix:
+            out.append(f"{prefix} = {{}}")
+        for key in sorted(value):
+            flatten(value[key], f"{prefix}.{segment(key)}" if prefix else segment(key), out)
+    elif (isinstance(value, list) and value
+          and all(isinstance(v, dict) for v in value)):
+        names = [v.get("name") for v in value]
+        keyed = all(isinstance(n, str) for n in names) and len(set(names)) == len(names)
+        for i, item in enumerate(value):
+            label = segment(names[i]) if keyed else f"#{i}"
+            flatten(item, f"{prefix}[{label}]", out)
+    else:
+        dumped = json.dumps(value, sort_keys=True, ensure_ascii=True,
+                            separators=(",", ":"), default=tagged)
+        out.append(f"{prefix} = {dumped}")
+
+
+def toml_lines(path: str, data: bytes | None) -> list[str]:
+    if data is None:
+        return []
+    for n, line in enumerate(text(data).split("\n"), 1):
+        bad = hidden_char(line.removesuffix("\r"))
+        if bad:
+            raise Refused(f"{path}:{n}: character {bad} is not allowed in a watched file")
+    try:
+        table = tomllib.loads(data.decode("utf-8"))
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
+        # The audit's parser may accept what this one does not (TOML 1.1):
+        # an opaque hash would be signed without anyone seeing its meaning.
+        raise Refused(f"{path} is not TOML 1.0 that Python's tomllib reads ({e}); "
+                      "write it in TOML 1.0") from None
+    out: list[str] = []
+    flatten(table, "", out)
+    return out
+
+
+def numbered(lines: list[str]) -> list[str]:
+    """The K-th copy of a line (K >= 2) as `LINE<TAB>#K`, so a second copy
+    of a signed site is a new entry that no earlier sign-off holds."""
+    seen: collections.Counter[str] = collections.Counter()
+    out = []
+    for line in lines:
+        seen[line] += 1
+        out.append(line if seen[line] == 1 else f"{line}\t#{seen[line]}")
+    return out
+
+
+def lines_of(path: str, data: bytes | None) -> list[str]:
+    if path in TOML_FILES:
+        return toml_lines(path, data)
+    return numbered(record_lines(path, data))
+
+
+def entries(base: str, merged: str) -> list[str]:
+    result = []
+    for path in WATCHED:
+        before = collections.Counter(lines_of(path, blob(base, path)))
+        after = collections.Counter(lines_of(path, blob(merged, path)))
+        for line in sorted((before - after).elements()):
+            result.append(f"-\t{path}\t{line}")
+        for line in sorted((after - before).elements()):
+            result.append(f"+\t{path}\t{line}")
+    return sorted(result)
+
+
+def digest(lines: list[str]) -> str:
+    return hashlib.sha256("".join(f"{e}\n" for e in lines).encode(
+        "utf-8", errors="surrogateescape")).hexdigest()
+
+
+# .gitattributes settings that cannot change what a checkout writes or a
+# merge produces: diff drivers (the scripts here pass --no-ext-diff and
+# --no-textconv), export-ignore, linguist hints, whitespace, delta, and
+# turning text conversion off.
+ATTR_OK = re.compile(r"(-|!)?(diff|export-ignore|whitespace|delta|linguist-[A-Za-z0-9-]+)(=\S*)?"
+                     r"|-text|!text|-merge|binary")
+
+
+def attributes_problem(path: str, data: bytes) -> str | None:
+    for n, line in enumerate(text(data).split("\n"), 1):
+        line = line.strip(" \t\r")
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("[attr]"):
+            return f"{path}:{n}: macro attribute definitions are not allowed"
+        if line.startswith('"'):
+            return f"{path}:{n}: quoted patterns are not allowed"
+        for attr in line.split()[1:]:
+            if not ATTR_OK.fullmatch(attr):
+                return (f"{path}:{n}: attribute {attr!r} can change what a checkout or a "
+                        "merge writes, so the audit would not see the code that is built")
+    return None
+
+
+def extract(tree: str, dest: str) -> int:
+    if not os.path.isdir(dest) or os.listdir(dest):
+        print(f"unsafe-review-change: {dest} must be an empty directory", file=sys.stderr)
+        return 2
+    listing = subprocess.run(["git", "ls-tree", "-r", "-z", "--full-tree", tree],
+                             env=GIT_ENV, capture_output=True, check=True).stdout
+    files = []
+    for record in listing.split(b"\0"):
+        if not record:
+            continue
+        meta, path = record.split(b"\t", 1)
+        mode, kind, oid = meta.split(b" ")
+        if kind != b"blob" or mode == b"120000":
+            continue  # symbolic links and submodules
+        if not mode.startswith(b"100"):
+            print(f"unsafe-review-change: {os.fsdecode(path)!r} has file mode "
+                  f"{mode.decode()}", file=sys.stderr)
+            return 3
+        # Git checks out any 100xxx blob (100664 from old trees too) as a
+        # regular file, so the audit must see it as one.
+        files.append((path, oid.decode(), int(mode, 8) & 0o111 != 0))
+    for path, oid, _ in files:
+        if path == b".gitattributes" or path.endswith(b"/.gitattributes"):
+            data = subprocess.run(["git", "cat-file", "blob", oid], env=GIT_ENV,
+                                  capture_output=True, check=True).stdout
+            problem = attributes_problem(os.fsdecode(path), data)
+            if problem:
+                print(f"unsafe-review-change: {problem}", file=sys.stderr)
+                return 3
+    batch = subprocess.Popen(["git", "cat-file", "--batch"], env=GIT_ENV,
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    root = os.path.realpath(dest)
+    for path, oid, executable in files:
+        target = os.path.realpath(os.path.join(root, os.fsdecode(path)))
+        if not target.startswith(root + os.sep):
+            raise SystemExit(f"unsafe-review-change: path escapes {dest}: {path!r}")
+        batch.stdin.write(f"{oid}\n".encode())
+        batch.stdin.flush()
+        header = batch.stdout.readline().split()
+        size = int(header[2])
+        data = batch.stdout.read(size)
+        batch.stdout.read(1)
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        with open(target, "wb") as f:
+            f.write(data)
+        os.chmod(target, 0o755 if executable else 0o644)
+    batch.stdin.close()
+    return 0 if batch.wait() == 0 else 2
+
+
+def sanitize() -> int:
+    data = text(sys.stdin.buffer.read())
+    out = []
+    for ch in data:
+        if ch == "\n" or ch == "\t":
+            out.append(ch)
+        elif "\udc80" <= ch <= "\udcff":  # a byte that is not UTF-8
+            out.append(f"<0x{ord(ch) - 0xDC00:02X}>")
+        elif not (" " <= ch <= "~"):
+            out.append(f"<U+{ord(ch):04X}>")
+        else:
+            out.append(ch)
+    sys.stdout.buffer.write("".join(out).encode("utf-8"))
+    return 0
+
+
+def read_entries(path: str) -> list[str]:
+    with open(path, "rb") as f:
+        return [e for e in text(f.read()).split("\n") if e]
+
+
+def covers(needed_path: str, signed_paths: list[str]) -> int:
+    needed = collections.Counter(read_entries(needed_path))
+    signed = [collections.Counter(read_entries(p)) for p in signed_paths]
+    missing = 0
+    for entry, n in needed.items():
+        best = max((c[entry] for c in signed), default=0)
+        missing += max(0, n - best)
+    print(missing)
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) == 4 and argv[1] == "extract":
+        return extract(argv[2], argv[3])
+    if len(argv) == 3 and argv[1] == "digest-file":
+        with open(argv[2], "rb") as f:
+            print(hashlib.sha256(f.read()).hexdigest())
+        return 0
+    if len(argv) == 2 and argv[1] == "sanitize":
+        return sanitize()
+    if len(argv) >= 3 and argv[1] == "covers":
+        return covers(argv[2], argv[3:])
+    if len(argv) not in (3, 4) or (len(argv) == 4 and argv[3] not in ("entries", "digest")):
+        print(__doc__.split("\n\n")[1], file=sys.stderr)
+        return 2
+    try:
+        lines = entries(argv[1], argv[2])
+    except Refused as e:
+        print(f"unsafe-review-change: {e}", file=sys.stderr)
+        return 3
+    if len(argv) == 4 and argv[3] == "digest":
+        print(digest(lines))
+    else:
+        sys.stdout.write("".join(f"{e}\n" for e in lines))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

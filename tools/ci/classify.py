@@ -112,6 +112,7 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("docs/porting/*", ("fixtures",)),
     ("unsafe-inventory.txt", ("unsafe",)),
     ("governance/unsafe-allowlist.toml", ("unsafe",)),
+    ("governance/allowed_signers", ("unsafe",)),
     ("compliance/*", ("deps",)),
     # Documentation and project governance: the always-running governance
     # workflow checks these; no lane needed.

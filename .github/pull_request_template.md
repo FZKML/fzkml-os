@@ -18,7 +18,7 @@ never a hardware result. -->
 ## Review
 
 - [ ] Required review named in the issue:
-- [ ] Unsafe code added or changed? Then the `unsafe-review` label and a second reviewer.
+- [ ] Unsafe code added or changed? Then the `unsafe-review` label and an approval or a maintainer's signed sign-off.
 - [ ] New or changed dependency? Then the dependency ledger is updated.
 
 ## Provenance and licensing
