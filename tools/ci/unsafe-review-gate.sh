@@ -304,7 +304,7 @@ if git show "$base:$signers_path" >"$tmp/allowed_signers" 2>/dev/null &&
   done < <(git for-each-ref --format='%(refname)' refs/unsafe-review/tags/)
   total="$(wc -l <"$tmp/entries")"
   # A tag counts only whole: every entry of it this change makes, or that
-  # already holds on the base (see unsafe-review-change.py covers).
+  # holds in the merge result (see unsafe-review-change.py covers).
   python3 -I "$change" state "$base" >"$tmp/state" || undecided "cannot read the base's watched lines"
   for d in "$tmp"/signed/*; do
     [[ -d "$d" ]] || continue

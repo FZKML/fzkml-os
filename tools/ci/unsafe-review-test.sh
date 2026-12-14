@@ -888,6 +888,21 @@ for attrs in '' '# * -text' '*.rs -text'; do
   publish '[]' >/dev/null
   run_gate "a root .gitattributes '$attrs' without '* -text' is refused" 1 "the root .gitattributes has no line '* -text'"
 done
+# Git stops at a NUL and skips a line of 2048 bytes or more: '* -text'
+# behind either would be read here but not by git.
+ascii="a byte outside printable ASCII"
+long="a line of 1024 bytes or more"
+while IFS='|' read -r attrs why; do
+  # shellcheck disable=SC2059 # the cases are printf formats: their escapes make the bytes
+  git checkout -q -B attrs main && printf "$attrs\n" >.gitattributes && git add .gitattributes &&
+    git commit -q -m "attrs hidden"
+  publish '[]' >/dev/null
+  run_gate "a .gitattributes git would read otherwise is refused (${attrs:0:12})" 1 "$why"
+done <<EOF_ATTRS
+# c\0\n* -text|$ascii
+\357\273\277* -text|$ascii
+* -text\n*.bin -diff$(printf '%*s' 2100 '')|$long
+EOF_ATTRS
 git checkout -q -B attrs main && git rm -q .gitattributes && git commit -q -m no-attrs
 publish '[]' >/dev/null
 run_gate "no root .gitattributes is refused" 1 "the root .gitattributes has no line '* -text'"
@@ -1220,6 +1235,17 @@ if command -v ssh-keygen >/dev/null; then
   run_gate "sign-off: a signed replacement passes" 0 "| Signed sign-off | signed by @author |"
   commit unsafe-inventory.txt "$(printf 'old line\nnew line')" keep-old && publish >/dev/null
   run_gate "sign-off: a replacement's tag does not cover keeping the old line" 1 "@author covers 0 of 1 entries"
+  # Holding is judged on the merge result. T1 = {+init, +poke} (signed
+  # before init reached main) and T2 = {-init}: one PR that drops init and
+  # adds poke would use T1 in part, poke without the init it relies on.
+  base_with_signers
+  git checkout -q -B t1 main && commit unsafe-inventory.txt "$(printf 'init line\npoke line')" t1
+  entries_of origin/main >"$work/e" && sign maint "$work/e" >/dev/null
+  git checkout -q main && commit unsafe-inventory.txt "init line" init && git push -q origin HEAD:main
+  git checkout -q -B t2 main && commit unsafe-inventory.txt "other line" t2
+  entries_of origin/main | grep -F 'init line' >"$work/e" && sign maint "$work/e" >/dev/null
+  git checkout -q -B pr main && commit unsafe-inventory.txt "poke line" drop-init-add-poke && publish >/dev/null
+  run_gate "sign-off: a tag whose '+' line the same PR removes does not count" 1 "@author covers 1 of 2 entries"
 
   base_with_signers
   signoff other >/dev/null
