@@ -606,6 +606,17 @@ such a checkout, so the bytes compiled there would not be the ones signed.
 | Review gate (`tools/ci/unsafe-review-gate.sh`) | `unsafe-review` (trusted; `unsafe-review (advisory)` reports only) | the base's audit fails on the merge result, the merge result holds a symbolic link or submodule, a `.gitattributes` line or file mode that changes a checkout (or no root `* -text`), a name a case-insensitive checkout reads as another file, committed build output or a linkable object, a watched file holds a hidden character or is TOML that Python cannot read, or merging would change the inventory, allow-list, signing keys, toolchain files, cargo config, the check's own files or the packages the audit is built from and the PR lacks the label or enough signed sign-offs (or, with `count_reviews = true`, eligible approvals of its head commit) |
 | Review gate tests (`tools/ci/unsafe-review-test.sh`) | `audit` | the gate miscounts reviews (stale, dismissed, self, bot, app, deleted, non-collaborator, unlisted, beyond page 1, exactly 5,000 vs. more), misreads a criss-cross history, rename, deletion, conflict, stacked or retargeted PR, moved base or changed gate, decides on malformed data, an unusable base policy or an API error, counts a review under `count_reviews = false`, lets audit output or a file name into the summary, counts a tag whose body is not its digest's or holds free text, or a workflow loses its trusted/advisory shape; the sign-off script signs an inventory that does not match the code, leaves out an added site or a file it includes, compares or signs a stacked PR against its parent branch instead of `main`, leaves a local or remote ref that blocks the tag's name, takes an error for a base branch, or shows non-ASCII unescaped |
 
+**Current mode of the review gate.** The `unsafe-review (advisory)` check
+**reports** an unmet review in the job summary and as a warning, but does not
+fail, while the project has a single maintainer: no reviewer other than the
+author exists, and GitHub does not let an author approve their own PR. It
+starts failing when a maintainer sets the repository variable
+`UNSAFE_REVIEW_ENFORCE` to `true` (the same switch as `DCO_ENFORCE` in
+CONTRIBUTING.md). A gate error (exit 2, no decision) still fails in either
+mode. The trusted `unsafe-review` check is not affected: it runs from `main`
+and is met by a signed sign-off (see "Signed sign-off (one maintainer)"
+above), once a maintainer key is in `governance/allowed_signers`.
+
 The negative cases run on every push and PR. Each CI log therefore shows the
 policy rejecting, among others, an unsafe block in a non-listed crate and an
 unsafe block without a `SAFETY:` comment in a listed crate.
