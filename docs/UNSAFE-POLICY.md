@@ -158,6 +158,15 @@ until they expand.
 | Clippy with `-D warnings` | `os-build` | an unsafe block lacks `SAFETY:`, or an unsafe fn lacks `# Safety` |
 | Review gate (`tools/ci/unsafe-review-gate.sh`) | `unsafe-review` | the inventory or allow-list changed without the label and enough approvals of the head commit from non-authors |
 
+**Current mode of the review gate.** The `unsafe-review` check **reports** an
+unmet review in the job summary and as a warning, but does not fail, while the
+project has a single maintainer: no reviewer other than the author exists, and
+GitHub does not let an author approve their own PR. It starts failing when a
+maintainer sets the repository variable `UNSAFE_REVIEW_ENFORCE` to `true` (the
+same switch as `DCO_ENFORCE` in CONTRIBUTING.md). In this version of the gate
+an error (an API or git failure) also exits 1, so it is reported the same way;
+re-run the job to see whether the cause persists.
+
 The negative cases run on every push and PR. Each CI log therefore shows the
 policy rejecting, among others, an unsafe block in a non-listed crate and an
 unsafe block without a `SAFETY:` comment in a listed crate.
