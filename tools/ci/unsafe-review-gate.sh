@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # KOS-008: when merging a pull request would change unsafe code, the unsafe
-# allow-list, the list of sign-off keys, the toolchain or the cargo config,
-# require the `unsafe-review` label and enough approvals: reviews of the PR
-# head from eligible reviewers other
-# than the author, or a maintainer's SSH-signed sign-off covering the PR's
-# unsafe change (docs/UNSAFE-POLICY.md). Run by the trusted workflow
+# allow-list, the list of sign-off keys, the toolchain, the cargo config, or
+# this check's own files and the packages the audit is built from, require
+# the `unsafe-review` label and enough approvals: maintainers' SSH-signed
+# sign-offs covering the PR's unsafe change, plus, only when the base policy
+# has count_reviews = true, reviews of the PR head from eligible reviewers
+# other than the author (docs/UNSAFE-POLICY.md). Run by the trusted workflow
 # .github/workflows/unsafe-review.yml (pull_request_target: the workflow, this
 # script and the unsafe audit come from the base branch) and by the advisory
 # workflow unsafe-review-advisory.yml. Tested offline by unsafe-review-test.sh.
