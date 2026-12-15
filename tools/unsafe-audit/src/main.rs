@@ -319,7 +319,12 @@ fn scan_all(packages: &[Package]) -> Result<(Vec<Site>, Vec<String>)> {
     let mut problems = Vec::new();
     for p in packages {
         let (files, links) = rust_files(&p.dir, &dirs)?;
-        problems.extend(links.into_iter().map(|l| {
+        // A root package's walk starts at the root: its `target` link is a
+        // local build directory, as `links_outside_packages` treats it.
+        let links = links
+            .into_iter()
+            .filter(|l| package_link_refused(&p.dir, l));
+        problems.extend(links.map(|l| {
             format!("{l}: symbolic link in a package; the scan does not follow links, so commit the file itself")
         }));
         if !plain_path(&p.dir) {
@@ -470,11 +475,45 @@ fn stray_rust_files(packages: &[Package]) -> Result<Vec<String>> {
         .collect())
 }
 
-/// Symbolic links outside every package (those inside are reported by
-/// `scan_all`). Cargo and rustup follow them: a `.cargo` or toolchain link
-/// at the root makes them read a file under another name, which the checks
-/// here, that look for those names, never open. Only a root `target` link
-/// (a local build directory) is left alone.
+/// Names cargo or rustup open by path when run at the workspace root,
+/// compared in lower case (a case-insensitive checkout reads them so).
+const BUILD_NAMES: &[&str] = &[
+    ".cargo",
+    "cargo.toml",
+    "cargo.lock",
+    "config",
+    "config.toml",
+    "rust-toolchain",
+    "rust-toolchain.toml",
+    ".gitattributes",
+    "build.rs",
+];
+
+/// Whether a symbolic link at LINK (root-relative, outside every package)
+/// is one cargo or rustup go through: a path part they open by name (a
+/// `.cargo` link makes cargo read a config the cargo-config check never
+/// opens), or a package directory or one of its parents. Other links, such
+/// as a local `.venv` or a root `target` build directory, are never read by
+/// the build; the trusted gate refuses every committed link anyway.
+fn link_is_read_by_the_build(link: &str, package_dirs: &[&str]) -> bool {
+    if link == "target" {
+        return false;
+    }
+    link.split('/')
+        .any(|p| BUILD_NAMES.contains(&p.to_ascii_lowercase().as_str()))
+        || package_dirs
+            .iter()
+            .any(|d| *d == link || d.strip_prefix(link).is_some_and(|r| r.starts_with('/')))
+}
+
+/// Whether a link a package's walk found is refused: all are, but for a
+/// root package's `target` (the local build directory).
+fn package_link_refused(package_dir: &str, link: &str) -> bool {
+    !(package_dir.is_empty() && link == "target")
+}
+
+/// Symbolic links outside every package that the build goes through (those
+/// inside a package are reported by `scan_all`).
 fn links_outside_packages(packages: &[Package]) -> Result<Vec<String>> {
     if packages.iter().any(|p| p.dir.is_empty()) {
         return Ok(Vec::new());
@@ -483,10 +522,10 @@ fn links_outside_packages(packages: &[Package]) -> Result<Vec<String>> {
     let (_, links) = rust_files("", &dirs)?;
     Ok(links
         .into_iter()
-        .filter(|l| l != "target")
+        .filter(|l| link_is_read_by_the_build(l, &dirs))
         .map(|l| {
             format!(
-                "'{}': symbolic link in the workspace; cargo follows it to files the audit does not check, so commit the file itself",
+                "'{}': symbolic link where cargo or rustup read the workspace; they follow it to files the audit does not check, so replace it with the files themselves",
                 l.escape_debug()
             )
         })
@@ -1113,6 +1152,35 @@ mod tests {
 
     fn config(text: &str) -> Vec<String> {
         cargo_config_problems("c.toml", &text.parse::<Table>().unwrap())
+    }
+
+    #[test]
+    fn only_links_the_build_reads_are_refused_outside_packages() {
+        let dirs = ["kernel", "tools/qemu"];
+        for l in [
+            ".cargo",
+            "sub/.Cargo",
+            "rust-toolchain.toml",
+            "Cargo.lock",
+            "kernel",
+            "tools",
+        ] {
+            assert!(link_is_read_by_the_build(l, &dirs), "{l}");
+        }
+        for l in [
+            "target",
+            ".venv/bin/python",
+            ".venv/lib64",
+            "result",
+            "tool",
+            "kernelx",
+        ] {
+            assert!(!link_is_read_by_the_build(l, &dirs), "{l}");
+        }
+        assert!(!package_link_refused("", "target"));
+        assert!(package_link_refused("", "src/target"));
+        assert!(package_link_refused("kernel", "kernel/target"));
+        assert!(package_link_refused("", ".venv/bin/python"));
     }
 
     #[test]
