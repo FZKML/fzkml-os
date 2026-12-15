@@ -475,39 +475,40 @@ fn stray_rust_files(packages: &[Package]) -> Result<Vec<String>> {
         .collect())
 }
 
-/// Names cargo or rustup open by path when run at the workspace root,
-/// compared in lower case (a case-insensitive checkout reads them so).
-const BUILD_NAMES: &[&str] = &[
-    ".cargo",
+/// Root files cargo or rustup open by name when run at the workspace root,
+/// compared in lower case (a case-insensitive checkout reads them so). A
+/// cargo config is only read inside a `.cargo` directory, matched apart.
+const ROOT_BUILD_FILES: &[&str] = &[
     "cargo.toml",
     "cargo.lock",
-    "config",
-    "config.toml",
     "rust-toolchain",
     "rust-toolchain.toml",
-    ".gitattributes",
-    "build.rs",
 ];
 
 /// Whether a symbolic link at LINK (root-relative, outside every package)
-/// is one cargo or rustup go through: a path part they open by name (a
-/// `.cargo` link makes cargo read a config the cargo-config check never
-/// opens), or a package directory or one of its parents. Other links, such
-/// as a local `.venv` or a root `target` build directory, are never read by
-/// the build; the trusted gate refuses every committed link anyway.
+/// is one cargo or rustup go through: a `.cargo` directory anywhere in its
+/// path (a `.cargo` link makes cargo read a config the cargo-config check
+/// never opens), a root manifest, lock or toolchain file, or a package
+/// directory or one of its parents. Other links, such as a local `.venv`,
+/// a pnpm `node_modules/config` or a root `target` build directory, are
+/// never read by the build; the trusted gate refuses every committed link
+/// anyway.
 fn link_is_read_by_the_build(link: &str, package_dirs: &[&str]) -> bool {
     if link == "target" {
         return false;
     }
-    link.split('/')
-        .any(|p| BUILD_NAMES.contains(&p.to_ascii_lowercase().as_str()))
+    let lower = link.to_ascii_lowercase();
+    lower.split('/').any(|p| p == ".cargo")
+        || ROOT_BUILD_FILES.contains(&lower.as_str())
         || package_dirs
             .iter()
             .any(|d| *d == link || d.strip_prefix(link).is_some_and(|r| r.starts_with('/')))
 }
 
 /// Whether a link a package's walk found is refused: all are, but for a
-/// root package's `target` (the local build directory).
+/// root package's `target` (the local build directory). A root package's
+/// walk covers the whole tree, so in such a workspace every other link,
+/// local ones such as a `.venv` included, is refused.
 fn package_link_refused(package_dir: &str, link: &str) -> bool {
     !(package_dir.is_empty() && link == "target")
 }
@@ -1160,8 +1161,10 @@ mod tests {
         for l in [
             ".cargo",
             "sub/.Cargo",
-            "rust-toolchain.toml",
+            "Cargo.toml",
             "Cargo.lock",
+            "rust-toolchain",
+            "RUST-TOOLCHAIN.toml",
             "kernel",
             "tools",
         ] {
@@ -1174,6 +1177,12 @@ mod tests {
             "result",
             "tool",
             "kernelx",
+            "node_modules/config",
+            "deploy/config/dev.env",
+            "docs/config.toml",
+            "docs/build.rs",
+            "docs/Cargo.toml",
+            "docs/.gitattributes",
         ] {
             assert!(!link_is_read_by_the_build(l, &dirs), "{l}");
         }
