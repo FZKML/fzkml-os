@@ -81,8 +81,11 @@ exactly the committed bytes and nothing outside DIR. Because a checkout
 (CI, a clone, a release build) does apply .gitattributes, a TREE whose
 .gitattributes could make the checked-out bytes differ from the committed
 ones (text, eol, crlf, working-tree-encoding, filter, ident, merge drivers,
-macro attributes) is refused with exit status 3: the compiler would read
-other code than the audit.
+macro attributes), or without a root '* -text' line, is refused with exit
+status 3: the compiler would read other code than the audit. So is a file
+mode other than a regular file's, committed build output or a linkable
+object, a cargo config other than the root .cargo/config.toml, and a name
+a checkout on another system can read as another file.
 A maintainer signs entries (tools/ci/unsafe-signoff.sh); the unsafe-review
 gate counts a sign-off when every entry of the current change is among the
 entries that person has signed. Files are read from git objects, so the
