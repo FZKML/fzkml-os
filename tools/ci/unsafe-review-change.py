@@ -23,7 +23,9 @@ for the watched files:
   in allowed_signers folded. Order and position do not matter: both files
   are lists of records. In these files, and in the other line- or
   TOML-compared files below, a control character other than tab (a CR
-  at the end of a line, before LF or at the end of the file, is dropped) or an invisible format character
+  before LF is dropped, and in a line-compared file also one at the end of
+  the file; a TOML-compared file must be TOML 1.0, where a CR may only
+  come before LF) or an invisible format character
   (bidi overrides, zero-width) is refused: exit status 3. The root
   Cargo.toml and Cargo.lock are entered as ASCII-escaped JSON instead.
 - rust-toolchain (the legacy file): its lines, as for the inventory, so
