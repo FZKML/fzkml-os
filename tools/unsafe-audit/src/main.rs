@@ -1080,12 +1080,20 @@ fn print_diff(old: &str, new: &str) {
 mod tests {
     use super::*;
 
+    /// Tests run as threads of one process, which share one working
+    /// directory: a test that changes it, or walks ".", holds this lock.
+    static CWD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    fn cwd_lock() -> std::sync::MutexGuard<'static, ()> {
+        CWD.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn config(text: &str) -> Vec<String> {
         cargo_config_problems("c.toml", &text.parse::<Table>().unwrap())
     }
 
     #[test]
     fn root_patch_and_replace_are_refused() {
+        let _cwd = cwd_lock();
         for key in ["patch", "replace"] {
             let root: Table =
                 format!("[workspace]\nmembers = []\n[{key}.crates-io]\nx = {{ path = \"v\" }}\n")
@@ -1172,6 +1180,7 @@ mod tests {
 
     #[test]
     fn rust_files_reports_links_and_keeps_nested_target_dirs() {
+        let _cwd = cwd_lock();
         let base = std::env::temp_dir().join(format!("audit-walk-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(base.join("pkg/src/target")).unwrap();
