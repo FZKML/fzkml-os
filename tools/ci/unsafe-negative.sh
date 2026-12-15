@@ -325,6 +325,15 @@ fresh
 printf '[alias]\nk = "build"\n' >"$work/tree/.cargo/config"
 expect_failure "legacy-cargo-config-at-the-root" ".cargo/config: only .cargo/config.toml at the workspace root is allowed" audit
 
+# A root .cargo that is a link: cargo reads the config it points to, under
+# a name the audit's cargo-config check never looks for.
+fresh
+mkdir -p "$work/tree/docs/cfg"
+cp "$work/tree/.cargo/config.toml" "$work/tree/docs/cfg/config.toml"
+printf '[build]\nrustflags = ["--cfg", "evil"]\n' >>"$work/tree/docs/cfg/config.toml"
+rm -rf "$work/tree/.cargo" && ln -s docs/cfg "$work/tree/.cargo"
+expect_failure "cargo-config-directory-is-a-link" "'.cargo': symbolic link in the workspace" audit
+
 fresh
 printf '\nmod generated;\n' >>"$work/tree/kernel/src/main.rs"
 expect_failure "module-written-at-build-time" "which is not a committed file of the package" audit

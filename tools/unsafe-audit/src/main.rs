@@ -470,6 +470,29 @@ fn stray_rust_files(packages: &[Package]) -> Result<Vec<String>> {
         .collect())
 }
 
+/// Symbolic links outside every package (those inside are reported by
+/// `scan_all`). Cargo and rustup follow them: a `.cargo` or toolchain link
+/// at the root makes them read a file under another name, which the checks
+/// here, that look for those names, never open. Only a root `target` link
+/// (a local build directory) is left alone.
+fn links_outside_packages(packages: &[Package]) -> Result<Vec<String>> {
+    if packages.iter().any(|p| p.dir.is_empty()) {
+        return Ok(Vec::new());
+    }
+    let dirs: Vec<&str> = packages.iter().map(|p| p.dir.as_str()).collect();
+    let (_, links) = rust_files("", &dirs)?;
+    Ok(links
+        .into_iter()
+        .filter(|l| l != "target")
+        .map(|l| {
+            format!(
+                "'{}': symbolic link in the workspace; cargo follows it to files the audit does not check, so commit the file itself",
+                l.escape_debug()
+            )
+        })
+        .collect())
+}
+
 fn render(sites: &[Site]) -> String {
     let mut s = String::from(INVENTORY_HEADER);
     for site in sites {
@@ -580,6 +603,7 @@ fn check() -> Result<u8> {
     let (sites, unscanned) = scan_all(&packages)?;
     problems.extend(unscanned);
     problems.extend(stray_rust_files(&packages)?);
+    problems.extend(links_outside_packages(&packages)?);
     for s in &sites {
         if scan::FORBIDDEN_KINDS.contains(&s.kind.as_str()) {
             let why = if s.kind == "forbidden:unsafe-in-macro-rules" {

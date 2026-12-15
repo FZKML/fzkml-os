@@ -972,6 +972,9 @@ for cfg in .cargo/config kernel/.cargo/config.toml kernel/.cargo/config; do
     git add -f "$cfg" && git commit -q -m "config $cfg"
   publish '[]' >/dev/null
   run_gate "a cargo config at $cfg is refused" 1 "only .cargo/config.toml at the workspace root is allowed"
+  if grep -qF "a cargo config other than the root .cargo/config.toml" "$work/summary"; then
+    pass "gate: the summary names a cargo config as a cause ($cfg)"
+  else bad "gate: the summary does not name a cargo config as a cause ($cfg)"; fi
 done
 # Names a case-insensitive checkout (macOS, Windows) reads as another file:
 # cargo there builds kernel/cargo.toml as the manifest, or one of two files
