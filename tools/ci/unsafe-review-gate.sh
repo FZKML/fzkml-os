@@ -449,10 +449,17 @@ if [[ "$ok" != true ]]; then
     else
       echo "### Signed sign-offs are off"
       echo
-      echo "\`$signers_path\` on \`$base_name\` lists no key, so only reviews"
-      echo "from people other than @$author count. To sign off as the sole"
-      echo "maintainer, first add your SSH public key to that file"
-      echo "(docs/UNSAFE-POLICY.md, \"Keys\")."
+      if [[ "$count_reviews" == true ]]; then
+        echo "\`$signers_path\` on \`$base_name\` lists no key, so only reviews"
+        echo "from people other than @$author count. To sign off as the sole"
+        echo "maintainer, first add your SSH public key to that file"
+        echo "(docs/UNSAFE-POLICY.md, \"Keys\")."
+      else
+        echo "\`$signers_path\` on \`$base_name\` lists no key, and reviews do"
+        echo "not count under this policy (\`count_reviews = false\`), so no change"
+        echo "to unsafe code can pass until the owner lands a key in that file"
+        echo "(docs/UNSAFE-POLICY.md, \"Bootstrap\" and \"Keys\")."
+      fi
     fi
     echo
     echo "Entries of this change (\`$digest\`):"
