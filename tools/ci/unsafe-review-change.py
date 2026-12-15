@@ -23,7 +23,7 @@ for the watched files:
   in allowed_signers folded. Order and position do not matter: both files
   are lists of records. In these files, and in the other line- or
   TOML-compared files below, a control character other than tab (a CR
-  right before a line break is dropped) or an invisible format character
+  at the end of a line, before LF or at the end of the file, is dropped) or an invisible format character
   (bidi overrides, zero-width) is refused: exit status 3. The root
   Cargo.toml and Cargo.lock are entered as ASCII-escaped JSON instead.
 - rust-toolchain (the legacy file): its lines, as for the inventory, so
@@ -45,7 +45,9 @@ for the watched files:
   code is checked needs a sign-off like one that changes unsafe code; and
   the packages fzkml-unsafe-audit depends on in Cargo.lock, one entry per
   package (`NAME VERSION SOURCE CHECKSUM`), since the audit is built from
-  them. A package of that closure without a source, or with a registry
+  them. Cargo.lock may hold one package of that name, the workspace's own
+  (no source); the audit may not depend on another. A package of that
+  closure without a source, or with a registry
   source and no checksum (a path or workspace crate), is refused: its code
   would not be pinned; a git source must end in the full commit id it
   builds (`#COMMIT`), which pins it. The
@@ -434,7 +436,11 @@ def lock_lines(data: bytes | None) -> list[str]:
         version = version.split(" ")[0]
         return [p for p in by_name.get(name, []) if not version or p.get("version") == version]
 
-    todo = list(by_name.get(AUDIT_PACKAGE, []))
+    roots = by_name.get(AUDIT_PACKAGE, [])
+    if len(roots) > 1 or any("source" in p for p in roots):
+        raise Refused(f"{LOCK} has a package named {AUDIT_PACKAGE} other than the workspace's own: "
+                      "the audit may not depend on a package of its own name")
+    todo = list(roots)
     seen: dict[tuple, dict] = {}
     while todo:
         p = todo.pop()
@@ -442,11 +448,11 @@ def lock_lines(data: bytes | None) -> list[str]:
         if key in seen:
             continue
         source = p.get("source")
-        if p.get("name") != AUDIT_PACKAGE and not (
+        if p not in roots and not (
                 isinstance(source, str) and (p.get("checksum") or source.startswith("git+"))):
             raise Refused(f"{AUDIT_PACKAGE} is built from {json.dumps(p.get('name'), ensure_ascii=True)[:80]}, "
                           f"a path or workspace crate whose code {LOCK} does not pin")
-        if p.get("name") != AUDIT_PACKAGE and source.startswith("git+") and not (
+        if p not in roots and source.startswith("git+") and not (
                 PINNED_GIT.fullmatch(source)):
             raise Refused(f"{AUDIT_PACKAGE} is built from {json.dumps(p.get('name'), ensure_ascii=True)[:80]}, "
                           f"a git package whose commit {LOCK} does not pin")

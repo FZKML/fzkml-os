@@ -293,8 +293,8 @@ fn allowlist() -> Result<(Vec<Allowed>, Vec<String>)> {
         let ok = r.as_array().is_some_and(|a| {
             a.iter().all(|v| {
                 v.as_str().is_some_and(|s| {
-                    !s.is_empty()
-                        && s.len() <= 39
+                    s.len() <= 39
+                        && s.starts_with(|c: char| c.is_ascii_alphanumeric())
                         && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
                 })
             })

@@ -211,7 +211,8 @@ the gate's scripts (`tools/ci/unsafe-review-gate.sh`,
 `unsafe-review-advisory.yml`), the packages `fzkml-unsafe-audit` is
 built from as `Cargo.lock` pins them (name, version, source, checksum: a
 registry package by its checksum, a git package by the full commit id
-its source ends in, `#COMMIT`; one without it is refused),
+its source ends in, `#COMMIT`; one without it is refused, and so is a
+second package named `fzkml-unsafe-audit`),
 and the root `Cargo.toml` by meaning (its `[workspace]` tables, which the
 audit's manifest inherits from, and `[profile]`, `[patch]` and `[replace]`,
 which its build uses), except the lists of member directories. The audit
@@ -297,8 +298,8 @@ such a checkout, so the bytes compiled there would not be the ones signed.
     newlines and other characters outside printable ASCII in item names. A line-compared or
     TOML-compared watched file (the inventory, `allowed_signers`, the
     allow-list, the toolchain files, `.cargo/config.toml`) holding a
-    control character (other than tab; a carriage return before a line
-    feed is dropped) or an invisible format character such as a bidi
+    control character (other than tab; a carriage return at the end of a
+    line, before a line feed or at the end of the file, is dropped) or an invisible format character such as a bidi
     override fails the check: the entries a maintainer reads must be the
     entries that count. The root `Cargo.toml` and the `Cargo.lock`
     packages are entered as ASCII-escaped JSON, and the check's own files
@@ -471,7 +472,8 @@ such a checkout, so the bytes compiled there would not be the ones signed.
   - **The policy and the keys come from the base branch**, so a PR cannot
     lower the count, name its own reviewers, turn reviews back on or add
     its own key. A base policy the gate cannot use (`approvals` below 1 or
-    not a number, `reviewers` not a list of GitHub logins, `count_reviews` not
+    not a number, `reviewers` not a list of login-shaped names (a letter or digit, then
+    up to 38 letters, digits or hyphens), `count_reviews` not
     true or false) makes no decision. A base with no policy file (the PR
     that introduces it) gets the built-in floor: one eligible approval.
   - **One snapshot.** The base tip and the PR head are fetched once; the
