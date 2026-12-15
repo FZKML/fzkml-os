@@ -626,8 +626,8 @@ fn asm_args_bad(args: &TokenStream) -> bool {
     })
 }
 
-/// Whether a source file calls `include_str!`, `include_bytes!` or
-/// `include!` anywhere (strings and comments aside): the audit's own source
+/// Whether a source file names `include`, `include_str` or `include_bytes`
+/// anywhere, called or not (strings and comments aside): the audit's own source
 /// may not, since the file read in would not be one the check watches.
 pub(crate) fn reads_in_files(text: &str) -> Result<bool, String> {
     let tokens: TokenStream = text
@@ -863,8 +863,9 @@ fn macro_hazard(tokens: &TokenStream) -> Option<&'static str> {
 
 /// The `unsafe` keyword, an assembly macro (which needs no `unsafe` in some
 /// positions), an unsafe attribute (edition 2021 spells them without
-/// `unsafe`), or a `macro_rules` (a macro defined inside an invocation gets
-/// no `macro-def` site of its own), anywhere in a macro's tokens.
+/// `unsafe`), or a `macro_rules`, anywhere in a macro's tokens. The
+/// `macro_rules` match only makes such a call a site, so it is never
+/// skipped; `macro_hazard` refuses it (`forbidden:macro-in-macro`).
 fn contains_unsafe(tokens: &TokenStream) -> bool {
     contains_ident(tokens, UNSAFE_CODE) || contains_ident(tokens, &["macro_rules"])
 }

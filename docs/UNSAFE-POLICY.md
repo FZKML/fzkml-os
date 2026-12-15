@@ -115,7 +115,7 @@ digest, so editing the file changes the inventory too.
 | `static-mut` | `static mut` items |
 | `asm`, `global_asm`, `naked_asm` | assembly macros |
 | `unsafe-attr:*` | unsafe attributes, e.g. `#[unsafe(no_mangle)]`; `unsafe-attr:cfg_attr` when one sits inside `cfg_attr`. The digest covers what the attribute makes unsafe: a function's signature, a static's type and value, or the whole item |
-| `unsafe-in-macro` | a macro call whose own tokens hold the `unsafe` keyword, `asm`, `global_asm` or `naked_asm`, an unsafe attribute's name (`no_mangle`, `export_name`, `link_section`, `naked`), or a `macro_rules` (a safe macro defined inside a call gets no `macro-def` line of its own); the digest covers the call's tokens. A `macro_rules!` body with unsafe code is refused, not recorded (see "Code the scan must see") |
+| `unsafe-in-macro` | a macro call whose own tokens hold the `unsafe` keyword, `asm`, `global_asm` or `naked_asm` or an unsafe attribute's name (`no_mangle`, `export_name`, `link_section`, `naked`); the digest covers the call's tokens. A call whose tokens define a macro (`macro_rules`) is refused (`forbidden:macro-in-macro`), as is a `macro_rules!` body with unsafe code (see "Code the scan must see") |
 | `macro-def` | every `macro_rules!` definition, in any crate (item `NAME!`) |
 | `build-script` | every build script (`build.rs`, or the file `[package] build` names), in any crate (item `(build-script)`); its digest covers the whole file, which may not load other files with `mod`, and a crate with one may not have path build-dependencies |
 
@@ -209,7 +209,9 @@ the gate's scripts (`tools/ci/unsafe-review-gate.sh`,
 `unsafe-review-change.py`, `unsafe-review-decide.jq`,
 `unsafe-signoff.sh`), its workflows (`unsafe-review.yml`,
 `unsafe-review-advisory.yml`), the packages `fzkml-unsafe-audit` is
-built from as `Cargo.lock` pins them (name, version, source, checksum),
+built from as `Cargo.lock` pins them (name, version, source, checksum: a
+registry package by its checksum, a git package by the commit in its
+source),
 and the root `Cargo.toml` by meaning (its `[workspace]` tables, which the
 audit's manifest inherits from, and `[profile]`, `[patch]` and `[replace]`,
 which its build uses), except the lists of member directories. The audit
@@ -288,14 +290,21 @@ such a checkout, so the bytes compiled there would not be the ones signed.
     (keys that are not plain words are quoted, values are ASCII-only JSON),
     so moving a value from one crate to another is a different entry and two
     different files never give the same entries (dates are written as
-    tagged JSON, so a table key starting with `$` inside an array is
+    tagged JSON, so a table key starting with `$` inside a value written
+    as JSON, a list that mixes tables with other values or nests lists, is
     refused). In the inventory, comments may only come before the first
     record, and a record has at most five fields; the audit escapes tabs,
-    newlines and other characters outside printable ASCII in item names. A watched file holding a
-    control character (other than tab) or an invisible format character
-    such as a bidi override fails the check: the entries a maintainer reads
-    must be the entries that count. The script reads git objects only, so no
-    git configuration, working directory or hunk layout changes the result.
+    newlines and other characters outside printable ASCII in item names. A line-compared or
+    TOML-compared watched file (the inventory, `allowed_signers`, the
+    allow-list, the toolchain files, `.cargo/config.toml`) holding a
+    control character (other than tab; a carriage return before a line
+    feed is dropped) or an invisible format character such as a bidi
+    override fails the check: the entries a maintainer reads must be the
+    entries that count. The root `Cargo.toml` and the `Cargo.lock`
+    packages are entered as ASCII-escaped JSON, and the check's own files
+    by SHA-256, shown as an escaped diff. The script reads git objects
+    only, without global or system git configuration, so neither those,
+    the working directory nor hunk layout changes the result.
   - **Signing.** From your own checkout, run main's copy of the script,
     never a copy from a PR branch (the gate's summary prints this line):
 
@@ -339,8 +348,9 @@ such a checkout, so the bytes compiled there would not be the ones signed.
     wherever its content appears, and for a stacked PR the parent branch is
     whatever was last pushed to it, so a diff against it could leave out
     code the signature then covers in the PR into `main`, and entries
-    against it could pair a removal there with an addition here. Git runs without your or the PR's
-    configuration and attributes, paths are taken literally, everything but
+    against it could pair a removal there with an addition here. Git runs without your global and
+    system configuration and the PR's attributes (the checkout's own
+    `.git/config` still applies), paths are taken literally, everything but
     printable ASCII is shown as `<U+XXXX>` (a tab as `<TAB>`; so invisible
     or blank letters, bidi overrides and look-alike letters stand out),
     every line is cut to the terminal's width (read from the terminal
@@ -403,11 +413,14 @@ such a checkout, so the bytes compiled there would not be the ones signed.
     crate. An entry
     stays signed for good: removing a site and adding the identical site
     back later needs no new signature, as long as the rest of the tag that
-    signed it still holds on `main` or is part of the same PR.
+    signed it holds in the merge result (what `main` has after this PR) or
+    is part of this PR's change.
   - **Keys.** `governance/allowed_signers` lists
-    `LOGIN namespaces="git" ssh-ed25519 KEY` lines, and only lines of
-    exactly that form (one login in lower case, no other options, no
-    comment), the key written exactly as ssh-keygen writes it (no padded
+    `LOGIN namespaces="git" KEYTYPE KEY` lines (KEYTYPE one of
+    `ssh-ed25519`, `sk-ssh-ed25519@openssh.com`,
+    `ecdsa-sha2-nistp256`/`384`/`521`, `sk-ecdsa-sha2-nistp256@openssh.com`
+    or `ssh-rsa`; fields separated by spaces or tabs), and only lines of
+    that form (one login in lower case, no other options, no comment), the key written exactly as ssh-keygen writes it (no padded
     number, no trailing bytes, canonical base64), each key on one line only (`git verify-tag` names the first
     line holding a key, so a key on two lines would make who signed depend
     on line order): a quoted
@@ -458,7 +471,8 @@ such a checkout, so the bytes compiled there would not be the ones signed.
   - **The policy and the keys come from the base branch**, so a PR cannot
     lower the count, name its own reviewers, turn reviews back on or add
     its own key. A base policy the gate cannot use (`approvals` below 1 or
-    not a number, `reviewers` not a list of logins, `count_reviews` not
+    not a number, `reviewers` not a list of non-empty strings (an entry
+    that is not a login matches no one), `count_reviews` not
     true or false) makes no decision. A base with no policy file (the PR
     that introduces it) gets the built-in floor: one eligible approval.
   - **One snapshot.** The base tip and the PR head are fetched once; the
@@ -480,13 +494,15 @@ such a checkout, so the bytes compiled there would not be the ones signed.
     is not a list of review objects, or more than 5,000 reviews makes no
     decision.
   - **Three outcomes.** Exit 0: review complete, or not needed. Exit 1:
-    a requirement is not met; the summary names exactly what is missing (the
-    label, an inventory that does not match the code, how many more
+    a requirement is not met. When the change can be evaluated, the summary
+    names exactly what is missing (the label, how many more
     approvals of which head), the state of the signed sign-off (off, none,
     or how many entries a signer covers) with the entries and the command to
     sign, and each review that did not count and why (stale, dismissed,
     self-approval, bot or app, deleted account, not a collaborator, not a
-    listed reviewer). Exit 2: no decision; an API, git, tool or data error,
+    listed reviewer); when it cannot (a conflict, a link or submodule, a
+    refused file, a failing audit such as an inventory that does not match
+    the code), it names only that cause. Exit 2: no decision; an API, git, tool or data error,
     or a PR, head or base that changed under the run. Exit 2 is never a
     review verdict; re-run once the cause is fixed. Both 1 and 2 fail the
     trusted `unsafe-review` check. The advisory check fails on 2 always,
@@ -513,7 +529,8 @@ such a checkout, so the bytes compiled there would not be the ones signed.
   re-adding the label, and later pushes find the sign-off on their own. A
   submitted or dismissed review updates the advisory check at once; the
   trusted check is refreshed by removing and re-adding the label or by any
-  push (re-running an old run also works while its head is current). It
+  push (re-running an old run also works while its head and `main` are
+  both unchanged since it started). It
   reads reviews and sign-offs as they are at that moment, so a dismissal
   after a pass turns the next run red. When the trusted check first lands
   on `main`, open PRs get no run of it until their next push or label
@@ -604,7 +621,7 @@ such a checkout, so the bytes compiled there would not be the ones signed.
 | `fzkml-unsafe-audit check` | `os-unsafe` → `audit` | a non-listed crate does not inherit the workspace lints; an allow-listed crate lacks a required lint; a crate-wide `allow(unsafe_code)` appears; an unsafe site is outside an allow-listed crate; the inventory is stale; the allow-list names a missing crate or omits owner, scope or issue; code the scan cannot see (`#[path]`, `include!`, `extern crate`, a `link` or `debugger_visualizer` attribute, workspace members that are not exact lower-case package directories, macro indirection, symbolic links, sources or path dependencies outside the scanned packages, `.rs` files outside every package, `[patch]`, `[replace]`, `workspace.exclude`, cargo config beyond the root file's checked aliases and listed codegen flags, `cargo-features`, a proc-macro crate, a target that runs doctests, `#![feature]`, unparsed syntax, a shebang first line, an edition other than 2024, an unpinned `include_str!`/`include_bytes!`/`env!` in a site, a `macro_rules!` body with unsafe code, a named `const` assembly operand, a static under an unsafe attribute whose value uses a name, a `mod` that loads a file the scan did not read, a `mod` written inside a macro), with raw identifiers treated as plain ones |
 | Negative cases (`tools/ci/unsafe-negative.sh`) | `os-unsafe` → `audit` | any of the deliberate violations (lints, inventory, allow-list, and each way to hide code from the scan) is *accepted*, or rejected for the wrong reason |
 | Clippy with `-D warnings` | `os-build` | an unsafe block lacks `SAFETY:`, or an unsafe fn lacks `# Safety` |
-| Review gate (`tools/ci/unsafe-review-gate.sh`) | `unsafe-review` (trusted; `unsafe-review (advisory)` reports only) | the base's audit fails on the merge result, the merge result holds a symbolic link or submodule, a `.gitattributes` line or file mode that changes a checkout (or no root `* -text`), a name a case-insensitive checkout reads as another file, committed build output or a linkable object, a cargo config other than the root `.cargo/config.toml` (also the legacy `.cargo/config`, which cargo reads first), a watched file holds a hidden character or is TOML that Python cannot read, or merging would change the inventory, allow-list, signing keys, toolchain files, cargo config, the check's own files or the packages the audit is built from and the PR lacks the label or enough signed sign-offs (or, with `count_reviews = true`, eligible approvals of its head commit) |
+| Review gate (`tools/ci/unsafe-review-gate.sh`) | `unsafe-review` (trusted; `unsafe-review (advisory)` reports only) | the base's audit fails on the merge result, the merge result holds a symbolic link or submodule, a `.gitattributes` line or file mode that changes a checkout (or no root `* -text`), a name a case-insensitive checkout reads as another file, committed build output or a linkable object, a cargo config other than the root `.cargo/config.toml` (also the legacy `.cargo/config`, which cargo reads first), a line- or TOML-compared watched file holds a hidden character or is TOML that Python cannot read, or merging would change the inventory, allow-list, signing keys, toolchain files, cargo config, the check's own files or the packages the audit is built from and the PR lacks the label or enough signed sign-offs (or, with `count_reviews = true`, eligible approvals of its head commit) |
 | Review gate tests (`tools/ci/unsafe-review-test.sh`) | `audit` | the gate miscounts reviews (stale, dismissed, self, bot, app, deleted, non-collaborator, unlisted, beyond page 1, exactly 5,000 vs. more), misreads a criss-cross history, rename, deletion, conflict, stacked or retargeted PR, moved base or changed gate, decides on malformed data, an unusable base policy or an API error, counts a review under `count_reviews = false`, lets audit output or a file name into the summary, counts a tag whose body is not its digest's or holds free text, or a workflow loses its trusted/advisory shape; the sign-off script signs an inventory that does not match the code, leaves out an added site or a file it includes, compares or signs a stacked PR against its parent branch instead of `main`, leaves a local or remote ref that blocks the tag's name, takes an error for a base branch, or shows non-ASCII unescaped |
 
 **Current mode of the review gate.** The `unsafe-review (advisory)` check

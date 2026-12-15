@@ -11,7 +11,8 @@
 #
 # BASE_BRANCH is the branch the PR merges into, as the unsafe-review check
 # prints it; for a stacked PR that is its parent's branch, not main. Left
-# out, it is asked from GitHub with `gh`, else main. It is only checked
+# out, it is asked from GitHub with `gh`; with no answer the script stops
+# and asks for it. It is only checked
 # against GitHub: what you sign is always the PR's change against main.
 #
 # Never run a copy from a PR branch: the PR could change what it shows you.
