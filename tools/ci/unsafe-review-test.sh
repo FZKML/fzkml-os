@@ -567,7 +567,8 @@ run_gate "a listed reviewer counts" 0 "Unsafe review complete"
 for review_toml in 'approvals = 0\nreviewers = []' 'approvals = true\nreviewers = []' \
   'approvals = 1\nreviewers = "x"' 'approvals = 1\nreviewers = []\ncount_reviews = "no"' \
   'approvals = 1\nreviewers = []\ncount_reviews = 0' 'approvals = 1\nreviewers = ["a b"]' \
-  'approvals = 1\nreviewers = ["x/y"]' 'approvals = 1\nreviewers = [""]' '# none'; do
+  'approvals = 1\nreviewers = ["x/y"]' 'approvals = 1\nreviewers = [""]' \
+  'approvals = 1\nreviewers = ["-"]' 'approvals = 1\nreviewers = ["-abc"]' '# none'; do
   fresh
   if [[ "$review_toml" == "# none" ]]; then commit governance/unsafe-allowlist.toml "# none" policy
   else commit governance/unsafe-allowlist.toml "$(printf "[review]\n%b" "$review_toml")" policy; fi
@@ -683,6 +684,19 @@ commit Cargo.lock "$(printf '%s\n' 'version = 4' '' '[[package]]' 'name = "fzkml
   'source = "git+https://example.com/auditlib?rev=0123456#0123456789abcdef0123456789abcdef01234567"')" gitdep
 publish >/dev/null
 run_gate "a git package pinned by its commit is an entry, not a refusal" 1 "Merging changes: Cargo.lock"
+# A second package of the audit's name is refused, however it is reached.
+for second in 'source = "git+https://example.com/x?branch=main"' \
+  'source = "git+https://example.com/x#0123456789abcdef0123456789abcdef01234567"' ''; do
+  fresh
+  git checkout -q -b pr
+  commit Cargo.lock "$(printf '%s\n' 'version = 4' '' '[[package]]' 'name = "fzkml-unsafe-audit"' \
+    'version = "0.1.0"' 'dependencies = ["auditlib"]' '' '[[package]]' 'name = "auditlib"' 'version = "0.1.0"' \
+    'source = "registry+https://github.com/rust-lang/crates.io-index"' "checksum = \"$(printf 'a%.0s' {1..64})\"" \
+    'dependencies = ["fzkml-unsafe-audit 0.0.9"]' '' '[[package]]' 'name = "fzkml-unsafe-audit"' 'version = "0.0.9"' \
+    "$second")" selfdep
+  publish >/dev/null
+  run_gate "a second fzkml-unsafe-audit package is refused: ${second:-path}" 1 "the audit may not depend on a package of its own name"
+done
 # The root manifest's [profile] builds the audit: it is watched.
 fresh
 commit Cargo.toml "$(printf '[workspace]\nmembers = []\n\n[profile.release]\nopt-level = 3')" ws && git push -q origin HEAD:main

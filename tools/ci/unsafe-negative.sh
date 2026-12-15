@@ -102,6 +102,9 @@ expect_failure "required-lint-weakened" "undocumented_unsafe_blocks must be \"de
 fresh
 sed -i 's/^reviewers = \[\]/reviewers = "alice"/' "$work/tree/governance/unsafe-allowlist.toml"
 expect_failure "review-reviewers-not-a-list" "[review] reviewers must be a list of GitHub logins" audit
+fresh
+sed -i 's/^reviewers = \[\]/reviewers = ["-alice"]/' "$work/tree/governance/unsafe-allowlist.toml"
+expect_failure "review-reviewer-starts-with-a-hyphen" "[review] reviewers must be a list of GitHub logins" audit
 
 # 8. An allow-list entry with no owner: every exception needs a named owner,
 #    scope and admitting issue.
