@@ -335,10 +335,11 @@ rm -rf "$work/tree/.cargo" && ln -s docs/cfg "$work/tree/.cargo"
 expect_failure "cargo-config-directory-is-a-link" "'.cargo': symbolic link where cargo or rustup read the workspace" audit
 
 # Local links the build never reads (a Python virtualenv, a nix result, a
-# linked build directory) leave the audit passing.
+# pnpm package named config, a linked build directory) leave the audit passing.
 fresh
 mkdir -p "$work/tree/.venv/bin" "$work/elsewhere"
 ln -s python3 "$work/tree/.venv/bin/python" && ln -s "$work/elsewhere" "$work/tree/result"
+mkdir -p "$work/tree/node_modules/.pnpm/config" && ln -s .pnpm/config "$work/tree/node_modules/config"
 ln -s "$work/elsewhere" "$work/tree/target"
 printf '\n== local-links-the-build-never-reads\n'
 if (cd "$work/tree" && audit) >"$work/local-links.log" 2>&1; then
