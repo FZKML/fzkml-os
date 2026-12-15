@@ -588,6 +588,20 @@ def build_output(path: bytes) -> str | None:
     return None
 
 
+
+def cargo_config(path: bytes) -> str | None:
+    """Why PATH is a cargo config other than the one watched, or None.
+    Cargo reads `.cargo/config` ahead of `.cargo/config.toml`, and every
+    `.cargo` directory above the one it runs in; only the watched root file
+    is compared, so any other is refused here as well as by the audit."""
+    name = os.fsdecode(path)
+    parts = name.split("/")
+    if len(parts) >= 2 and parts[-2] == ".cargo" and parts[-1] in ("config", "config.toml") \
+            and name != CARGO_CONFIG:
+        return f"is a cargo config: only {CARGO_CONFIG} at the workspace root is allowed"
+    return None
+
+
 def extract(tree: str, dest: str) -> int:
     if not os.path.isdir(dest) or os.listdir(dest):
         print(f"unsafe-review-change: {dest} must be an empty directory", file=sys.stderr)
@@ -619,6 +633,10 @@ def extract(tree: str, dest: str) -> int:
         if output:
             print(f"unsafe-review-change: {os.fsdecode(path)!r} is {output}: cargo "
                   "would link it instead of compiling the code the audit reads", file=sys.stderr)
+            return 3
+        config = cargo_config(path)
+        if config:
+            print(f"unsafe-review-change: {os.fsdecode(path)!r} {config}", file=sys.stderr)
             return 3
     converts = True
     for path, oid, _ in files:

@@ -239,6 +239,12 @@ decision "a later comment does not revoke an approval" true alice "$L" 1 '[]' \
 decision "same timestamp: the later review id wins" false "" "$L" 1 '[]' \
   "$(review alice APPROVED $HEAD 2026-01-01T00:00:00Z COLLABORATOR User 5)" \
   "$(review alice DISMISSED $HEAD 2026-01-01T00:00:00Z COLLABORATOR User 6)"
+decision "a reviewer's latest review is by time, not by id" false "" "$L" 1 '[]' \
+  "$(review alice APPROVED $HEAD 2026-01-01T00:00:00Z COLLABORATOR User 9)" \
+  "$(review alice CHANGES_REQUESTED $OLD 2026-01-02T00:00:00Z COLLABORATOR User 3)"
+decision "same timestamp: the later id wins whatever the input order" true alice "$L" 1 '[]' \
+  "$(review alice APPROVED $HEAD 2026-01-01T00:00:00Z COLLABORATOR User 6)" \
+  "$(review alice DISMISSED $HEAD 2026-01-01T00:00:00Z COLLABORATOR User 5)"
 decision "self-approval does not count" false "" "$L" 1 '[]' \
   "$(review author APPROVED $HEAD 2026-01-01T00:00:00Z OWNER)"
 decision "a bot does not count" false "" "$L" 1 '[]' \
@@ -285,6 +291,8 @@ decision "no sign-off input: reviews only" false "" "$L" 1 '[]'
 SIGNOFFS='["alice"]' decision "a login that differs only in case is one person" false alice "$L" 2 '[]' \
   "$(review Alice APPROVED $HEAD 2026-01-01T00:00:00Z)"
 SIGNOFFS='["alice"]' decision "the reviewer list matches logins without case" true alice "$L" 1 '["Alice"]'
+decision "a listed reviewer's approval counts whatever the case" true alice "$L" 1 '["Alice"]' \
+  "$(review alice APPROVED $HEAD 2026-01-01T00:00:00Z)"
 decision "the author's approval under another case is still self-approval" false "" "$L" 1 '[]' \
   "$(review Author APPROVED $HEAD 2026-01-01T00:00:00Z)"
 
@@ -956,6 +964,14 @@ for out in target/debug/k Target/x86_64-unknown-none/debug/k kernel/deps/libx.rl
     git add -f "$out" && git commit -q -m "built $out"
   publish '[]' >/dev/null
   run_gate "committed build output $out is refused" 1 "committed build output"
+done
+# Cargo reads .cargo/config ahead of .cargo/config.toml, and the .cargo
+# directory of every parent; only the watched root file is compared.
+for cfg in .cargo/config kernel/.cargo/config.toml kernel/.cargo/config; do
+  git checkout -q -B cfg main && mkdir -p "$(dirname "$cfg")" && printf '[alias]\nk = "build"\n' >"$cfg" &&
+    git add -f "$cfg" && git commit -q -m "config $cfg"
+  publish '[]' >/dev/null
+  run_gate "a cargo config at $cfg is refused" 1 "only .cargo/config.toml at the workspace root is allowed"
 done
 # Names a case-insensitive checkout (macOS, Windows) reads as another file:
 # cargo there builds kernel/cargo.toml as the manifest, or one of two files

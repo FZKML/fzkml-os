@@ -320,6 +320,11 @@ mkdir -p "$work/tree/kernel/.cargo"
 printf '[alias]\nk = "build"\n' >"$work/tree/kernel/.cargo/config.toml"
 expect_failure "cargo-config-below-the-root" "only .cargo/config.toml at the workspace root is allowed" audit
 
+# Cargo reads a root .cargo/config (the legacy name) ahead of config.toml.
+fresh
+printf '[alias]\nk = "build"\n' >"$work/tree/.cargo/config"
+expect_failure "legacy-cargo-config-at-the-root" ".cargo/config: only .cargo/config.toml at the workspace root is allowed" audit
+
 fresh
 printf '\nmod generated;\n' >>"$work/tree/kernel/src/main.rs"
 expect_failure "module-written-at-build-time" "which is not a committed file of the package" audit
