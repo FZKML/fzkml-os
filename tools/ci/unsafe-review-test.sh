@@ -626,6 +626,13 @@ run_gate "a lock change outside the audit's dependencies: not needed" 0 "no unsa
 git checkout -q main && git checkout -q -b pr2 && lock dd bb && publish >/dev/null
 run_gate "a change to a package the audit is built from needs a sign-off" 1 "Merging changes: Cargo.lock"
 
+# A CR that ends a TOML-compared file is not TOML 1.0: refused, not dropped.
+fresh
+git checkout -q -b pr
+mkdir -p .cargo && printf '[alias]\nk = "build"\r' >.cargo/config.toml
+git add .cargo/config.toml && git commit -q -m cr
+publish >/dev/null
+run_gate "a TOML-compared file ending in a bare CR fails" 1 "is not TOML 1.0"
 # A TOML file the change cannot read is refused; the reason can quote a key
 # from the PR, which reaches the summary only as plain characters.
 fresh

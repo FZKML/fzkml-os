@@ -298,8 +298,10 @@ such a checkout, so the bytes compiled there would not be the ones signed.
     newlines and other characters outside printable ASCII in item names. A line-compared or
     TOML-compared watched file (the inventory, `allowed_signers`, the
     allow-list, the toolchain files, `.cargo/config.toml`) holding a
-    control character (other than tab; a carriage return at the end of a
-    line, before a line feed or at the end of the file, is dropped) or an invisible format character such as a bidi
+    control character (other than tab; a carriage return before a line
+    feed is dropped, and in a line-compared file also one at the end of the
+    file, while a TOML-compared file must be TOML 1.0, where a carriage
+    return may only come before a line feed) or an invisible format character such as a bidi
     override fails the check: the entries a maintainer reads must be the
     entries that count. The root `Cargo.toml` and the `Cargo.lock`
     packages are entered as ASCII-escaped JSON, and the check's own files
