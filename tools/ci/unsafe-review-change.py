@@ -64,8 +64,9 @@ newline could otherwise write entries of its own.
 `covers` prints how many entries of the file NEEDED (one per line) the
 SIGNED files do not cover, counting repeats: an entry needed N times is
 covered when one SIGNED file holds it at least N times. A SIGNED file
-counts only whole: each of its entries must be needed, or already hold in
-STATE (the base's `state`), so no part of a signed change passes alone.
+counts only whole: each of its entries must be needed, or hold in the
+merge result (STATE, the base's `state`, with NEEDED applied), so no part
+of a signed change passes alone.
 `sanitize` copies standard input to standard output with every character
 outside printable ASCII, except LF, shown as <U+XXXX> (tab as <TAB>, bytes
 that are not UTF-8 as <0xNN>), so text from a pull request cannot redraw
