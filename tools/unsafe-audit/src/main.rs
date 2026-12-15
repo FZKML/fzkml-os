@@ -9,8 +9,10 @@
 //!                                last line, and the files it includes
 //! ```
 //!
-//! Run from the repository root. `check` exits 1 on any violation and 2 on
-//! usage errors, I/O errors and source it cannot read or parse.
+//! Run from the repository root. `check` exits 1 on any violation and 2 when
+//! it cannot do the check: a usage error, an I/O error, a file it cannot
+//! parse (Rust source, the allow-list, a `Cargo.toml`) or a `cargo
+//! metadata` that fails.
 
 mod scan;
 

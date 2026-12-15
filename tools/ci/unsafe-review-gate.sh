@@ -227,7 +227,7 @@ count_reviews=true
 policy_source="built-in default (the base has no $policy_path)"
 if policy="$(git show "$base:$policy_path" 2>/dev/null)"; then
   read -r n list counts < <(python3 -I -c '
-import json, sys, tomllib
+import json, re, sys, tomllib
 try:
     review = tomllib.loads(sys.stdin.read()).get("review", {})
 except tomllib.TOMLDecodeError:
@@ -235,7 +235,8 @@ except tomllib.TOMLDecodeError:
 n, r = review.get("approvals"), review.get("reviewers", [])
 c = review.get("count_reviews", True)
 ok = (isinstance(n, int) and not isinstance(n, bool) and n >= 1 and isinstance(r, list)
-      and all(isinstance(x, str) and x for x in r) and isinstance(c, bool))
+      and all(isinstance(x, str) and re.fullmatch(r"[A-Za-z0-9-]{1,39}", x) for x in r)
+      and isinstance(c, bool))
 print(n if ok else 0, json.dumps(r if ok else None, separators=(",", ":")),
       json.dumps(c) if ok else "null")
 ' <<<"$policy") || undecided "cannot parse $policy_path on $base_name"

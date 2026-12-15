@@ -10,7 +10,9 @@
 [review]
 # Approvals required when the inventory, this file, allowed_signers, the
 # toolchain files, .cargo/config.toml, the root Cargo.toml, the check's own
-# files (tools/unsafe-audit/, the unsafe-review scripts and workflows) or
+# files (tools/unsafe-audit/, tools/ci/unsafe-review-gate.sh,
+# unsafe-review-change.py, unsafe-review-decide.jq, unsafe-signoff.sh, and
+# the unsafe-review and unsafe-review-advisory workflows) or
 # the packages the audit is built from change: reviews of the PR head from
 # people other than the PR author (when count_reviews is true), or signed
 # sign-offs by keys in governance/allowed_signers (one per person).

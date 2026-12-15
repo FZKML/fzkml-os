@@ -21,9 +21,11 @@ for the watched files:
   line is `LINE<TAB>#2`, the third `#3`, so adding a copy of a signed line is
   a new entry. Comments and blank lines are dropped, runs of spaces and tabs
   in allowed_signers folded. Order and position do not matter: both files
-  are lists of records. A watched file holding a control
-  character other than tab and LF, or an invisible format character (bidi
-  overrides, zero-width), is refused: exit status 3.
+  are lists of records. In these files, and in the other line- or
+  TOML-compared files below, a control character other than tab (a CR
+  right before a line break is dropped) or an invisible format character
+  (bidi overrides, zero-width) is refused: exit status 3. The root
+  Cargo.toml and Cargo.lock are entered as ASCII-escaped JSON instead.
 - rust-toolchain (the legacy file): its lines, as for the inventory, so
   changing the toolchain needs a sign-off.
 - governance/unsafe-allowlist.toml, rust-toolchain.toml and
@@ -45,7 +47,8 @@ for the watched files:
   package (`NAME VERSION SOURCE CHECKSUM`), since the audit is built from
   them. A package of that closure without a source, or with a registry
   source and no checksum (a path or workspace crate), is refused: its code
-  would not be pinned; a git source is pinned by its commit. The
+  would not be pinned; a git source must end in the full commit id it
+  builds (`#COMMIT`), which pins it. The
   root Cargo.toml, whose [workspace] the audit's manifest inherits from
   and whose [profile] its build uses, is watched by meaning, except the
   lists of member directories (the audit pins its own location). (The audit itself refuses `include_str!` and
@@ -407,6 +410,10 @@ def manifest_lines(data: bytes | None) -> list[str]:
     return out
 
 
+# A git source in Cargo.lock ends in `#` and the full commit id it builds.
+PINNED_GIT = re.compile(r"git\+[^#\s]+#(?:[0-9a-f]{40}|[0-9a-f]{64})")
+
+
 def lock_lines(data: bytes | None) -> list[str]:
     """The packages the audit is built from, as Cargo.lock pins them."""
     if data is None:
@@ -434,10 +441,15 @@ def lock_lines(data: bytes | None) -> list[str]:
         key = (p.get("name"), p.get("version"), p.get("source"))
         if key in seen:
             continue
+        source = p.get("source")
         if p.get("name") != AUDIT_PACKAGE and not (
-                isinstance(p.get("source"), str) and (p.get("checksum") or p["source"].startswith("git+"))):
+                isinstance(source, str) and (p.get("checksum") or source.startswith("git+"))):
             raise Refused(f"{AUDIT_PACKAGE} is built from {json.dumps(p.get('name'), ensure_ascii=True)[:80]}, "
                           f"a path or workspace crate whose code {LOCK} does not pin")
+        if p.get("name") != AUDIT_PACKAGE and source.startswith("git+") and not (
+                PINNED_GIT.fullmatch(source)):
+            raise Refused(f"{AUDIT_PACKAGE} is built from {json.dumps(p.get('name'), ensure_ascii=True)[:80]}, "
+                          f"a git package whose commit {LOCK} does not pin")
         seen[key] = p
         for dep in p.get("dependencies", []):
             todo.extend(resolve(dep))
