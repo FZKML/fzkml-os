@@ -115,11 +115,11 @@ digest, so editing the file changes the inventory too.
 | `static-mut` | `static mut` items |
 | `asm`, `global_asm`, `naked_asm` | assembly macros |
 | `unsafe-attr:*` | unsafe attributes, e.g. `#[unsafe(no_mangle)]`; `unsafe-attr:cfg_attr` when one sits inside `cfg_attr`. The digest covers what the attribute makes unsafe: a function's signature, a static's type and value, or the whole item |
-| `unsafe-in-macro` | inside a macro invocation or `macro_rules!` body: the `unsafe` keyword, `asm`, `global_asm` or `naked_asm`, an unsafe attribute's name (`no_mangle`, `export_name`, `link_section`, `naked`), or a `macro_rules` (a macro defined inside an invocation gets no `macro-def` line of its own) |
+| `unsafe-in-macro` | a macro call whose own tokens hold the `unsafe` keyword, `asm`, `global_asm` or `naked_asm`, an unsafe attribute's name (`no_mangle`, `export_name`, `link_section`, `naked`), or a `macro_rules` (a safe macro defined inside a call gets no `macro-def` line of its own); the digest covers the call's tokens. A `macro_rules!` body with unsafe code is refused, not recorded (see "Code the scan must see") |
 | `macro-def` | every `macro_rules!` definition, in any crate (item `NAME!`) |
 | `build-script` | every build script (`build.rs`, or the file `[package] build` names), in any crate (item `(build-script)`); its digest covers the whole file, which may not load other files with `mod`, and a crate with one may not have path build-dependencies |
 
-The `unsafe-in-macro` kind exists because macro bodies are not checked
+The `unsafe-in-macro` kind exists because a call's tokens are not checked
 until they expand. `macro-def` exists because a macro's body is pasted into
 the unsafe block that calls it: `unsafe { poke!() }` records only the call,
 so the definition is recorded too, and changing the body changes the
