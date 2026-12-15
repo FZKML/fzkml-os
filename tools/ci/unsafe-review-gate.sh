@@ -255,8 +255,9 @@ fi
 #     LOGIN. Each signer has their own tag name, so nobody else's tag can
 #     take its place. A signer approves when every entry of this change is
 #     among the entries of that signer's valid tags, as many times as the
-#     change has it in one of those tags, counting only tags all of whose
-#     entries this change makes or the base already has (no signed change
+#     change has it in one of those tags, counting only tags each of whose
+#     entries this change makes or holds in the merge result (a '+' line
+#     merging leaves in place, a '-' line it leaves out; no signed change
 #     passes in part). Entries name unsafe sites by content, not commits,
 #     so pushes, rebases and merges of the base keep a sign-off, and signing
 #     each PR of a stack covers the stack's combined change. Tags are data:
