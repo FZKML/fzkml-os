@@ -176,7 +176,7 @@ Names are compared as the compiler resolves them, so a raw identifier
 | `extern crate` other than `core`, `alloc`, `std`, `test`, `proc_macro` | can load a prebuilt library from a `-L` search path |
 | a macro called through a metavariable (`$m!`), or a metavariable anywhere in an attribute (`#[$a]`, `#[cfg_attr(all(), $p = "x")]`) | hides which macro or attribute the expansion uses |
 | a package directory or source path with a character outside `A-Z a-z 0-9 . _ - /`, or a part starting with `-` | the inventory is tab-separated, and paths are shown to the signer and passed to git |
-| a symbolic link anywhere in the workspace but a root `target` link (the audit), or anywhere in the merge result (the trusted check) | the scan does not follow links, and cargo and rustup do: a `.cargo` link makes cargo read a config under a name the audit never checks |
+| a symbolic link in a package, or outside packages one that cargo or rustup go through (a path part named `.cargo`, `Cargo.toml`, `Cargo.lock`, `config`, `config.toml`, `rust-toolchain`, `rust-toolchain.toml`, `.gitattributes` or `build.rs` in any case, or a package directory or its parent) (the audit; a root `target` link and local links such as a `.venv` are left alone); any symbolic link in the merge result (the trusted check) | the scan does not follow links, and cargo and rustup do: a `.cargo` link makes cargo read a config under a name the audit never checks |
 | a target whose source file (`[lib] path`, `build`, ...) is outside the package's own files | that file is never scanned |
 | a path dependency that is not a workspace member, or a non-empty `[workspace] exclude` | that crate is never scanned |
 | `[patch]` or `[replace]` in a manifest | swaps in code from elsewhere |

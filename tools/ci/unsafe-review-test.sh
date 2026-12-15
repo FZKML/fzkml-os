@@ -964,6 +964,12 @@ for out in target/debug/k Target/x86_64-unknown-none/debug/k kernel/deps/libx.rl
     git add -f "$out" && git commit -q -m "built $out"
   publish '[]' >/dev/null
   run_gate "committed build output $out is refused" 1 "committed build output"
+  case "$out" in
+    *.a | *.o | *.OBJ | *.so | *.lib | *.dll | *.dylib)
+      if grep -qF "or a linkable object (.a, .o, .so, .dll, ...)" "$work/summary"; then
+        pass "gate: the summary names a linkable object as a cause ($out)"
+      else bad "gate: the summary does not name a linkable object as a cause ($out)"; fi ;;
+  esac
 done
 # Cargo reads .cargo/config ahead of .cargo/config.toml, and the .cargo
 # directory of every parent; only the watched root file is compared.
@@ -992,6 +998,10 @@ while IFS='|' read -r pair why; do
   publish '[]' >/dev/null
   run_gate "a name read as another file on a case-insensitive checkout ($pair) is refused" 1 "$why"
   run_gate "and the summary says why ($pair)" 1 "a file name a checkout on another system can read as another file"
+  if [[ "$pair" == *. || "$pair" == *./* ]]; then
+    if grep -qF "a path part ending in '.'" "$work/summary"; then pass "gate: the summary names a part ending in '.' ($pair)"
+    else bad "gate: the summary does not name a part ending in '.' ($pair)"; fi
+  fi
 done <<EOF_CASES
 kernel/cargo.toml|$spell
 kernel/cargo.lock|$spell

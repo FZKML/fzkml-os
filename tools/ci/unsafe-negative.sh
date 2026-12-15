@@ -332,7 +332,24 @@ mkdir -p "$work/tree/docs/cfg"
 cp "$work/tree/.cargo/config.toml" "$work/tree/docs/cfg/config.toml"
 printf '[build]\nrustflags = ["--cfg", "evil"]\n' >>"$work/tree/docs/cfg/config.toml"
 rm -rf "$work/tree/.cargo" && ln -s docs/cfg "$work/tree/.cargo"
-expect_failure "cargo-config-directory-is-a-link" "'.cargo': symbolic link in the workspace" audit
+expect_failure "cargo-config-directory-is-a-link" "'.cargo': symbolic link where cargo or rustup read the workspace" audit
+
+# Local links the build never reads (a Python virtualenv, a nix result, a
+# linked build directory) leave the audit passing.
+fresh
+mkdir -p "$work/tree/.venv/bin" "$work/elsewhere"
+ln -s python3 "$work/tree/.venv/bin/python" && ln -s "$work/elsewhere" "$work/tree/result"
+ln -s "$work/elsewhere" "$work/tree/target"
+printf '\n== local-links-the-build-never-reads\n'
+if (cd "$work/tree" && audit) >"$work/local-links.log" 2>&1; then
+  echo "ok: accepted as expected"
+  results+=("| local-links-the-build-never-reads | accepted |")
+else
+  cat "$work/local-links.log"
+  echo "FAILED: the audit refused links the build never reads"
+  failed=1
+  results+=("| local-links-the-build-never-reads | **refused** |")
+fi
 
 fresh
 printf '\nmod generated;\n' >>"$work/tree/kernel/src/main.rs"
