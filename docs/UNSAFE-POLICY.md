@@ -210,8 +210,8 @@ the gate's scripts (`tools/ci/unsafe-review-gate.sh`,
 `unsafe-signoff.sh`), its workflows (`unsafe-review.yml`,
 `unsafe-review-advisory.yml`), the packages `fzkml-unsafe-audit` is
 built from as `Cargo.lock` pins them (name, version, source, checksum: a
-registry package by its checksum, a git package by the commit in its
-source),
+registry package by its checksum, a git package by the full commit id
+its source ends in, `#COMMIT`; one without it is refused),
 and the root `Cargo.toml` by meaning (its `[workspace]` tables, which the
 audit's manifest inherits from, and `[profile]`, `[patch]` and `[replace]`,
 which its build uses), except the lists of member directories. The audit
@@ -471,8 +471,7 @@ such a checkout, so the bytes compiled there would not be the ones signed.
   - **The policy and the keys come from the base branch**, so a PR cannot
     lower the count, name its own reviewers, turn reviews back on or add
     its own key. A base policy the gate cannot use (`approvals` below 1 or
-    not a number, `reviewers` not a list of non-empty strings (an entry
-    that is not a login matches no one), `count_reviews` not
+    not a number, `reviewers` not a list of GitHub logins, `count_reviews` not
     true or false) makes no decision. A base with no policy file (the PR
     that introduces it) gets the built-in floor: one eligible approval.
   - **One snapshot.** The base tip and the PR head are fetched once; the
@@ -495,12 +494,14 @@ such a checkout, so the bytes compiled there would not be the ones signed.
     decision.
   - **Three outcomes.** Exit 0: review complete, or not needed. Exit 1:
     a requirement is not met. When the change can be evaluated, the summary
-    names exactly what is missing (the label, how many more
-    approvals of which head), the state of the signed sign-off (off, none,
-    or how many entries a signer covers) with the entries and the command to
-    sign, and each review that did not count and why (stale, dismissed,
-    self-approval, bot or app, deleted account, not a collaborator, not a
-    listed reviewer); when it cannot (a conflict, a link or submodule, a
+    names exactly what is missing (the label; how many more signed
+    sign-offs, or, with `count_reviews = true`, approvals of which head),
+    the state of the signed sign-off (off, none, or how many entries a
+    signer covers), the entries, the command to sign when sign-offs are on
+    (`allowed_signers` on the base lists a key), and each review that did
+    not count and why (with `count_reviews = false`, that reviews do not
+    count; otherwise stale, dismissed, self-approval, bot or app, deleted
+    account, not a collaborator, not a listed reviewer); when it cannot (a conflict, a link or submodule, a
     refused file, a failing audit such as an inventory that does not match
     the code), it names only that cause. Exit 2: no decision; an API, git, tool or data error,
     or a PR, head or base that changed under the run. Exit 2 is never a

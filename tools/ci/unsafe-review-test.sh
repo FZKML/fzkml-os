@@ -566,7 +566,8 @@ run_gate "a listed reviewer counts" 0 "Unsafe review complete"
 # A base [review] the gate cannot use is no decision, never a lower bar.
 for review_toml in 'approvals = 0\nreviewers = []' 'approvals = true\nreviewers = []' \
   'approvals = 1\nreviewers = "x"' 'approvals = 1\nreviewers = []\ncount_reviews = "no"' \
-  'approvals = 1\nreviewers = []\ncount_reviews = 0' '# none'; do
+  'approvals = 1\nreviewers = []\ncount_reviews = 0' 'approvals = 1\nreviewers = ["a b"]' \
+  'approvals = 1\nreviewers = ["x/y"]' 'approvals = 1\nreviewers = [""]' '# none'; do
   fresh
   if [[ "$review_toml" == "# none" ]]; then commit governance/unsafe-allowlist.toml "# none" policy
   else commit governance/unsafe-allowlist.toml "$(printf "[review]\n%b" "$review_toml")" policy; fi
@@ -664,6 +665,24 @@ commit Cargo.lock "$(printf '%s\n' 'version = 4' '' '[[package]]' 'name = "fzkml
   'version = "0.1.0"' 'dependencies = ["auditlib"]' '' '[[package]]' 'name = "auditlib"' 'version = "0.1.0"')" pathdep
 publish >/dev/null
 run_gate "the audit built from a path crate fails" 1 "a path or workspace crate whose code Cargo.lock does not pin"
+# A git package counts as pinned only with the full commit in its source.
+for gsrc in 'git+https://example.com/auditlib?branch=main' 'git+https://example.com/auditlib#abc123' \
+  'git+https://example.com/auditlib#0123456789abcdef0123456789abcdef0123456X'; do
+  fresh
+  git checkout -q -b pr
+  commit Cargo.lock "$(printf '%s\n' 'version = 4' '' '[[package]]' 'name = "fzkml-unsafe-audit"' \
+    'version = "0.1.0"' 'dependencies = ["auditlib"]' '' '[[package]]' 'name = "auditlib"' 'version = "0.1.0"' \
+    "source = \"$gsrc\"")" gitdep
+  publish >/dev/null
+  run_gate "the audit built from an unpinned git package fails: ${gsrc#*auditlib}" 1 "a git package whose commit Cargo.lock does not pin"
+done
+fresh
+git checkout -q -b pr
+commit Cargo.lock "$(printf '%s\n' 'version = 4' '' '[[package]]' 'name = "fzkml-unsafe-audit"' \
+  'version = "0.1.0"' 'dependencies = ["auditlib"]' '' '[[package]]' 'name = "auditlib"' 'version = "0.1.0"' \
+  'source = "git+https://example.com/auditlib?rev=0123456#0123456789abcdef0123456789abcdef01234567"')" gitdep
+publish >/dev/null
+run_gate "a git package pinned by its commit is an entry, not a refusal" 1 "Merging changes: Cargo.lock"
 # The root manifest's [profile] builds the audit: it is watched.
 fresh
 commit Cargo.toml "$(printf '[workspace]\nmembers = []\n\n[profile.release]\nopt-level = 3')" ws && git push -q origin HEAD:main
