@@ -1384,6 +1384,22 @@ if command -v ssh-keygen >/dev/null; then
   signoff maint >/dev/null
   run_gate "sign-off: a signers file with no keys turns sign-offs off" 1 "| Signed sign-off | off:"
   run_gate "sign-off: with no keys the summary says to add one" 1 "Signed sign-offs are off"
+  if grep -qF "so only reviews" "$work/summary"; then pass "sign-off: with no keys and reviews counted, the summary says reviews count"
+  else bad "sign-off: with no keys and reviews counted, the summary does not say reviews count"; fi
+  # Under count_reviews = false, no key means nothing can pass: the summary
+  # must not send the maintainer to get a review.
+  fresh
+  commit governance/unsafe-allowlist.toml "$(printf '[review]\napprovals = 1\nreviewers = []\ncount_reviews = false')" policy
+  commit governance/allowed_signers "# no keys yet" signers
+  mkdir -p tools/ci && cp "$change" tools/ci/unsafe-review-change.py
+  git add tools/ci && git commit -q -m tools
+  git push -q origin HEAD:main
+  git checkout -q -b pr && commit unsafe-inventory.txt "kernel x unsafe-block 1" inv
+  h="$(publish)"
+  approve alice "$h"
+  run_gate "sign-off: no keys and count_reviews = false: nothing can pass" 1 "reviews do not count under this policy"
+  if grep -qF "so only reviews" "$work/summary"; then bad "sign-off: no keys and count_reviews = false: the summary still says reviews count"
+  else pass "sign-off: no keys and count_reviews = false: the summary does not say reviews count"; fi
 
   # The PR adds its own key: the change is watched, and only keys on the
   # base count, so the new key cannot sign the PR that adds it.
