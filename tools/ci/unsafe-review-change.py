@@ -43,8 +43,9 @@ for the watched files:
   code is checked needs a sign-off like one that changes unsafe code; and
   the packages fzkml-unsafe-audit depends on in Cargo.lock, one entry per
   package (`NAME VERSION SOURCE CHECKSUM`), since the audit is built from
-  them. A package of that closure without a source and checksum (a path
-  or workspace crate) is refused: its code would not be pinned. The
+  them. A package of that closure without a source, or with a registry
+  source and no checksum (a path or workspace crate), is refused: its code
+  would not be pinned; a git source is pinned by its commit. The
   root Cargo.toml, whose [workspace] the audit's manifest inherits from
   and whose [profile] its build uses, is watched by meaning, except the
   lists of member directories (the audit pins its own location). (The audit itself refuses `include_str!` and
@@ -88,10 +89,11 @@ mode other than a regular file's, committed build output or a linkable
 object, a cargo config other than the root .cargo/config.toml, and a name
 a checkout on another system can read as another file.
 A maintainer signs entries (tools/ci/unsafe-signoff.sh); the unsafe-review
-gate counts a sign-off when every entry of the current change is among the
-entries that person has signed. Files are read from git objects, so the
-result depends neither on the working tree, the current directory nor any
-git configuration.
+gate counts a sign-off when every entry of the current change is in that
+person's valid tags, each tag counting only whole (see `covers`). Files
+are read from git objects, without global or system git configuration, so
+the result depends neither on the working tree, the current directory nor
+that configuration.
 """
 
 from __future__ import annotations
@@ -318,7 +320,7 @@ def flatten(value, prefix: str, out: list[str]) -> None:
         # starting with `$` could imitate a tagged date, so none may.
         if tagged_key(value):
             raise Refused(f"{prefix}: a table key starting with '$' is not allowed "
-                          "inside an array in a watched TOML file")
+                          "in a value written as JSON in a watched TOML file")
         dumped = json.dumps(value, sort_keys=True, ensure_ascii=True,
                             separators=(",", ":"), default=tagged)
         out.append(f"{prefix} = {dumped}")

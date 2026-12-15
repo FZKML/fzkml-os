@@ -1,14 +1,17 @@
 # Crates allowed to contain unsafe code or assembly (KOS-008).
 # Policy: docs/UNSAFE-POLICY.md. Changing this file needs an unsafe review
-# (the `unsafe-review` label and an approval or a maintainer's signed
-# sign-off), exactly like a change to unsafe code.
+# (the `unsafe-review` label and a maintainer's signed sign-off; reviews
+# count too only when [review] count_reviews is true), exactly like a
+# change to unsafe code.
 #
 # Every other workspace crate must use `[lints] workspace = true`, which
 # forbids unsafe code.
 
 [review]
 # Approvals required when the inventory, this file, allowed_signers, the
-# toolchain files or .cargo/config.toml change: reviews of the PR head from
+# toolchain files, .cargo/config.toml, the root Cargo.toml, the check's own
+# files (tools/unsafe-audit/, the unsafe-review scripts and workflows) or
+# the packages the audit is built from change: reviews of the PR head from
 # people other than the PR author (when count_reviews is true), or signed
 # sign-offs by keys in governance/allowed_signers (one per person).
 approvals = 1

@@ -10,11 +10,14 @@
 # they are on the base branch, so a pull request cannot edit the workflow or
 # the gate that judges it. In exchange nothing from the pull request may run
 # here: the checkout is the base commit, the PR head is fetched only as git
-# objects for `git merge-tree` and `git diff`, and the policy is read from the
-# base. The token is read-only.
+# data (merged with `git merge-tree`, read from git objects, and written out
+# as files that the base's audit scans; cargo runs on them only as `cargo
+# metadata`, offline), nothing in them is executed, and the policy is read
+# from the base. The token is read-only.
 #
 # pull_request_target has no review or tag trigger. After a review is
-# submitted or dismissed, re-run this job, or remove and re-add the label;
+# submitted or dismissed, re-run this job if main has not moved since, or
+# remove and re-add the label;
 # tools/ci/unsafe-signoff.sh re-runs it after signing. The gate reads the
 # reviews and the sign-off tag as they are at run time. The advisory workflow
 # (unsafe-review-advisory.yml) reports on review events, without authority.
