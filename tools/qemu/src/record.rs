@@ -4,7 +4,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 pub(crate) const SCHEMA: &str = include_str!("../../../schemas/evidence-v1.json");
-pub(crate) const SCHEMA_VERSION: &str = "1.0.0";
+pub(crate) const SCHEMA_VERSION: &str = "1.1.0";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -42,6 +42,8 @@ pub(crate) struct Record {
     pub(crate) firmware: Firmware,
     pub(crate) machine: Machine,
     pub(crate) command: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) screenshots: Vec<Screenshot>,
     pub(crate) serial: Serial,
     pub(crate) exit: Exit,
     pub(crate) tests: Vec<TestResult>,
@@ -82,6 +84,16 @@ pub(crate) struct Machine {
     pub(crate) memory_mib: u32,
     pub(crate) accel: String,
     pub(crate) devices: Vec<String>,
+}
+
+/// A display capture (schema 1.1.0).
+#[derive(Debug, Serialize)]
+pub(crate) struct Screenshot {
+    pub(crate) path: String,
+    pub(crate) sha256: String,
+    pub(crate) bytes: u64,
+    pub(crate) format: &'static str,
+    pub(crate) after_serial_line: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -173,6 +185,7 @@ pub(crate) mod tests {
                 devices: vec![],
             },
             command: vec!["qemu-system-x86_64".into()],
+            screenshots: Vec::new(),
             serial: Serial {
                 path: "serial.log".into(),
                 sha256: digest,

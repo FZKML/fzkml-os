@@ -29,6 +29,29 @@ pub(crate) fn init() {
     outb(MODEM_CTRL, 0x03); // DTR, RTS
 }
 
+const INT_ID: u16 = COM1 + 2;
+/// MCR OUT2: on PC hardware, gates the UART's interrupt line.
+#[cfg(feature = "qemu-test")]
+const MCR_OUT2: u8 = 1 << 3;
+/// IER: transmitter holding register empty.
+#[cfg(feature = "qemu-test")]
+const IER_THR_EMPTY: u8 = 1 << 1;
+
+/// Ask COM1 for a "transmitter empty" interrupt (KOS-206). The holding
+/// register is empty when nothing is being sent, so the UART raises it at
+/// once; [`ack_interrupt`] turns it off again.
+#[cfg(feature = "qemu-test")]
+pub(crate) fn request_tx_interrupt() {
+    outb(MODEM_CTRL, 0x03 | MCR_OUT2);
+    outb(INT_ENABLE, IER_THR_EMPTY);
+}
+
+/// Acknowledge a COM1 interrupt and turn UART interrupts off again.
+pub(crate) fn ack_interrupt() {
+    let _ = inb(INT_ID);
+    outb(INT_ENABLE, 0);
+}
+
 fn write_byte(b: u8) {
     let mut polls = 0;
     while inb(LINE_STATUS) & LSR_THR_EMPTY == 0 && polls < MAX_POLLS {
@@ -54,11 +77,15 @@ impl core::fmt::Write for Serial {
     }
 }
 
-/// Print a line to COM1. Never allocates; formatting errors are ignored.
+/// Print a line to COM1 and, once it is on, the framebuffer console
+/// (KOS-108). Never allocates; formatting errors are ignored.
 #[macro_export]
 macro_rules! kprintln {
     ($($arg:tt)*) => {{
         use core::fmt::Write as _;
         let _ = writeln!($crate::serial::Serial, $($arg)*);
+        if $crate::fb::active() {
+            let _ = writeln!($crate::fb::Console, $($arg)*);
+        }
     }};
 }

@@ -4,27 +4,48 @@
 //! address of BootInfo v1. It programs COM1, prints its banner, validates
 //! BootInfo with `fzkml-boot-info` before reading anything from it, reports
 //! what the loader handed over, checks that no loader reservation overlaps
-//! usable memory, requires an initramfs (KOS-107), and halts.
+//! usable memory, builds the frame allocator and prints its statistics
+//! (KOS-203, ADR 0006), requires an initramfs (KOS-107), and halts.
 //!
 //! The `qemu-test` feature adds the harness's conventions (ADR 0005): the
 //! kernel ends the run through `isa-debug-exit`, and the command line
 //! selects a test:
 //!
-//! - `fzkml.test=banner`: print `fzkml-test: kernel-banner pass`, exit 0x10;
+//! - `fzkml.test=banner`: print the memory map (`memmap:` lines, for
+//!   comparing the boot paths), then `fzkml-test: kernel-banner pass`, and
+//!   exit 0x10;
+//! - `fzkml.test=framebuffer`: require the framebuffer console, announce
+//!   `fzkml-fb: banner on screen`, wait 3 s for the harness's screenshot,
+//!   then print `fzkml-test: kernel-framebuffer pass` and exit 0x10;
 //! - `fzkml.test=panic`: panic on purpose, which prints `fzkml-panic: ...`
-//!   and exits 0x11.
+//!   and exits 0x11;
+//! - `fzkml.test=ktest` and `fzkml.ktest=<name>`: the in-kernel tests
+//!   (KOS-202, see `ktest`).
 
 #![no_std]
 #![no_main]
 
+mod apic;
 mod arch;
+mod clock;
+mod cpu;
+mod devmap;
+mod diag;
+mod exceptions;
+mod fb;
+mod font;
+mod frames;
+mod irq;
+#[cfg(feature = "qemu-test")]
+mod ktest;
+mod platform;
 mod serial;
-
-use core::panic::PanicInfo;
+mod stack;
+mod vm;
 
 use fzkml_boot_info::{
-    BOOT_SOURCE_BIOS, BOOT_SOURCE_UEFI, BootInfo, FLAG_FRAMEBUFFER, FLAG_INITRAMFS, HEADER_SIZE,
-    MAX_TOTAL_SIZE, MemoryKind, PAGE_SIZE,
+    BOOT_SOURCE_BIOS, BOOT_SOURCE_UEFI, BootInfo, FLAG_INITRAMFS, HEADER_SIZE, MAX_TOTAL_SIZE,
+    MemoryKind, PAGE_SIZE,
 };
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -47,6 +68,7 @@ const EXIT_FAIL: u8 = 0x11;
 #[unsafe(no_mangle)]
 pub extern "sysv64" fn _start(boot_info: *const u8) -> ! {
     serial::init();
+    cpu::init();
     kprintln!();
     kprintln!("FZKML kernel {VERSION} (source {SOURCE_REV})");
 
@@ -62,11 +84,31 @@ pub extern "sysv64" fn _start(boot_info: *const u8) -> ! {
             arch::exit_qemu(EXIT_FAIL)
         }
     };
+    // The console needs BootInfo, so it starts after validation, and the
+    // banner, already on serial, is drawn again on screen.
+    match fb::init(&info) {
+        Ok(()) => {
+            use core::fmt::Write as _;
+            let _ = writeln!(fb::Console, "FZKML kernel {VERSION} (source {SOURCE_REV})");
+        }
+        Err(why) => kprintln!("framebuffer: {why}; serial only"),
+    }
+    let h = info.header();
+    diag::set_boot_stack(
+        h.physmap_virt_base.get() + h.stack_phys.get(),
+        h.physmap_virt_base.get() + h.stack_phys.get() + h.stack_size.get(),
+    );
     report(&info);
     if let Some((what, start, len)) = reservation_overlapping_usable(&info) {
         kprintln!(
             "FZKML-KERNEL-ERROR reservation-overlap: {what} {start:#x}+{len:#x} overlaps usable memory"
         );
+        arch::exit_qemu(EXIT_FAIL)
+    }
+    // ADR 0006: the frame allocator, built from the validated map now that
+    // no loader reservation can be in it.
+    if let Err(e) = frames::init(&info) {
+        kprintln!("FZKML-KERNEL-ERROR frames: {e}");
         arch::exit_qemu(EXIT_FAIL)
     }
     // ADR 0003: a missing initramfs is valid BootInfo, but the kernel has
@@ -82,14 +124,89 @@ pub extern "sysv64" fn _start(boot_info: *const u8) -> ! {
         h.initramfs_size.get()
     );
 
+    // KOS-205: the kernel's own page tables, from the frame allocator, and a
+    // guarded stack to run the rest of boot on. The device window is
+    // installed first, so the new tables carry it over.
+    let fail = |what: &str, why: &str| -> ! {
+        kprintln!("FZKML-KERNEL-ERROR {what}: {why}");
+        arch::exit_qemu(EXIT_FAIL)
+    };
+    if let Err(e) = devmap::init(&info) {
+        fail("device-window", e);
+    }
+    match vm::init(&info) {
+        Ok(v) => kprintln!(
+            "vm: kernel tables at {:#x}: {} table pages, physmap {} MiB, {} x 1 GiB + {} x 2 MiB + {} x 4 KiB pages; pat wb/wc/uc",
+            v.root,
+            v.tables,
+            v.physmap_bytes >> 20,
+            v.pages_1g,
+            v.pages_2m,
+            v.pages_4k
+        ),
+        Err(e) => fail("vm", e),
+    }
+    for ist in [cpu::IST_DOUBLE_FAULT, cpu::IST_NMI, cpu::IST_MACHINE_CHECK] {
+        match stack::alloc(4) {
+            Ok(st) => cpu::set_ist(ist, st.range()),
+            Err(e) => fail("ist-stack", e),
+        }
+    }
+    let main_stack = match stack::alloc(16) {
+        Ok(st) => st,
+        Err(e) => fail("boot-stack", e),
+    };
+    diag::set_boot_stack(main_stack.bottom, main_stack.top);
+    kprintln!(
+        "vm: running on guarded stack {:#x}-{:#x}; ist stacks guarded",
+        main_stack.bottom,
+        main_stack.top
+    );
+    stack::run_on(main_stack, kernel_main, boot_info as u64)
+}
+
+/// The rest of boot, on the guarded stack, with the kernel's own tables.
+extern "sysv64" fn kernel_main(boot_info: u64) -> ! {
+    // Validated in `_start`; the BootInfo range is still mapped in the
+    // kernel's physmap at the same address.
+    let Some(Ok(info)) = boot_info_bytes(boot_info as *const u8).map(fzkml_boot_info::parse) else {
+        kprintln!("FZKML-KERNEL-ERROR bootinfo: changed after validation");
+        arch::exit_qemu(EXIT_FAIL)
+    };
+    platform::init(&info);
+
     let cmdline = info.cmdline();
     if cmdline.split(' ').any(|w| w == "fzkml.test=panic") {
         panic!("forced by fzkml.test=panic");
     }
+    if cfg!(feature = "qemu-test") && cmdline.split(' ').any(|w| w == "fzkml.test=framebuffer") {
+        if !fb::active() {
+            kprintln!("fzkml-test: kernel-framebuffer fail");
+            arch::exit_qemu(EXIT_FAIL);
+        }
+        // The harness takes its screenshot when it sees this line; give it
+        // time before the run ends.
+        kprintln!("fzkml-fb: banner on screen");
+        arch::wait_ms(3000);
+        kprintln!("fzkml-test: kernel-framebuffer pass");
+        arch::exit_qemu(EXIT_PASS);
+    }
     if cfg!(feature = "qemu-test") && cmdline.split(' ').any(|w| w == "fzkml.test=banner") {
+        // The BootInfo dump the two boot paths are compared by (KOS-106):
+        // the memory map as the kernel validated it.
+        for e in info.memory_map() {
+            let start = e.phys_start.get();
+            let end = start + e.length.get();
+            match e.memory_kind() {
+                Some(kind) => kprintln!("memmap: {start:#014x}-{end:#014x} {kind:?}"),
+                None => kprintln!("memmap: {start:#014x}-{end:#014x} kind {}", e.kind.get()),
+            }
+        }
         kprintln!("fzkml-test: kernel-banner pass");
         arch::exit_qemu(EXIT_PASS);
     }
+    #[cfg(feature = "qemu-test")]
+    ktest::run_selected(&info);
     kprintln!("kernel: nothing more to do; halting");
     arch::halt()
 }
@@ -190,14 +307,31 @@ fn report(info: &BootInfo<'_>) {
         h.kernel_virt_start.get(),
         h.kernel_size.get()
     );
-    if h.flags.get() & FLAG_FRAMEBUFFER == 0 {
-        kprintln!("framebuffer: none; serial only");
+    if let Some((w, h)) = fb::size() {
+        kprintln!("framebuffer: {w}x{h} console");
     }
+    let f = cpu::features();
+    let on = |b: bool| if b { "on" } else { "off" };
+    kprintln!(
+        "cpu: nx {} wp {} smep {} smap {}",
+        on(f.nx),
+        on(f.wp),
+        on(f.smep),
+        on(f.smap)
+    );
+    diag::print_build_id();
     kprintln!("cmdline: {:?}", info.cmdline());
 }
 
+// Bare metal only. On the host the kernel is only type-checked (clippy), and
+// fzkml-sync links `std` there for its simulated per-CPU state, so `std`'s
+// handler already exists.
+#[cfg(target_os = "none")]
 #[panic_handler]
-fn panic(info: &PanicInfo<'_>) -> ! {
+fn panic(info: &core::panic::PanicInfo<'_>) -> ! {
+    // A test that was expected to panic passes here, without the marker.
+    #[cfg(feature = "qemu-test")]
+    ktest::on_panic(&info.message());
     match info.location() {
         Some(l) => kprintln!(
             "fzkml-panic: {} at {}:{}:{}",
@@ -208,5 +342,6 @@ fn panic(info: &PanicInfo<'_>) -> ! {
         ),
         None => kprintln!("fzkml-panic: {}", info.message()),
     }
+    diag::report(None, diag::current_rbp());
     arch::exit_qemu(EXIT_FAIL)
 }

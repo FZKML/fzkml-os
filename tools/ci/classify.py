@@ -79,8 +79,7 @@ CONTRACT: dict[str, dict[str, str]] = {
     "unsafe": {"state": "separate", "workflow": "os-unsafe.yml", "check": "audit"},
     "fuzz": {"state": "separate", "workflow": "os-fuzz.yml", "check": "fuzz"},
     "image": {"state": "separate", "workflow": "os-image.yml", "check": "image"},
-    "kernel": {"state": "planned", "workflow": "os-kernel.yml",
-               "tracking": "KOS-202, #139"},
+    "kernel": {"state": "separate", "workflow": "os-kernel.yml", "check": "os-kernel"},
 }
 
 STATES = ("called", "planned", "separate")
@@ -134,6 +133,13 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("tools/ci/ci-diag.sh", ("build", "qemu", "image", "kernel")),
     ("tools/ci/install-qemu.sh", ("qemu", "kernel")),
     ("tools/ci/os-qemu.sh", ("qemu",)),
+    # Failure diagnostics wrapper for the build, QEMU, image and kernel jobs.
+    ("tools/ci/ci-diag.sh", ("build", "qemu", "image", "kernel")),
+    ("tools/ci/install-qemu.sh", ("qemu", "kernel")),
+    # One-image check of the dual-boot runs (os-qemu, os-kernel); its tests
+    # run in os-build.
+    ("tools/ci/dual_boot.py", ("build", "qemu", "kernel")),
+    ("tools/ci/test_dual_boot.py", ("build",)),
     ("tools/ci/screenshot.py", ("qemu",)),
     ("tools/ci/test-matrix.sh", ("test-matrix",)),
     ("tools/ci/os-fixtures.sh", ("fixtures",)),
