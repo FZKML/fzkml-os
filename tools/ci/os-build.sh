@@ -18,6 +18,7 @@ builds=(
   "fzkml-kernel x86_64-unknown-none dev"
   "fzkml-kernel x86_64-unknown-none release"
   "fzkml-test-stub-efi x86_64-unknown-uefi dev"
+  "fzkml-test-stub-boot x86_64-unknown-uefi dev"
 )
 required_targets=(x86_64-unknown-none x86_64-unknown-uefi)
 
@@ -53,6 +54,10 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 
 step "cargo clippy (fzkml-kernel on x86_64-unknown-none)"
 cargo clippy -p fzkml-kernel --target x86_64-unknown-none --locked -- -D warnings
+cargo clippy -p fzkml-kernel --target x86_64-unknown-none --features qemu-test --locked -- -D warnings
+
+step "cargo clippy (UEFI test stubs on x86_64-unknown-uefi)"
+cargo clippy -p fzkml-test-stub-efi -p fzkml-test-stub-boot --target x86_64-unknown-uefi --locked -- -D warnings
 
 # Libraries the kernel and loaders link (KOS-101 onward): lint and build
 # them for the bare-metal target too. They produce no artifact.
@@ -88,6 +93,22 @@ for b in "${builds[@]}"; do
   ext=""
   [[ "$target" == *-uefi ]] && ext=".efi"
   cp "$bin$ext" "$out/$pkg-$target-$profile$ext"
+done
+
+# --- Kernel link layout -----------------------------------------------------
+# The built kernel, parsed on the host with the loaders' own parser, must
+# have the layout kernel/linker.ld promises: three PT_LOAD segments (text
+# R+X, rodata R, data R+W) at the kernel base, entry at the start of text.
+step "kernel link layout (fzkml-elf, dev and release)"
+cargo run -q -p fzkml-elf --example kernel-layout --locked -- "$out"/fzkml-kernel-x86_64-unknown-none-*
+# Negative controls: a valid ELF with the wrong entry, one with one segment,
+# and a W+X one must each be refused.
+for bad in valid-kernel valid-one-segment bad-18-rwx; do
+  if cargo run -q -p fzkml-elf --example kernel-layout --locked -- \
+      "crates/fzkml-elf/tests/corpus/$bad.elf"; then
+    echo "kernel-layout accepted $bad.elf, which breaks the kernel layout" >&2
+    exit 1
+  fi
 done
 
 # --- Record -----------------------------------------------------------------

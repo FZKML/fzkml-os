@@ -13,7 +13,7 @@ this file is out of date. The rules are in
 | Class | Crates | Meaning |
 |---|---|---|
 | `guest` | 1 | Linked into code that runs on the target machine (kernel, loaders) |
-| `guest-test` | 0 | Linked into test images that boot under QEMU; never shipped |
+| `guest-test` | 1 | Linked into test images that boot under QEMU; never shipped |
 | `host-tool` | 67 | Linked into a host tool (CI, harness, audits); never in a guest image |
 | `build-host` | 12 | Runs on the build host only: a proc macro, a build script, or their dependencies |
 | `dev` | 0 | Used only by host-side tests |
@@ -29,6 +29,7 @@ A crate in more than one class is counted once per class.
 | `fzkml-elf` | `guest` | `x86_64-unknown-none` |
 | `fzkml-kernel` | `guest` | `x86_64-unknown-none` |
 | `fzkml-test-stub-efi` | `guest-test` | `x86_64-unknown-uefi` |
+| `fzkml-test-stub-boot` | `guest-test` | `x86_64-unknown-uefi` |
 | `fzkml-qemu` | `host-tool` | `x86_64-unknown-linux-gnu` |
 | `fzkml-mkimage` | `host-tool` | `x86_64-unknown-linux-gnu` |
 | `fzkml-unsafe-audit` | `host-tool` | `x86_64-unknown-linux-gnu` |
@@ -49,7 +50,7 @@ that added its ledger entry.
 | `sha2` | 0.10.9 | `fzkml-mkimage`, `fzkml-qemu`, `fzkml-unsafe-audit` | SHA-256 of boot images and firmware; digests of unsafe sites; the image manifest and boot map. | KOS-011 (#12) |
 | `syn` | 2.0.119 | `fzkml-unsafe-audit` | Parse workspace Rust source to inventory unsafe sites. | KOS-008 (#9) |
 | `toml` | 1.2.3 | `fzkml-deps-ledger`, `fzkml-unsafe-audit` | Read Cargo.toml manifests, the unsafe allow-list and this ledger. | KOS-008 (#9) |
-| `zerocopy` | 0.8.66 | `fzkml-boot-info` | BootInfo v1 layout types read from bytes at any address without unsafe code (ADR 0003). Feature `derive` only; default features off. First crate in the guest class. zerocopy itself contains unsafe code, and its derives generate the trait impls that our crate would otherwise need unsafe code for; that is the trust being admitted. | KOS-101 (#18) |
+| `zerocopy` | 0.8.66 | `fzkml-boot-info`, `fzkml-test-stub-boot` | BootInfo v1 layout types read from bytes at any address without unsafe code (ADR 0003). Feature `derive` only; default features off. First crate in the guest class. zerocopy itself contains unsafe code, and its derives generate the trait impls that our crate would otherwise need unsafe code for; that is the trust being admitted. The kernel-boot test stub (KOS-103) uses it, default features off, only to cast its scratch pages to memory-map entries. | KOS-101 (#18) |
 
 ## Every third-party crate
 
@@ -142,7 +143,7 @@ that added its ledger entry.
 | `windows-link` | 0.2.1 | MIT OR Apache-2.0 | `not built` |  |
 | `winnow` | 1.0.5 | MIT | `host-tool` |  |
 | `wit-bindgen` | 0.57.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | `not built` |  |
-| `zerocopy` | 0.8.66 | BSD-2-Clause OR Apache-2.0 OR MIT | `guest`, `host-tool` | yes |
+| `zerocopy` | 0.8.66 | BSD-2-Clause OR Apache-2.0 OR MIT | `guest`, `guest-test`, `host-tool` | yes |
 | `zerocopy-derive` | 0.8.66 | BSD-2-Clause OR Apache-2.0 OR MIT | `build-host` |  |
 | `zmij` | 1.0.23 | MIT | `host-tool` |  |
 
