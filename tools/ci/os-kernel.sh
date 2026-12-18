@@ -148,6 +148,31 @@ for fw in ovmf seabios; do
   fi
 done
 
+step "boot milestones on both paths (machine acceptance)"
+# Each suite boot must reach every milestone in order, from the firmware's
+# handoff to the test summary, carry the kernel just built (the same digest
+# on the BIOS and the UEFI path), print each banner once (no reset loop) and
+# report no exception, kernel error or panic. Emulator evidence only.
+kernel_sha="$(sha256sum "$kernel" | cut -d' ' -f1)"
+for fw in ovmf seabios; do
+  if ! python3 -I tools/ci/milestones.py --firmware "$fw" --kernel-sha256 "$kernel_sha" \
+      "$out/$fw-ktest-suite/serial.log"; then
+    failed=1
+  fi
+done
+
+step "one image, one kernel, both firmware paths (suite boots)"
+# The same check os-qemu runs on the loader banners (KOS-109), on the suite
+# boots: both records name one disk image, the kernel built above and one
+# source revision; both loaders printed its digest; both ended through
+# isa-debug-exit with the pass value 0x10, without a timeout, after at least
+# one executed test and none failed. Emulator evidence only.
+python3 -I tools/ci/dual_boot.py --kernel-sha256 "$kernel_sha" \
+  --debug-exit 0x10 --min-tests 1 --firmware ovmf,seabios \
+  "$out/ovmf-ktest-suite" "$out/seabios-ktest-suite" \
+  > "$out/dual-boot.log" || failed=1
+cat "$out/dual-boot.log"
+
 step "measured timer rate (KOS-206)"
 # The evidence for KOS-206: the rate the timer test measured on each boot
 # path, and the platform the kernel found. The test itself enforces the
