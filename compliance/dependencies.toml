@@ -18,6 +18,11 @@ role = "guest"
 target = "x86_64-unknown-none"
 
 [[workspace]]
+name = "fzkml-elf"
+role = "guest"
+target = "x86_64-unknown-none"
+
+[[workspace]]
 name = "fzkml-kernel"
 role = "guest"
 target = "x86_64-unknown-none"
@@ -180,6 +185,20 @@ version = "0.22.3"
 install = "cargo install --locked"
 purpose = "Advisory, licence, duplicate-version and source checks (deny.toml)."
 admitted = "KOS-009 (#10)"
+
+[[tool]]
+name = "rust-nightly"
+version = "nightly-2026-12-07"
+install = "rustup toolchain install --profile minimal"
+purpose = "Builds the cargo-fuzz targets (crates/*/fuzz) in tools/ci/os-fuzz.sh. Fuzzing only; nothing it builds is shipped or tested as a guest."
+admitted = "KOS-102 (#19)"
+
+[[tool]]
+name = "cargo-fuzz"
+version = "0.13.2"
+install = "cargo install --locked"
+purpose = "Runs the libFuzzer targets for a fixed budget in tools/ci/os-fuzz.sh."
+admitted = "KOS-102 (#19)"
 
 # Model assets: none yet. They join this ledger when the first one is used
 # (KOS-600 series), with source, licence and SHA-256.

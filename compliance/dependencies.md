@@ -26,6 +26,7 @@ A crate in more than one class is counted once per class.
 | Crate | Role | Target |
 |---|---|---|
 | `fzkml-boot-info` | `guest` | `x86_64-unknown-none` |
+| `fzkml-elf` | `guest` | `x86_64-unknown-none` |
 | `fzkml-kernel` | `guest` | `x86_64-unknown-none` |
 | `fzkml-test-stub-efi` | `guest-test` | `x86_64-unknown-uefi` |
 | `fzkml-qemu` | `host-tool` | `x86_64-unknown-linux-gnu` |
@@ -174,6 +175,8 @@ in, or is linked into, an FZKML OS image. File hashes are checked by
 | Tool | Version | Installed with | Purpose | Admitted |
 |---|---|---|---|---|
 | `cargo-deny` | 0.22.3 | `cargo install --locked` | Advisory, licence, duplicate-version and source checks (deny.toml). | KOS-009 (#10) |
+| `rust-nightly` | nightly-2026-12-07 | `rustup toolchain install --profile minimal` | Builds the cargo-fuzz targets (crates/*/fuzz) in tools/ci/os-fuzz.sh. Fuzzing only; nothing it builds is shipped or tested as a guest. | KOS-102 (#19) |
+| `cargo-fuzz` | 0.13.2 | `cargo install --locked` | Runs the libFuzzer targets for a fixed budget in tools/ci/os-fuzz.sh. | KOS-102 (#19) |
 
 ## Model assets
 
