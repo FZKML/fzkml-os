@@ -3,7 +3,8 @@
 //! It is entered as ADR 0003 specifies, with `RDI` holding the virtual
 //! address of BootInfo v1. It programs COM1, prints its banner, validates
 //! BootInfo with `fzkml-boot-info` before reading anything from it, reports
-//! what the loader handed over, and halts.
+//! what the loader handed over, checks that no loader reservation overlaps
+//! usable memory, requires an initramfs (KOS-107), and halts.
 //!
 //! The `qemu-test` feature adds the harness's conventions (ADR 0005): the
 //! kernel ends the run through `isa-debug-exit`, and the command line
@@ -22,7 +23,8 @@ mod serial;
 use core::panic::PanicInfo;
 
 use fzkml_boot_info::{
-    BOOT_SOURCE_BIOS, BOOT_SOURCE_UEFI, BootInfo, HEADER_SIZE, MAX_TOTAL_SIZE, MemoryKind,
+    BOOT_SOURCE_BIOS, BOOT_SOURCE_UEFI, BootInfo, FLAG_FRAMEBUFFER, FLAG_INITRAMFS, HEADER_SIZE,
+    MAX_TOTAL_SIZE, MemoryKind, PAGE_SIZE,
 };
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -61,6 +63,24 @@ pub extern "sysv64" fn _start(boot_info: *const u8) -> ! {
         }
     };
     report(&info);
+    if let Some((what, start, len)) = reservation_overlapping_usable(&info) {
+        kprintln!(
+            "FZKML-KERNEL-ERROR reservation-overlap: {what} {start:#x}+{len:#x} overlaps usable memory"
+        );
+        arch::exit_qemu(EXIT_FAIL)
+    }
+    // ADR 0003: a missing initramfs is valid BootInfo, but the kernel has
+    // no `init` to start without one.
+    let h = info.header();
+    if h.flags.get() & FLAG_INITRAMFS == 0 {
+        kprintln!("FZKML-KERNEL-ERROR no-initramfs: BootInfo has no initramfs; nothing to start");
+        arch::exit_qemu(EXIT_FAIL)
+    }
+    kprintln!(
+        "initramfs: phys {:#x} size {:#x}",
+        h.initramfs_phys.get(),
+        h.initramfs_size.get()
+    );
 
     let cmdline = info.cmdline();
     if cmdline.split(' ').any(|w| w == "fzkml.test=panic") {
@@ -72,6 +92,42 @@ pub extern "sysv64" fn _start(boot_info: *const u8) -> ! {
     }
     kprintln!("kernel: nothing more to do; halting");
     arch::halt()
+}
+
+/// The first loader reservation (kernel image, BootInfo, page-table root,
+/// stack, initramfs) that overlaps a `Usable` map entry, if any.
+///
+/// Validation already requires each of these to lie inside an entry of its
+/// own kind in a map without overlaps, so this cannot fire on a BootInfo
+/// that passed. It is the kernel's own check (KOS-107) that it will never
+/// hand a loader reservation to the frame allocator, kept independent of
+/// the validator's code.
+fn reservation_overlapping_usable(info: &BootInfo<'_>) -> Option<(&'static str, u64, u64)> {
+    let h = info.header();
+    let reservations = [
+        (
+            "kernel image",
+            h.kernel_phys_start.get(),
+            h.kernel_size.get(),
+        ),
+        (
+            "bootinfo",
+            h.bootinfo_phys.get(),
+            u64::from(h.total_size.get()),
+        ),
+        ("page-table root", h.page_table_root_phys.get(), PAGE_SIZE),
+        ("boot stack", h.stack_phys.get(), h.stack_size.get()),
+        ("initramfs", h.initramfs_phys.get(), h.initramfs_size.get()),
+    ];
+    reservations.into_iter().find(|&(_, start, len)| {
+        let end = u128::from(start) + u128::from(len);
+        len != 0
+            && info.memory_map().iter().any(|e| {
+                e.memory_kind() == Some(MemoryKind::Usable)
+                    && u128::from(e.phys_start.get()) < end
+                    && u128::from(start) < e.end()
+            })
+    })
 }
 
 /// The BootInfo bytes `RDI` points at, or `None` for a null pointer.
@@ -134,6 +190,9 @@ fn report(info: &BootInfo<'_>) {
         h.kernel_virt_start.get(),
         h.kernel_size.get()
     );
+    if h.flags.get() & FLAG_FRAMEBUFFER == 0 {
+        kprintln!("framebuffer: none; serial only");
+    }
     kprintln!("cmdline: {:?}", info.cmdline());
 }
 
