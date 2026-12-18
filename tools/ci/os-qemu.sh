@@ -58,6 +58,7 @@ printf 'fzkml test initramfs\n' > "$disk_dir/initrd.img"
 variants=(
   "banner|fzkml.test=banner|$disk_dir/initrd.img|"
   "panic|fzkml.test=panic|$disk_dir/initrd.img|"
+  "framebuffer|fzkml.test=framebuffer|$disk_dir/initrd.img|"
   "reject-magic|fzkml.test=banner|$disk_dir/initrd.img|magic"
   "reject-version|fzkml.test=banner|$disk_dir/initrd.img|version"
   "reject-overlap|fzkml.test=banner|$disk_dir/initrd.img|overlap"
@@ -76,7 +77,8 @@ kb() { echo "--payload kernel --firmware ovmf --efi-app $disk_dir/kernel-boot-$1
 cases=(
   "ovmf-efi-stub-pass|pass|fzkml-test: efi-app-serial pass|--payload test-stub --firmware ovmf --efi-app $efi_stub"
   "ovmf-mkimage-disk-stub-pass|pass|fzkml-test: efi-app-serial pass|--payload test-stub --firmware ovmf --disk $disk_dir/stub-disk.img"
-  "ovmf-kernel-banner|pass|fzkml-test: kernel-banner pass|$(kb banner)"
+  "ovmf-kernel-banner|pass|framebuffer: none; serial only|$(kb banner)"
+  "ovmf-kernel-framebuffer|pass|fzkml-test: kernel-framebuffer pass|$(kb framebuffer) --display std-vga --screenshot-on fzkml-fb:"
   "ovmf-kernel-panic|fail|fzkml-panic: forced by fzkml.test=panic|$(kb panic)"
   "ovmf-kernel-reject-magic|fail|BOOTINFO-REJECT 2 BadMagic|$(kb reject-magic)"
   "ovmf-kernel-reject-version|fail|BOOTINFO-REJECT 3 UnsupportedVersion|$(kb reject-version)"
@@ -101,6 +103,10 @@ for c in "${cases[@]}"; do
   if [[ -n "$diagnostic" ]] && ! grep -qF -- "$diagnostic" "$out/$name/serial.log"; then
     echo "$name: serial log lacks: $diagnostic" >&2
     failed=1
+  fi
+  # A screenshot must show text, not a blank screen; keep a PNG copy.
+  if [[ -f "$out/$name/screenshot.ppm" ]]; then
+    python3 -I tools/ci/screenshot.py "$out/$name/screenshot.ppm" "$out/$name/screenshot.png" || failed=1
   fi
   records+=("$out/$name/record.json")
 done

@@ -35,7 +35,7 @@ assembly is covered by the same rule.
 
 | Crate | Path | Why |
 |---|---|---|
-| `fzkml-kernel` | `kernel/` | Kernel entry symbol; later the x86-64 architecture layer |
+| `fzkml-kernel` | `kernel/` | Kernel entry symbol, port I/O, framebuffer window mapping; later the x86-64 architecture layer |
 | `fzkml-test-stub-efi` | `tests/stubs/efi/` | UEFI entry symbol and port I/O for the QEMU harness stub; test-only |
 | `fzkml-test-stub-boot` | `tests/stubs/kernel-boot/` | UEFI calls, control registers, page-table switch and the jump to the kernel, for the QEMU stub that boots the kernel skeleton; test-only, superseded by the loader (KOS-104) |
 

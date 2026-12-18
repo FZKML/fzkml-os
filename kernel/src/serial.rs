@@ -54,11 +54,15 @@ impl core::fmt::Write for Serial {
     }
 }
 
-/// Print a line to COM1. Never allocates; formatting errors are ignored.
+/// Print a line to COM1 and, once it is on, the framebuffer console
+/// (KOS-108). Never allocates; formatting errors are ignored.
 #[macro_export]
 macro_rules! kprintln {
     ($($arg:tt)*) => {{
         use core::fmt::Write as _;
         let _ = writeln!($crate::serial::Serial, $($arg)*);
+        if $crate::fb::active() {
+            let _ = writeln!($crate::fb::Console, $($arg)*);
+        }
     }};
 }

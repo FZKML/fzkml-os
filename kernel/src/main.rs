@@ -11,6 +11,9 @@
 //! selects a test:
 //!
 //! - `fzkml.test=banner`: print `fzkml-test: kernel-banner pass`, exit 0x10;
+//! - `fzkml.test=framebuffer`: require the framebuffer console, announce
+//!   `fzkml-fb: banner on screen`, wait 3 s for the harness's screenshot,
+//!   then print `fzkml-test: kernel-framebuffer pass` and exit 0x10;
 //! - `fzkml.test=panic`: panic on purpose, which prints `fzkml-panic: ...`
 //!   and exits 0x11.
 
@@ -18,13 +21,15 @@
 #![no_main]
 
 mod arch;
+mod fb;
+mod font;
 mod serial;
 
 use core::panic::PanicInfo;
 
 use fzkml_boot_info::{
-    BOOT_SOURCE_BIOS, BOOT_SOURCE_UEFI, BootInfo, FLAG_FRAMEBUFFER, FLAG_INITRAMFS, HEADER_SIZE,
-    MAX_TOTAL_SIZE, MemoryKind, PAGE_SIZE,
+    BOOT_SOURCE_BIOS, BOOT_SOURCE_UEFI, BootInfo, FLAG_INITRAMFS, HEADER_SIZE, MAX_TOTAL_SIZE,
+    MemoryKind, PAGE_SIZE,
 };
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -62,6 +67,15 @@ pub extern "sysv64" fn _start(boot_info: *const u8) -> ! {
             arch::exit_qemu(EXIT_FAIL)
         }
     };
+    // The console needs BootInfo, so it starts after validation, and the
+    // banner, already on serial, is drawn again on screen.
+    match fb::init(&info) {
+        Ok(()) => {
+            use core::fmt::Write as _;
+            let _ = writeln!(fb::Console, "FZKML kernel {VERSION} (source {SOURCE_REV})");
+        }
+        Err(why) => kprintln!("framebuffer: {why}; serial only"),
+    }
     report(&info);
     if let Some((what, start, len)) = reservation_overlapping_usable(&info) {
         kprintln!(
@@ -85,6 +99,18 @@ pub extern "sysv64" fn _start(boot_info: *const u8) -> ! {
     let cmdline = info.cmdline();
     if cmdline.split(' ').any(|w| w == "fzkml.test=panic") {
         panic!("forced by fzkml.test=panic");
+    }
+    if cfg!(feature = "qemu-test") && cmdline.split(' ').any(|w| w == "fzkml.test=framebuffer") {
+        if !fb::active() {
+            kprintln!("fzkml-test: kernel-framebuffer fail");
+            arch::exit_qemu(EXIT_FAIL);
+        }
+        // The harness takes its screenshot when it sees this line; give it
+        // time before the run ends.
+        kprintln!("fzkml-fb: banner on screen");
+        arch::wait_ms(3000);
+        kprintln!("fzkml-test: kernel-framebuffer pass");
+        arch::exit_qemu(EXIT_PASS);
     }
     if cfg!(feature = "qemu-test") && cmdline.split(' ').any(|w| w == "fzkml.test=banner") {
         kprintln!("fzkml-test: kernel-banner pass");
@@ -190,8 +216,8 @@ fn report(info: &BootInfo<'_>) {
         h.kernel_virt_start.get(),
         h.kernel_size.get()
     );
-    if h.flags.get() & FLAG_FRAMEBUFFER == 0 {
-        kprintln!("framebuffer: none; serial only");
+    if let Some((w, h)) = fb::size() {
+        kprintln!("framebuffer: {w}x{h} console");
     }
     kprintln!("cmdline: {:?}", info.cmdline());
 }
