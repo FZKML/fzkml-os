@@ -193,6 +193,14 @@ name = "fzkml-kernel"
 version = "0.0.0"
 
 [[package]]
+name = "fzkml-mkimage"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "fzkml-qemu"
 version = "0.1.0"
 dependencies = [

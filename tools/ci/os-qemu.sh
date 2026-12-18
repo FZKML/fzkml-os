@@ -28,9 +28,23 @@ step "build BIOS boot-sector stubs"
 "$harness" stub-bios --out "$out/inputs/bios-fail.img" --exit-value 0x11
 "$harness" stub-bios --out "$out/inputs/bios-hang.img" --hang
 
+step "build a disk image with mkimage (KOS-105)"
+# The EFI stub stands in for the UEFI loader (KOS-104) at
+# \EFI\BOOT\BOOTX64.EFI: OVMF must find and run it from the GPT/FAT32 image.
+# The image (about 133 MiB) stays out of OUT_DIR, which is uploaded; its
+# SHA-256 is in the record and the manifest is kept.
+cargo build -p fzkml-mkimage --locked
+cargo build -p fzkml-kernel --target x86_64-unknown-none --locked
+disk_dir="$(mktemp -d)"
+trap 'rm -rf "$disk_dir"' EXIT
+target/debug/fzkml-mkimage --loader-efi "$efi_stub" \
+  --kernel target/x86_64-unknown-none/debug/fzkml-kernel \
+  --out "$disk_dir/stub-disk.img" --manifest "$out/inputs/stub-disk-manifest.json"
+
 # name | expected outcome | harness arguments
 cases=(
   "ovmf-efi-stub-pass|pass|--firmware ovmf --efi-app $efi_stub"
+  "ovmf-mkimage-disk-stub-pass|pass|--firmware ovmf --disk $disk_dir/stub-disk.img"
   "seabios-boot-sector-pass|pass|--firmware seabios --disk $out/inputs/bios-pass.img"
   "seabios-boot-sector-fail|fail|--firmware seabios --disk $out/inputs/bios-fail.img"
   "seabios-boot-sector-timeout|timeout|--firmware seabios --disk $out/inputs/bios-hang.img --timeout-secs 10"

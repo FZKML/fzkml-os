@@ -38,6 +38,11 @@ role = "host-tool"
 target = "x86_64-unknown-linux-gnu"
 
 [[workspace]]
+name = "fzkml-mkimage"
+role = "host-tool"
+target = "x86_64-unknown-linux-gnu"
+
+[[workspace]]
 name = "fzkml-unsafe-audit"
 role = "host-tool"
 target = "x86_64-unknown-linux-gnu"
@@ -85,15 +90,15 @@ admitted = "KOS-011 (#12)"
 [[crate]]
 name = "serde_json"
 version = "1.0.157"
-used-by = ["fzkml-deps-ledger", "fzkml-qemu", "fzkml-unsafe-audit"]
+used-by = ["fzkml-deps-ledger", "fzkml-mkimage", "fzkml-qemu", "fzkml-unsafe-audit"]
 purpose = "Read `cargo metadata` and pins.json; write evidence records."
 admitted = "KOS-011 (#12); raised from 1.0.145 in KOS-009 (#10) for RUSTSEC-2026-0649 and RUSTSEC-2026-0650"
 
 [[crate]]
 name = "sha2"
 version = "0.10.9"
-used-by = ["fzkml-qemu", "fzkml-unsafe-audit"]
-purpose = "SHA-256 of boot images and firmware; digests of unsafe sites."
+used-by = ["fzkml-mkimage", "fzkml-qemu", "fzkml-unsafe-audit"]
+purpose = "SHA-256 of boot images and firmware; digests of unsafe sites; the image manifest and boot map."
 admitted = "KOS-011 (#12)"
 
 [[crate]]

@@ -78,8 +78,7 @@ CONTRACT: dict[str, dict[str, str]] = {
     "deps": {"state": "separate", "workflow": "os-deps.yml", "check": "deps"},
     "unsafe": {"state": "separate", "workflow": "os-unsafe.yml", "check": "audit"},
     "fuzz": {"state": "separate", "workflow": "os-fuzz.yml", "check": "fuzz"},
-    "image": {"state": "planned", "workflow": "os-image.yml",
-              "tracking": "KOS-105, #126"},
+    "image": {"state": "separate", "workflow": "os-image.yml", "check": "image"},
     "kernel": {"state": "planned", "workflow": "os-kernel.yml",
                "tracking": "KOS-202, #139"},
 }
