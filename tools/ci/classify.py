@@ -53,6 +53,9 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Cargo.lock", (FULL,)),
     ("rust-toolchain.toml", (FULL,)),
     (".cargo/*", (FULL,)),
+    # What a checkout writes: every file of every build.
+    (".gitattributes", (FULL,)),
+    ("*/.gitattributes", (FULL,)),
     ("rustfmt.toml", ("build",)),
     ("deny.toml", ("deps",)),
     # Lane scripts select their own lane.
@@ -71,6 +74,7 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("tools/ci/governance-negative.sh", ()),
     ("tools/ci/os-deps.sh", ("deps",)),
     ("tools/ci/deps-negative.sh", ("deps",)),
+    ("tools/ci/deps-tool-negative.sh", ("deps",)),
     ("tools/ci/unsafe-*", ("unsafe",)),
     ("tools/ci/os-fuzz.sh", ("fuzz",)),
     ("tools/ci/os-image.sh", ("image",)),
@@ -112,6 +116,7 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("docs/porting/*", ("fixtures",)),
     ("unsafe-inventory.txt", ("unsafe",)),
     ("governance/unsafe-allowlist.toml", ("unsafe",)),
+    ("governance/allowed_signers", ("unsafe",)),
     ("compliance/*", ("deps",)),
     # Documentation and project governance: the always-running governance
     # workflow checks these; no lane needed.
