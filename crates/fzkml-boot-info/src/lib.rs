@@ -36,12 +36,14 @@
 //! [`BootInfoError::BadTotalSize`]. Bytes past `total_size` are ignored.
 #![no_std]
 
+mod build;
 mod encode;
 mod validate;
 
 #[doc(hidden)]
 pub mod fuzz;
 
+pub use build::{BuildError, Range, build_map};
 pub use encode::{BootInfoParts, EncodeError};
 pub use validate::{BootInfo, parse, validate};
 
