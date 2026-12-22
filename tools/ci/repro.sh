@@ -32,6 +32,9 @@ cargo fetch --locked
 [[ ! -d "$home/registry" ]] || cp -r "$home/registry" "$work/another-cargo-home/registry"
 
 build "$PWD" "$home" "$PWD/target/repro" "$work/here"
+# The second build also starts from an environment that asks for other codegen
+# settings, which repro-env.sh must override.
+export CARGO_INCREMENTAL=1 CARGO_PROFILE_DEV_OPT_LEVEL=1
 build "$work/another/checkout/path" "$work/another-cargo-home" "$work/target" "$work/there"
 
 echo "source $FZKML_SOURCE_REV"

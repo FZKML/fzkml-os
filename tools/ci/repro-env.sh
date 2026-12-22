@@ -7,11 +7,15 @@
 #   and debug info;
 # - the UEFI loader is linked without a PDB reference and with a
 #   content-derived timestamp (/Brepro);
-# - the kernel is stamped with the checked-out commit.
+# - the kernel is stamped with the checked-out commit;
+# - incremental compilation is off, because it splits crates into different
+#   codegen units. CI turns it off and a developer's machine does not.
 #
 # The flags add to the target flags in .cargo/config.toml. A RUSTFLAGS
-# variable would replace those, so it is cleared.
-unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
+# variable would replace those, so it is cleared, and so are the variables that
+# override the profiles in Cargo.toml.
+unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_RUSTFLAGS "${!CARGO_PROFILE_@}"
+export CARGO_INCREMENTAL=0
 _remap="--remap-path-prefix=$PWD=/fzkml-os --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
 export CARGO_TARGET_X86_64_UNKNOWN_NONE_RUSTFLAGS="$_remap"
 export CARGO_TARGET_X86_64_UNKNOWN_UEFI_RUSTFLAGS="$_remap -Clink-arg=/Brepro -Clink-arg=/DEBUG:NONE"
