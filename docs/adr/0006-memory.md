@@ -117,6 +117,19 @@ Rules for the layout:
   that are static in the kernel image. The heap, stack and per-CPU regions
   exist only once the kernel has its own tables. Code that runs before then
   allocates nothing.
+- **KOS-205 builds the kernel's own tables** with `crates/fzkml-paging`, a
+  safe 4-level table editor tested on the host against a model. The kernel
+  links the loader's PDPTs for slots 472 and 508 into its new PML4 rather
+  than copying them, so the device window and framebuffer mappings keep
+  working across the switch; it then re-maps the framebuffer write-combining.
+  The physmap is built from runs of RAM-set entries with equal flags, using
+  the largest page that fits each run. Before loading CR3 the kernel programs
+  the PAT as `WB, WC, UC-, UC, WB, WP, UC-, WT`, the Linux layout (PA1 holds
+  WC, selected by PWT alone, so no entry needs the PAT bit), runs `wbinvd`,
+  then loads CR3.
+- **The kernel leaves the boot stack** right after the switch: it allocates
+  guarded IST stacks for the double-fault, NMI and machine-check entries, and
+  a guarded 64 KiB main stack in slot 456, and continues there.
 
 ## Physical frame allocator
 
@@ -391,7 +404,7 @@ taken up.
 | M2 | Kernel heap cap | 1/16 of usable memory at boot, at least 16 MiB and at most 1 GiB. Measured against the G2 workload | Session B, KOS-207 | KOS-207 |
 | M3 | Per-CPU area size and maximum CPU count | 64 KiB per CPU, at most 256 CPUs in v1 | Session B, KOS-211 | KOS-211 |
 | M4 | Thread kernel stack size | 16 KiB, raised only on measured overflow in tests | Session B, KOS-209 | KOS-209 |
-| M5 | Page-attribute table (PAT) layout for write-combining | Program the PAT with WC in an unused entry, as Linux does; until then the framebuffer stays uncached | Session B, KOS-205 | KOS-205 |
+| M5 | Page-attribute table (PAT) layout for write-combining | Program the PAT with WC in an unused entry, as Linux does; until then the framebuffer stays uncached. **Done in KOS-205:** PA1 = WC, the Linux layout | Session B, KOS-205 | KOS-205 |
 | M6 | Is the quarantine for undrainable DMA frames ever released? | No: the frames stay quarantined until reboot | Maintainer, ADR 0009 | KOS-401 |
 
 ## Consequences

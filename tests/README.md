@@ -54,6 +54,26 @@ artifact for KOS-206. The `fzkml-timer:` line gives the rate:
 fzkml-timer: requested 100 Hz (initial count 628404 at 62840456 Hz), 100 ticks in 1005649420 ns, measured 99.43 Hz, tolerance 10 %
 ```
 
+## Kernel page tables (KOS-205)
+
+`crates/fzkml-paging` is tested on the host against a model of the address
+space: fixed cases for each page size and refusal, and random sequences of
+map, unmap and protect compared with the model (`FZKML_PROPTEST_CASES`,
+default 4000). Miri runs the fixed cases.
+
+In the kernel, after the switch to its own tables:
+
+| Test | Checks |
+|---|---|
+| `vm.map-unmap-round-trip` | A 4 KiB heap-slot mapping reads back through its physmap alias, unmaps, and leaves the frame allocator's counts unchanged |
+| `vm.wx-walk` | A walk of every leaf finds none writable and executable, and none executable outside the kernel's text |
+| `vm.guard-page-faults` | Touching the guard page under a kernel stack raises #PF (own boot) |
+| `vm.write-text-faults` | Writing the kernel's text raises #PF (own boot) |
+| `vm.exec-data-faults` | Calling into the kernel's data raises #PF (own boot) |
+
+`cpu.stack-overflow-double-fault` now overflows a stack from `stack::alloc`
+onto its guard page, so it exercises the real stack layout.
+
 ## Symbolising a kernel backtrace (KOS-210)
 
 A panic or fatal exception prints `fzkml-diag: build-id ...` and

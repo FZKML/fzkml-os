@@ -24,7 +24,9 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 
 use fzkml_boot_info::{BootInfo, MemoryKind, PAGE_SIZE};
 
-use crate::{EXIT_FAIL, EXIT_PASS, apic, arch, clock, devmap, irq, kprintln, serial};
+use crate::{
+    EXIT_FAIL, EXIT_PASS, apic, arch, clock, devmap, frames, irq, kprintln, serial, stack, vm,
+};
 
 /// What a test must do to pass.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,6 +90,36 @@ pub(crate) static TESTS: &[Test] = &[
         run: protection_features,
     },
     Test {
+        name: "vm.map-unmap-round-trip",
+        expect: Expect::Pass,
+        suite: true,
+        run: vm_map_unmap_round_trip,
+    },
+    Test {
+        name: "vm.wx-walk",
+        expect: Expect::Pass,
+        suite: true,
+        run: vm_wx_walk,
+    },
+    Test {
+        name: "vm.guard-page-faults",
+        expect: Expect::Fault(14),
+        suite: false,
+        run: vm_guard_page_faults,
+    },
+    Test {
+        name: "vm.write-text-faults",
+        expect: Expect::Fault(14),
+        suite: false,
+        run: vm_write_text_faults,
+    },
+    Test {
+        name: "vm.exec-data-faults",
+        expect: Expect::Fault(14),
+        suite: false,
+        run: vm_exec_data_faults,
+    },
+    Test {
         name: "devmap.reuses-pages",
         expect: Expect::Pass,
         suite: true,
@@ -140,6 +172,24 @@ pub(crate) static TESTS: &[Test] = &[
         expect: Expect::Fault(14),
         suite: false,
         run: nested_fault_backtrace,
+    },
+    Test {
+        name: "frames.exhaustion",
+        expect: Expect::Pass,
+        suite: true,
+        run: frames_exhaustion,
+    },
+    Test {
+        name: "frames.below-4g",
+        expect: Expect::Pass,
+        suite: true,
+        run: frames_below_4g,
+    },
+    Test {
+        name: "frames.bad-free-refused",
+        expect: Expect::Pass,
+        suite: true,
+        run: frames_bad_free_refused,
     },
     Test {
         name: "selftest.should-panic",
@@ -344,6 +394,142 @@ fn pit_wait(_: &BootInfo<'_>) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// KOS-203's acceptance test: allocate single frames until the allocator
+/// is empty, then free every frame of every region, and end with the
+/// starting statistics and free blocks.
+///
+/// Holding the allocated addresses would need memory. Instead: the number
+/// allocated must equal the starting free count, and then each frame of the
+/// boot regions must free successfully exactly once. Together these show
+/// that every frame was handed out exactly once.
+fn frames_exhaustion(info: &BootInfo<'_>) -> Result<(), &'static str> {
+    let physmap = info.header().physmap_virt_base.get();
+    crate::frames::with(|f| {
+        let start = f.alloc.stats();
+        let blocks_before = f.alloc.free_block_counts();
+        kprintln!("ktest: frames before: {start}");
+        check(start.free_frames > 0, "no free frames at start")?;
+        // The kernel's own tables and stacks (KOS-205) hold frames by now,
+        // so freeing every frame of every region is no longer right. The
+        // test records what it allocates in a shadow bitmap, one bit per
+        // frame of the span, taken from the allocator itself; that also
+        // catches a frame handed out twice.
+        let span = f.alloc.span();
+        let bytes = span.frames().div_ceil(8).next_multiple_of(PAGE_SIZE);
+        let order = (0..=fzkml_memory::MAX_ORDER)
+            .find(|&o| fzkml_memory::block_bytes(o) >= bytes)
+            .ok_or("span too large for the test's shadow bitmap")?;
+        let shadow_phys = f.alloc.allocate(order).map_err(|_| "no shadow bitmap")?;
+        let shadow = shadow_bitmap(physmap + shadow_phys, bytes);
+        shadow.fill(0);
+        let shadow_frames = fzkml_memory::block_bytes(order) / PAGE_SIZE;
+        let mut count = 0u64;
+        while let Ok(p) = f.alloc.allocate(0) {
+            check(
+                f.regions
+                    .as_slice()
+                    .iter()
+                    .any(|r| r.start() <= p && p + PAGE_SIZE <= r.end()),
+                "frame outside the boot regions",
+            )?;
+            check(
+                !(f.storage.start() <= p && p < f.storage.end()),
+                "frame inside the allocator's own bitmap",
+            )?;
+            let i = ((p - span.start()) / PAGE_SIZE) as usize;
+            check(
+                shadow[i / 8] & (1 << (i % 8)) == 0,
+                "frame handed out twice",
+            )?;
+            shadow[i / 8] |= 1 << (i % 8);
+            count += 1;
+        }
+        let empty = f.alloc.stats();
+        kprintln!("ktest: frames exhausted after {count}: {empty}");
+        check(
+            count + shadow_frames == start.free_frames,
+            "allocated count differs from free count",
+        )?;
+        check(
+            empty.free_frames == 0 && empty.largest_free_order.is_none(),
+            "allocator not empty at exhaustion",
+        )?;
+        for (byte, &bits) in shadow.iter().enumerate() {
+            for bit in (0..8).filter(|b| bits & (1 << b) != 0) {
+                let p = span.start() + (byte * 8 + bit) as u64 * PAGE_SIZE;
+                f.alloc
+                    .free(p, 0)
+                    .map_err(|_| "freeing an allocated frame failed")?;
+            }
+        }
+        f.alloc
+            .free(shadow_phys, order)
+            .map_err(|_| "freeing the shadow bitmap failed")?;
+        let end = f.alloc.stats();
+        kprintln!("ktest: frames after: {end}");
+        check(end == start, "statistics differ from the start")?;
+        check(
+            f.alloc.free_block_counts() == blocks_before,
+            "free blocks differ from the start",
+        )
+    })
+    .unwrap_or(Err("frame allocator not initialised"))
+}
+
+/// The exhaustion test's shadow bitmap: `bytes` bytes at `virt`.
+#[allow(unsafe_code)]
+fn shadow_bitmap<'a>(virt: u64, bytes: u64) -> &'a mut [u8] {
+    // SAFETY: `virt` is the physmap address of a block the test just took
+    // from the frame allocator, at least `bytes` long, so it is `Usable`
+    // RAM mapped read/write that nothing else references; the test frees
+    // the block only after its last use of the slice, and every bit
+    // pattern is a valid `u8`.
+    unsafe { core::slice::from_raw_parts_mut(virt as *mut u8, bytes as usize) }
+}
+
+/// An address-limited allocation (ADR 0006, DMA region policy) ends below
+/// the limit, is aligned, and frees back to the start.
+fn frames_below_4g(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    const LIMIT: u64 = 1 << 32;
+    const ORDER: u8 = 4;
+    crate::frames::with(|f| {
+        let start = f.alloc.stats();
+        let p = f
+            .alloc
+            .allocate_below(ORDER, LIMIT)
+            .map_err(|_| "no 64 KiB block below 4 GiB")?;
+        let size = fzkml_memory::block_bytes(ORDER);
+        check(p.is_multiple_of(size), "block not aligned to its size")?;
+        check(p + size <= LIMIT, "block ends above the limit")?;
+        check(
+            p >= fzkml_memory::LOW_MEMORY_END,
+            "block below 1 MiB handed out",
+        )?;
+        f.alloc.free(p, ORDER).map_err(|_| "free failed")?;
+        check(f.alloc.stats() == start, "statistics differ after free")
+    })
+    .unwrap_or(Err("frame allocator not initialised"))
+}
+
+/// Frees the allocator must refuse, in the kernel build: a double free,
+/// memory below 1 MiB, and the allocator's own bitmap. None changes the
+/// statistics.
+fn frames_bad_free_refused(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    crate::frames::with(|f| {
+        let start = f.alloc.stats();
+        let p = f.alloc.allocate(0).map_err(|_| "no free frame")?;
+        f.alloc.free(p, 0).map_err(|_| "free failed")?;
+        check(f.alloc.free(p, 0).is_err(), "double free accepted")?;
+        check(f.alloc.free(0, 0).is_err(), "free of physical 0 accepted")?;
+        check(
+            f.alloc.free(f.storage.start(), 0).is_err(),
+            "free of the bitmap storage accepted",
+        )?;
+        check(f.alloc.stats() == start, "statistics changed")
+    })
+    .unwrap_or(Err("frame allocator not initialised"))
+}
+
 fn selftest_should_panic(_: &BootInfo<'_>) -> Result<(), &'static str> {
     panic!("selftest.should-panic panics on purpose");
 }
@@ -370,47 +556,20 @@ fn protection_features(_: &BootInfo<'_>) -> Result<(), &'static str> {
     check(f.wp, "CR0.WP is off")
 }
 
-/// A 16 KiB stack with an unmapped guard page below it, for the overflow
-/// test. In the kernel image's `.bss`, which the loader maps with 4 KiB
-/// pages.
-#[repr(C, align(4096))]
-struct GuardedStack {
-    guard: [core::sync::atomic::AtomicU64; 512],
-    stack: [core::sync::atomic::AtomicU64; 2048],
-}
-
-static OVERFLOW_STACK: GuardedStack = GuardedStack {
-    guard: [const { core::sync::atomic::AtomicU64::new(0) }; 512],
-    stack: [const { core::sync::atomic::AtomicU64::new(0) }; 2048],
-};
-
-/// Unbounded recursion on [`OVERFLOW_STACK`]: the push that reaches the
-/// guard page faults, the page-fault frame cannot be pushed either, and
-/// the CPU raises a double fault, which runs on IST1.
-#[allow(unsafe_code)]
-fn stack_overflow_double_fault(info: &BootInfo<'_>) -> Result<(), &'static str> {
-    let guard = &raw const OVERFLOW_STACK.guard as u64;
-    let top = &raw const OVERFLOW_STACK.stack as u64 + 2048 * 8;
+/// Unbounded recursion on a guarded kernel stack (KOS-205): the push that
+/// reaches the guard page faults, the page-fault frame cannot be pushed
+/// either, and the CPU raises a double fault, which runs on IST1, itself a
+/// guarded stack.
+fn stack_overflow_double_fault(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    let st = stack::alloc(4)?;
     check(
-        crate::paging::unmap_4k(info, guard),
-        "guard page is not mapped by a 4 KiB page",
+        vm::translate(st.guard()).is_none(),
+        "the guard page is mapped",
     )?;
-    // SAFETY: switches to the test stack, whose guard page is now
-    // unmapped, and recurses until it overflows. Nothing returns: the
-    // double-fault handler ends the run.
-    unsafe {
-        core::arch::asm!(
-            "mov rsp, {top}",
-            "call {f}",
-            "ud2",
-            top = in(reg) top,
-            f = sym overflow,
-            options(noreturn),
-        )
-    }
+    stack::run_on(st, overflow, 0)
 }
 
-extern "sysv64" fn overflow() -> ! {
+extern "sysv64" fn overflow(_: u64) -> ! {
     let n = recurse(0);
     panic!("recursion returned {n}");
 }
@@ -614,4 +773,116 @@ fn timer_tick_rate(_: &BootInfo<'_>) -> Result<(), &'static str> {
         measured.abs_diff(TICK_HZ) * 100 <= TICK_HZ * TICK_TOLERANCE_PERCENT,
         "timer rate outside the tolerance",
     )
+}
+
+// --- KOS-205: kernel page tables -------------------------------------------
+
+/// A free page of the heap slot, for the round trip (nothing else maps the
+/// heap until KOS-207).
+const TEST_VIRT: u64 = 0xFFFF_E000_0000_0000 + 0x7_0000;
+
+/// Map a fresh frame, write through the mapping, read it back through the
+/// physmap, unmap it, and leave the frame counters as they were.
+#[allow(unsafe_code)]
+fn vm_map_unmap_round_trip(info: &BootInfo<'_>) -> Result<(), &'static str> {
+    // The first table under the heap slot is allocated here, once; count
+    // free frames after a warm-up map and unmap.
+    let warm = frames::alloc_zeroed().ok_or("no frame")?;
+    vm::map_4k(TEST_VIRT, warm, fzkml_paging::Flags::READ_WRITE)
+        .map_err(|_| "warm-up map failed")?;
+    vm::unmap_4k(TEST_VIRT).map_err(|_| "warm-up unmap failed")?;
+    frames::free(warm, 0);
+    let before = frames::stats();
+
+    let phys = frames::alloc_zeroed().ok_or("no frame")?;
+    vm::map_4k(TEST_VIRT, phys, fzkml_paging::Flags::READ_WRITE).map_err(|_| "map failed")?;
+    let m = vm::translate(TEST_VIRT).ok_or("mapping not visible")?;
+    check(
+        m.phys == phys && m.flags.writable && !m.flags.executable,
+        "wrong mapping",
+    )?;
+    let p = (TEST_VIRT + 56) as *mut u64;
+    // SAFETY: TEST_VIRT was just mapped read/write to a frame only this
+    // test uses; the word is inside that page and aligned.
+    unsafe { p.write_volatile(0xF2C3_205A) };
+    let alias = (info.header().physmap_virt_base.get() + phys + 56) as *const u64;
+    // SAFETY: the frame is usable RAM, mapped in the physmap; the same word.
+    let seen = unsafe { alias.read_volatile() };
+    check(seen == 0xF2C3_205A, "physmap alias does not see the write")?;
+    check(
+        vm::unmap_4k(TEST_VIRT) == Ok(phys),
+        "unmap returned another frame",
+    )?;
+    check(
+        vm::translate(TEST_VIRT).is_none(),
+        "still mapped after unmap",
+    )?;
+    frames::free(phys, 0);
+    let after = frames::stats();
+    kprintln!(
+        "ktest: round trip at {TEST_VIRT:#x} via frame {phys:#x}; free frames {} -> {}",
+        before.free_frames,
+        after.free_frames
+    );
+    check(after == before, "frame counters changed")
+}
+
+/// ADR 0006 W^X walk: no leaf of the kernel's tables is writable and
+/// executable, and only the image's text is executable.
+fn vm_wx_walk(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    let (text_start, text_end) = vm::text();
+    let (mut leaves, mut wx, mut exec_outside) = (0u64, 0u64, 0u64);
+    vm::for_each_leaf(&mut |m| {
+        leaves += 1;
+        if m.flags.writable && m.flags.executable {
+            wx += 1;
+        }
+        if m.flags.executable && !(m.virt >= text_start && m.virt + m.size.bytes() <= text_end) {
+            exec_outside += 1;
+        }
+    });
+    kprintln!(
+        "ktest: {leaves} leaves; {wx} writable+executable; {exec_outside} executable outside text"
+    );
+    check(wx == 0, "a leaf is writable and executable")?;
+    check(
+        exec_outside == 0,
+        "a leaf outside kernel text is executable",
+    )
+}
+
+/// A write just below a guarded kernel stack hits the guard page.
+#[allow(unsafe_code)]
+fn vm_guard_page_faults(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    let st = stack::alloc(4)?;
+    let p = (st.bottom - 8) as *mut u64;
+    // SAFETY: meant to fault: the page below the stack is unmapped, so the
+    // write never completes and the page-fault handler ends the run.
+    unsafe { p.write_volatile(1) };
+    Err("the write to the guard page did not fault")
+}
+
+/// Kernel text is read-only: writing to a function faults.
+#[allow(unsafe_code)]
+fn vm_write_text_faults(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    let p = vm_write_text_faults as *const () as *mut u8;
+    // SAFETY: meant to fault: kernel text is mapped read-execute and
+    // CR0.WP is set, so the write never completes.
+    unsafe { p.write_volatile(0xCC) };
+    Err("the write to kernel text did not fault")
+}
+
+/// A `ret` instruction in writable data, which is mapped NX.
+static DATA_RET: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0xC3);
+
+/// Executing data faults: call into `.data`.
+#[allow(unsafe_code)]
+fn vm_exec_data_faults(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    let target = &raw const DATA_RET as *const ();
+    // SAFETY: meant to fault: the byte is a `ret`, but its page is mapped
+    // NX, so the instruction fetch faults before it runs. Were it to run,
+    // `ret` would return here and the test would report failure.
+    let f: extern "sysv64" fn() = unsafe { core::mem::transmute(target) };
+    f();
+    Err("executing data did not fault")
 }

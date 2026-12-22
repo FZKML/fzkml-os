@@ -1,0 +1,17 @@
+[package]
+name = "fzkml-paging"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "x86-64 4-level page-table logic behind a table-memory trait, for the FZKML kernel (KOS-205)"
+
+[lib]
+bench = false
+
+# No dependencies.
+
+[lints]
+workspace = true
