@@ -154,6 +154,11 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("tools/ci/os-fuzz.sh", ("fuzz",)),
     ("tools/ci/os-image.sh", ("image",)),
     ("tools/ci/os-kernel.sh", ("kernel",)),
+    # The reproducible build is checked by os-image.
+    ("tools/ci/repro.sh", ("image",)),
+    ("tools/ci/repro-env.sh", ("image",)),
+    # Run by hand for gate G1, by no lane.
+    ("tools/ci/g1.sh", ()),
     # Code that runs on the machine: kernel, loaders, drivers, services.
     ("kernel/*", ("build", "qemu", "image", "kernel", "unsafe")),
     ("boot/*", ("build", "qemu", "image", "kernel", "unsafe")),

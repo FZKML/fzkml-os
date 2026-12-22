@@ -16,6 +16,9 @@
 # 4. Check the BIOS stages in the image: stage 1 in the MBR code area with
 #    the stage-2 LBA patched in, stage 2 at that LBA.
 #
+# 5. Build the kernel and loaders from two checkout paths and two cargo homes;
+#    the digests must be equal (KOS-113, tools/ci/repro.sh).
+#
 # OUT_DIR gets both manifests, the digests and a log; not the images.
 set -euo pipefail
 
@@ -122,6 +125,9 @@ PY
 } | tee "$out/compare.log"
 grep -q '^FAILED' "$out/compare.log" && failed=1
 
+step "same digests from another path"
+tools/ci/repro.sh "$out/repro.txt" || failed=1
+
 {
   echo "## os-image"
   echo
@@ -133,6 +139,12 @@ grep -q '^FAILED' "$out/compare.log" && failed=1
   echo
   echo '```'
   cat "$out/compare.log"
+  echo '```'
+  echo
+  echo "Reproducible build (kernel and loaders, \`qemu-test\`), from two paths:"
+  echo
+  echo '```'
+  cat "$out/repro.txt" 2>/dev/null || echo "FAILED: digests differ"
   echo '```'
 } >> "$summary"
 

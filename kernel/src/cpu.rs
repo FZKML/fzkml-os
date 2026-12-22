@@ -300,7 +300,7 @@ fn setup_protection() {
     if supported != 0 {
         write_cr4(read_cr4() | supported);
     }
-    let cr4 = read_cr4();
+    let cr4 = enabled_cr4();
     SMEP.store(cr4 & CR4_SMEP != 0, Relaxed);
     SMAP.store(cr4 & CR4_SMAP != 0, Relaxed);
     UMIP.store(cr4 & CR4_UMIP != 0, Relaxed);
