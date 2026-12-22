@@ -10,6 +10,7 @@ description = "ABI v0 numbers and layouts (ADR 0007, ADR 0008), shared by the ke
 
 [lib]
 bench = false
+doctest = false
 
 [dependencies]
 # Ledger: compliance/dependencies.toml. Only `derive`; no `std`, no `alloc`.
