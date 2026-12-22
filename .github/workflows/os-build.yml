@@ -28,15 +28,31 @@ jobs:
         with:
           persist-credentials: false
 
+      # Diagnostics first, before anything is installed: the manifest means
+      # the upload below always has a file, so an early failure keeps its own
+      # message instead of gaining a "no files found" error.
+      - name: Start diagnostics
+        id: diag
+        run: tools/ci/ci-diag.sh init "$RUNNER_TEMP/diag" os-build
+
       - name: Build and check
-        run: tools/ci/os-build.sh "$RUNNER_TEMP/os-build"
+        run: tools/ci/ci-diag.sh run "$RUNNER_TEMP/diag" os-build -- tools/ci/os-build.sh "$RUNNER_TEMP/os-build"
+
+      - name: Tool versions and failing stage
+        if: always() && steps.diag.outcome == 'success'
+        run: |
+          tools/ci/ci-diag.sh versions "$RUNNER_TEMP/diag"
+          tools/ci/ci-diag.sh summary "$RUNNER_TEMP/diag"
 
       # CI output is untrusted, whatever the trigger. Its name says so, and it
       # is never published or attached to a release.
       - name: Upload untrusted build output
+        if: always() && steps.diag.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: untrusted-os-build-${{ github.sha }}
-          path: ${{ runner.temp }}/os-build
+          path: |
+            ${{ runner.temp }}/diag
+            ${{ runner.temp }}/os-build
           if-no-files-found: error
           retention-days: 14
