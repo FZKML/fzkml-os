@@ -25,7 +25,9 @@ Host-side tools.
   contract says how this branch runs each lane (called, planned or separate);
   `--check-contract` holds it to the workflow files, and `ci-summary` fails a
   selected called lane that is missing, failed, cancelled or skipped, and
-  names every selected planned lane as a gap.
+  names every selected planned lane as a gap. `bootinfo_diff.py` compares
+  the BootInfo of the two boot paths and fails on a difference ADR 0003 does
+  not expect (KOS-110).
 - `fixtures/`: `boot_info_vectors.py` writes and checks the BootInfo v1
   golden fixtures in `crates/fzkml-boot-info/tests/vectors/` (KOS-101), by
   hand from ADR 0003's offsets. `elf_corpus.py` does the same for the

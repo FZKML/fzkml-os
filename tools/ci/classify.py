@@ -128,6 +128,10 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     # banners) and os-kernel (suite boots); its tests run in os-build.
     ("tools/ci/dual_boot.py", ("build", "qemu", "kernel")),
     ("tools/ci/test_dual_boot.py", ("build",)),
+    # BootInfo compared across the boot paths (KOS-110): run by os-kernel; its
+    # tests run in os-build.
+    ("tools/ci/bootinfo_diff.py", ("build", "kernel")),
+    ("tools/ci/test_bootinfo_diff.py", ("build",)),
     # Shared by the lane workflows: failure diagnostics (os-build, os-image,
     # os-qemu, os-kernel) and the pinned QEMU install (os-qemu, os-kernel).
     ("tools/ci/ci-diag.sh", ("build", "qemu", "image", "kernel")),
