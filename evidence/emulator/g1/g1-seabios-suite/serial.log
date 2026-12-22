@@ -1,0 +1,78 @@
+
+fzkml-boot-bios stage 2
+stage 2: entering long mode
+fzkml-boot-bios 0.0.0
+kernel-sha256 840bb20b3248f65b5e92c3672fc5642a0f7e930adfa755c84c0def89f0da3ce7
+loader: kernel 0x12d8000+0x70000 entry 0xffffffff80000000, 21 map entries; entering kernel
+
+FZKML kernel 0.0.0 (source d90d3866870b)
+framebuffer: none; serial only
+bootinfo: v1 from bios, 864 bytes
+loader: fzkml-boot-bios 0.0.0
+memory: 21 map entries, 253520 KiB usable
+kernel: phys 0x12d8000 virt 0xffffffff80000000 size 0x70000
+cpu: nx on wp on smep off smap off umip off
+fzkml-diag: build-id c478cc0f9f4b4dbbf0d452c4ec938568226aa9c4 source d90d3866870b
+cmdline: "fzkml.test=ktest"
+frames: span 0x0-0x10000000, bitmap 28 KiB at 0xffd8000, 2 regions, 0 KiB above 64 TiB ignored
+frames total=63341 (247 MiB) free=63341 (247 MiB) largest=4096 KiB
+initramfs: phys 0x12d6000 size 0x15
+vm: kernel tables at 0x176b000: 140 table pages, physmap 255 MiB, 0 x 1 GiB + 125 x 2 MiB + 1518 x 4 KiB pages; pat wb/wc/uc
+vm: running on guarded stack 0xffffe40000070000-0xffffe40000080000; ist stacks guarded
+acpi: rsdp revision 0 at 0xf52c0, rsdt at 0xffe229d with 5 tables
+acpi: madt at 0xffe2189: 1 processors, local apic 0xfee00000, 8259 pair present
+acpi: io-apic 0 at 0xfec00000, gsi base 0
+acpi: irq 0 -> gsi 2 ActiveHigh Edge
+acpi: irq 5 -> gsi 5 ActiveHigh Level
+acpi: irq 9 -> gsi 9 ActiveHigh Level
+acpi: irq 10 -> gsi 10 ActiveHigh Level
+acpi: irq 11 -> gsi 11 ActiveHigh Level
+acpi: hpet 0 at 0xfed00000
+apic: xapic id 0 version 0x14; 1 io-apic(s), 24 pins masked; 8259s masked
+clock: source hpet, calibrated against hpet over 50 ms
+clock: hpet 100000000 Hz, tsc 2107416736 Hz (invariant no), lapic timer 62785635 Hz at divide 16
+devmap: 4 pages mapped
+ktest: run boot-info.map-sorted
+fzkml-test: ktest.boot-info.map-sorted pass
+ktest: run boot-info.reservations-in-map
+fzkml-test: ktest.boot-info.reservations-in-map pass
+ktest: run boot-info.cmdline-selects-ktest
+fzkml-test: ktest.boot-info.cmdline-selects-ktest pass
+ktest: run arch.pit-wait
+fzkml-test: ktest.arch.pit-wait pass
+ktest: run cpu.breakpoint-returns
+cpu: breakpoint at 0xffffffff80013296
+fzkml-test: ktest.cpu.breakpoint-returns pass
+ktest: run cpu.protection-features
+ktest: cr4 protection bits: cpuid 0x0, enabled 0x0
+fzkml-test: ktest.cpu.protection-features pass
+ktest: run vm.map-unmap-round-trip
+ktest: round trip at 0xffffe00000070000 via frame 0xff42000; free frames 63169 -> 63169
+fzkml-test: ktest.vm.map-unmap-round-trip pass
+ktest: run vm.wx-walk
+ktest: 1675 leaves; 0 writable+executable; 0 executable outside text
+fzkml-test: ktest.vm.wx-walk pass
+ktest: run devmap.reuses-pages
+fzkml-test: ktest.devmap.reuses-pages pass
+ktest: run apic.serial-irq
+ktest: com1 irq 4 -> gsi 4 -> vector 0x34: 1 interrupt(s)
+fzkml-test: ktest.apic.serial-irq pass
+ktest: run clock.calibrated
+ktest: pit says 49999916 ns, clock says 50161340 ns
+fzkml-test: ktest.clock.calibrated pass
+ktest: run clock.monotonic
+ktest: 1000000 reads over 1550508710 ns; 0 backwards, source 0 backwards
+fzkml-test: ktest.clock.monotonic pass
+ktest: run timer.tick-rate
+fzkml-timer: requested 100 Hz (initial count 627856 at 62785635 Hz), 100 ticks in 1004929250 ns, measured 99.50 Hz, tolerance 10 %
+fzkml-test: ktest.timer.tick-rate pass
+ktest: run frames.exhaustion
+ktest: frames before: frames total=63341 (247 MiB) free=63169 (246 MiB) largest=4096 KiB
+ktest: frames exhausted after 63167: frames total=63341 (247 MiB) free=0 (0 MiB) largest=0 KiB
+ktest: frames after: frames total=63341 (247 MiB) free=63169 (246 MiB) largest=4096 KiB
+fzkml-test: ktest.frames.exhaustion pass
+ktest: run frames.below-4g
+fzkml-test: ktest.frames.below-4g pass
+ktest: run frames.bad-free-refused
+fzkml-test: ktest.frames.bad-free-refused pass
+ktest: 16 passed, 0 failed

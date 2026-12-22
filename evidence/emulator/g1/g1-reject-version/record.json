@@ -1,0 +1,111 @@
+{
+  "artifacts": [
+    {
+      "bytes": 3150336,
+      "path": "target/g1/build/reject-version.efi",
+      "role": "efi-app",
+      "sha256": "d6c1877cda215586d93cbf7f00b28ba76c6f50c4567ab4986a72b95ca424f0db",
+      "version": null
+    },
+    {
+      "bytes": 2970176,
+      "path": "target/g1/build/fzkml-kernel",
+      "role": "kernel",
+      "sha256": "840bb20b3248f65b5e92c3672fc5642a0f7e930adfa755c84c0def89f0da3ce7",
+      "version": null
+    }
+  ],
+  "command": [
+    "qemu-system-x86_64",
+    "-nodefaults",
+    "-machine",
+    "q35",
+    "-accel",
+    "tcg",
+    "-m",
+    "256M",
+    "-smp",
+    "1",
+    "-display",
+    "none",
+    "-monitor",
+    "none",
+    "-no-reboot",
+    "-serial",
+    "file:/home/user/fzkml-os/target/g1/g1-reject-version/serial.log",
+    "-debugcon",
+    "file:/home/user/fzkml-os/target/g1/g1-reject-version/firmware.log",
+    "-global",
+    "isa-debugcon.iobase=0x402",
+    "-device",
+    "isa-debug-exit,iobase=0xf4,iosize=0x04",
+    "-drive",
+    "format=raw,if=ide,snapshot=on,file=fat:/home/user/fzkml-os/target/g1/g1-reject-version/esp",
+    "-drive",
+    "if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd",
+    "-drive",
+    "if=pflash,format=raw,unit=1,file=/home/user/fzkml-os/target/g1/g1-reject-version/ovmf-vars.fd"
+  ],
+  "created_utc": "2026-12-22T16:49:48Z",
+  "environment": {
+    "harness": "fzkml-qemu",
+    "harness_version": "0.1.0",
+    "host_os": "Ubuntu 24.04.5 LTS",
+    "runner_image": null
+  },
+  "exit": {
+    "debug_exit_value": 17,
+    "duration_ms": 2358,
+    "process_exit_code": 35,
+    "timed_out": false
+  },
+  "expected_outcome": "fail",
+  "firmware": {
+    "files": [
+      {
+        "path": "/usr/share/OVMF/OVMF_CODE_4M.fd",
+        "role": "code",
+        "sha256": "ad23261d43116abc3747d59a7837fbf578c9586a8993f4eeba064cd07eccb083"
+      },
+      {
+        "path": "/usr/share/OVMF/OVMF_VARS_4M.fd",
+        "role": "vars",
+        "sha256": "5d2ac383371b408398accee7ec27c8c09ea5b74a0de0ceea6513388b15be5d1e"
+      }
+    ],
+    "name": "ovmf",
+    "pinned": true,
+    "version": "2024.02-2ubuntu0.10"
+  },
+  "machine": {
+    "accel": "tcg",
+    "cpus": 1,
+    "devices": [
+      "isa-debug-exit,iobase=0xf4,iosize=0x04",
+      "isa-debugcon,iobase=0x402",
+      "com1",
+      "ahci:vvfat-esp"
+    ],
+    "emulator": "qemu",
+    "emulator_version": "QEMU emulator version 8.2.2 (Debian 1:8.2.2+ds-0ubuntu1.20)",
+    "machine_type": "q35",
+    "memory_mib": 256
+  },
+  "name": "g1-reject-version",
+  "outcome": "fail",
+  "panic": {
+    "detected": false,
+    "message": null
+  },
+  "payload": "kernel",
+  "record_kind": "emulator",
+  "schema_version": "1.1.0",
+  "serial": {
+    "bytes": 484,
+    "path": "serial.log",
+    "sha256": "b73c380d8ae142372e4b00cd8bfee827620ca2bccb5e66f4101e546edb016a7a"
+  },
+  "source_revision": "d90d3866870b4d97d0608624bc86fbbafa3c40c1",
+  "source_tree_clean": true,
+  "tests": []
+}

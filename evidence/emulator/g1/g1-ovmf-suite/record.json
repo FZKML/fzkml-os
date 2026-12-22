@@ -1,0 +1,183 @@
+{
+  "artifacts": [
+    {
+      "bytes": 139460608,
+      "path": "target/g1/build/suite.img",
+      "role": "disk-image",
+      "sha256": "3e35408e46dc99914a9fc18fe961ed4ccc72b5dfdd48023c23907f477fa317ba",
+      "version": null
+    },
+    {
+      "bytes": 2970176,
+      "path": "target/g1/build/fzkml-kernel",
+      "role": "kernel",
+      "sha256": "840bb20b3248f65b5e92c3672fc5642a0f7e930adfa755c84c0def89f0da3ce7",
+      "version": null
+    },
+    {
+      "bytes": 282624,
+      "path": "target/g1/build/fzkml-boot-uefi.efi",
+      "role": "loader",
+      "sha256": "d7ea940efdd0880f7ccc378bf5a2c2e9db44b742297c8ecca53d1eb0a8c72d51",
+      "version": null
+    }
+  ],
+  "command": [
+    "qemu-system-x86_64",
+    "-nodefaults",
+    "-machine",
+    "q35",
+    "-accel",
+    "tcg",
+    "-m",
+    "256M",
+    "-smp",
+    "1",
+    "-display",
+    "none",
+    "-monitor",
+    "none",
+    "-no-reboot",
+    "-serial",
+    "file:/home/user/fzkml-os/target/g1/g1-ovmf-suite/serial.log",
+    "-debugcon",
+    "file:/home/user/fzkml-os/target/g1/g1-ovmf-suite/firmware.log",
+    "-global",
+    "isa-debugcon.iobase=0x402",
+    "-device",
+    "isa-debug-exit,iobase=0xf4,iosize=0x04",
+    "-drive",
+    "format=raw,if=ide,snapshot=on,file=/home/user/fzkml-os/target/g1/build/suite.img",
+    "-drive",
+    "if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd",
+    "-drive",
+    "if=pflash,format=raw,unit=1,file=/home/user/fzkml-os/target/g1/g1-ovmf-suite/ovmf-vars.fd"
+  ],
+  "created_utc": "2026-12-22T16:49:23Z",
+  "environment": {
+    "harness": "fzkml-qemu",
+    "harness_version": "0.1.0",
+    "host_os": "Ubuntu 24.04.5 LTS",
+    "runner_image": null
+  },
+  "exit": {
+    "debug_exit_value": 16,
+    "duration_ms": 7283,
+    "process_exit_code": 33,
+    "timed_out": false
+  },
+  "expected_outcome": "pass",
+  "firmware": {
+    "files": [
+      {
+        "path": "/usr/share/OVMF/OVMF_CODE_4M.fd",
+        "role": "code",
+        "sha256": "ad23261d43116abc3747d59a7837fbf578c9586a8993f4eeba064cd07eccb083"
+      },
+      {
+        "path": "/usr/share/OVMF/OVMF_VARS_4M.fd",
+        "role": "vars",
+        "sha256": "5d2ac383371b408398accee7ec27c8c09ea5b74a0de0ceea6513388b15be5d1e"
+      }
+    ],
+    "name": "ovmf",
+    "pinned": true,
+    "version": "2024.02-2ubuntu0.10"
+  },
+  "machine": {
+    "accel": "tcg",
+    "cpus": 1,
+    "devices": [
+      "isa-debug-exit,iobase=0xf4,iosize=0x04",
+      "isa-debugcon,iobase=0x402",
+      "com1",
+      "ahci:raw-disk"
+    ],
+    "emulator": "qemu",
+    "emulator_version": "QEMU emulator version 8.2.2 (Debian 1:8.2.2+ds-0ubuntu1.20)",
+    "machine_type": "q35",
+    "memory_mib": 256
+  },
+  "name": "g1-ovmf-suite",
+  "outcome": "pass",
+  "panic": {
+    "detected": false,
+    "message": null
+  },
+  "payload": "kernel",
+  "record_kind": "emulator",
+  "schema_version": "1.1.0",
+  "serial": {
+    "bytes": 4109,
+    "path": "serial.log",
+    "sha256": "1c445110f6c7b0fa0c24ad67b7433d25853ce4a95eab3390cee14f9f586ebe5b"
+  },
+  "source_revision": "d90d3866870b4d97d0608624bc86fbbafa3c40c1",
+  "source_tree_clean": true,
+  "tests": [
+    {
+      "name": "ktest.boot-info.map-sorted",
+      "outcome": "pass"
+    },
+    {
+      "name": "ktest.boot-info.reservations-in-map",
+      "outcome": "pass"
+    },
+    {
+      "name": "ktest.boot-info.cmdline-selects-ktest",
+      "outcome": "pass"
+    },
+    {
+      "name": "ktest.arch.pit-wait",
+      "outcome": "pass"
+    },
+    {
+      "name": "ktest.cpu.breakpoint-returns",
+      "outcome": "pass"
+    },
+    {
+      "name": "ktest.cpu.protection-features",
+      "outcome": "pass"
+    },
+    {
+      "name": "ktest.vm.map-unmap-round-trip",
+      "outcome": "pass"
+    },
+    {
+      "name": "ktest.vm.wx-walk",
+      "outcome": "pass"
+    },
+    {
+      "name": "ktest.devmap.reuses-pages",
+      "outcome": "pass"
+    },
+    {
+      "name": "ktest.apic.serial-irq",
+      "outcome": "pass"
+    },
+    {
+      "name": "ktest.clock.calibrated",
+      "outcome": "pass"
+    },
+    {
+      "name": "ktest.clock.monotonic",
+      "outcome": "pass"
+    },
+    {
+      "name": "ktest.timer.tick-rate",
+      "outcome": "pass"
+    },
+    {
+      "name": "ktest.frames.exhaustion",
+      "outcome": "pass"
+    },
+    {
+      "name": "ktest.frames.below-4g",
+      "outcome": "pass"
+    },
+    {
+      "name": "ktest.frames.bad-free-refused",
+      "outcome": "pass"
+    }
+  ]
+}

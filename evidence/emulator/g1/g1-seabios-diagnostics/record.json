@@ -1,0 +1,116 @@
+{
+  "artifacts": [
+    {
+      "bytes": 139460608,
+      "path": "target/g1/build/diagnostics.img",
+      "role": "disk-image",
+      "sha256": "f1b9d160a2981928e2ebe5e52a6627385a38520c8d98ffed95c69e5b8573b68c",
+      "version": null
+    },
+    {
+      "bytes": 2970176,
+      "path": "target/g1/build/fzkml-kernel",
+      "role": "kernel",
+      "sha256": "840bb20b3248f65b5e92c3672fc5642a0f7e930adfa755c84c0def89f0da3ce7",
+      "version": null
+    },
+    {
+      "bytes": 230800,
+      "path": "target/g1/build/fzkml-bios-stage2",
+      "role": "loader",
+      "sha256": "ac476e1aa51abf5524c50f2b1c8215e7edabd5951179f11a7cf59389c4af9a2d",
+      "version": null
+    }
+  ],
+  "command": [
+    "qemu-system-x86_64",
+    "-nodefaults",
+    "-machine",
+    "q35",
+    "-accel",
+    "tcg",
+    "-m",
+    "256M",
+    "-smp",
+    "1",
+    "-display",
+    "none",
+    "-monitor",
+    "none",
+    "-no-reboot",
+    "-serial",
+    "file:/home/user/fzkml-os/target/g1/g1-seabios-diagnostics/serial.log",
+    "-debugcon",
+    "file:/home/user/fzkml-os/target/g1/g1-seabios-diagnostics/firmware.log",
+    "-global",
+    "isa-debugcon.iobase=0x402",
+    "-device",
+    "isa-debug-exit,iobase=0xf4,iosize=0x04",
+    "-drive",
+    "format=raw,if=ide,snapshot=on,file=/home/user/fzkml-os/target/g1/build/diagnostics.img",
+    "-bios",
+    "/usr/share/seabios/bios-256k.bin"
+  ],
+  "created_utc": "2026-12-22T16:49:43Z",
+  "environment": {
+    "harness": "fzkml-qemu",
+    "harness_version": "0.1.0",
+    "host_os": "Ubuntu 24.04.5 LTS",
+    "runner_image": null
+  },
+  "exit": {
+    "debug_exit_value": 16,
+    "duration_ms": 3116,
+    "process_exit_code": 33,
+    "timed_out": false
+  },
+  "expected_outcome": "pass",
+  "firmware": {
+    "files": [
+      {
+        "path": "/usr/share/seabios/bios-256k.bin",
+        "role": "bios",
+        "sha256": "1a9ea4f17bcfb27bda5728e2c21d9fa074cf7947b9b4910bb28213a735c96735"
+      }
+    ],
+    "name": "seabios",
+    "pinned": true,
+    "version": "1.16.3-2"
+  },
+  "machine": {
+    "accel": "tcg",
+    "cpus": 1,
+    "devices": [
+      "isa-debug-exit,iobase=0xf4,iosize=0x04",
+      "isa-debugcon,iobase=0x402",
+      "com1",
+      "ahci:raw-disk"
+    ],
+    "emulator": "qemu",
+    "emulator_version": "QEMU emulator version 8.2.2 (Debian 1:8.2.2+ds-0ubuntu1.20)",
+    "machine_type": "q35",
+    "memory_mib": 256
+  },
+  "name": "g1-seabios-diagnostics",
+  "outcome": "pass",
+  "panic": {
+    "detected": false,
+    "message": null
+  },
+  "payload": "kernel",
+  "record_kind": "emulator",
+  "schema_version": "1.1.0",
+  "serial": {
+    "bytes": 2956,
+    "path": "serial.log",
+    "sha256": "3210e51ea3e50d86f35aa584c0200f11bf59ddf2bcd178df5fc00c17aae3f20f"
+  },
+  "source_revision": "d90d3866870b4d97d0608624bc86fbbafa3c40c1",
+  "source_tree_clean": true,
+  "tests": [
+    {
+      "name": "ktest.diag.nested-fault-backtrace",
+      "outcome": "pass"
+    }
+  ]
+}
