@@ -1,7 +1,8 @@
 # ADR 0001: Scope, independence and claims
 
-Status: proposed (KOS-002, [#3](https://github.com/FZKML/fzkml-os/issues/3)).
-Decision owner: maintainer. Approval: pending.
+Status: accepted (KOS-002, [#3](https://github.com/FZKML/fzkml-os/issues/3)).
+Decision owner: maintainer. Approval: given by the maintainer merging the pull
+request that set this line.
 
 Review: maintainer approval. **No independent reviewer has been appointed,
 either in this repository or upstream in FZKML/fzkml.** Until one is, every
