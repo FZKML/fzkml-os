@@ -16,9 +16,11 @@ Host-side tools.
   dependency ledger in `compliance/` (`docs/DEPENDENCY-POLICY.md`).
 - `ci/`: the scripts the CI workflows run, among them `os-build.sh`
   (KOS-010), `os-qemu.sh` (KOS-011), `unsafe-negative.sh`,
-  `unsafe-review-gate.sh` and `unsafe-review-test.sh` (KOS-008), `os-deps.sh`
-  and `deps-negative.sh` (KOS-009), `os-fuzz.sh` (KOS-102) and `os-image.sh`
-  (KOS-105). All but the review gate run the same way locally. `classify.py`
+  `unsafe-review-gate.sh` and `unsafe-review-test.sh` (KOS-008), `os-deps.sh`,
+  `deps-negative.sh` and `deps-tool-negative.sh` (KOS-009), `os-fuzz.sh`
+  (KOS-102) and `os-image.sh` (KOS-105). All but the review gate run the same
+  way locally. `unsafe-signoff.sh PR [BASE_BRANCH]` is the maintainer's signed
+  sign-off of a PR's unsafe change (`docs/UNSAFE-POLICY.md`). `classify.py`
   picks the lanes a pull request needs from the paths merging it changes;
   `.github/workflows/ci.yml` runs them and reports one `ci-summary` check.
   Unknown paths, conflicts and changes to CI itself run every lane. Its lane

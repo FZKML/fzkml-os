@@ -49,6 +49,7 @@ class Rules(unittest.TestCase):
         self.assertEqual(on(classify.classify(["tools/ci/os-qemu.sh"])), {"qemu"})
         self.assertEqual(on(classify.classify(["tools/ci/unsafe-review-gate.sh"])), {"unsafe"})
         self.assertEqual(on(classify.classify(["tools/ci/milestones.py"])), {"build", "kernel"})
+        self.assertEqual(on(classify.classify(["tools/ci/deps-tool-negative.sh"])), {"deps"})
 
     def test_unknown_path_selects_everything(self):
         v = classify.classify(["docs/x.md", "brand-new-dir/file"])
