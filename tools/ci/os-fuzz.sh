@@ -9,6 +9,8 @@
 # workspace with cargo-deny, then fuzzes each target seeded from its corpus.
 # A crash, leak or timeout fails the run; the reproducer is copied to OUT_DIR
 # along with every log. OUT_DIR is meant for an `untrusted-` artifact.
+# FUZZ_CORPUS_DIR, if set, holds TARGET-corpus directories that are read at
+# the start and kept at the end (tools/ci/fuzz-corpus.sh, KOS-710).
 set -euo pipefail
 
 budget="${1:-60}"
@@ -59,7 +61,7 @@ for t in "${targets[@]}"; do
   cargo deny --manifest-path "$dir/fuzz/Cargo.toml" --locked --config "$PWD/deny.toml" check
 
   step "fuzz $dir $name for ${budget}s"
-  corpus="$work/$name-corpus"
+  corpus="${FUZZ_CORPUS_DIR:-$work}/$name-corpus"
   artifacts="$work/$name-artifacts"
   mkdir -p "$corpus" "$artifacts"
   log="$out/$name.log"

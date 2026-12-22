@@ -1,0 +1,121 @@
+# KOS-710: the daily security run. It fuzzes every parser with a corpus that
+# grows from run to run, runs the dependency checks against today's
+# advisories, and reports what changed in the unsafe inventory. The
+# seeded-bugs job, which also runs on pull requests, proves that the fuzzers
+# find a real parser bug within a fraction of the budget. How to handle a
+# crash: docs/FUZZING.md.
+name: os-security
+
+on:
+  schedule:
+    - cron: "23 2 * * *"
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: "Fuzzing seconds per target"
+        default: "900"
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: os-security-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  seeded-bugs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchains and cargo-fuzz
+        run: |
+          rustup toolchain install
+          tool() { cargo run -q -p fzkml-deps-ledger --locked -- tool-version "$1"; }
+          rustup toolchain install "$(tool rust-nightly)" --profile minimal
+          cargo install --locked --quiet cargo-fuzz --version "$(tool cargo-fuzz)"
+      - name: The fuzzers find a seeded bug in every parser
+        run: tools/ci/fuzz-seeded.sh 120 "$RUNNER_TEMP/seeded"
+      - name: Upload logs and inputs (untrusted)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: untrusted-fuzz-seeded
+          path: ${{ runner.temp }}/seeded
+          retention-days: 14
+          if-no-files-found: warn
+
+  fuzz:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: read # to download the last run's corpus
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+      - name: Restore the corpus
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: tools/ci/fuzz-corpus.sh restore "$RUNNER_TEMP/corpus"
+      - name: Fuzz every parser
+        env:
+          FUZZ_CORPUS_DIR: ${{ runner.temp }}/corpus
+          SECONDS_PER_TARGET: ${{ inputs.seconds || '900' }}
+        run: tools/ci/os-fuzz.sh "$SECONDS_PER_TARGET" "$RUNNER_TEMP/os-fuzz"
+      - name: Minimise the corpus
+        run: tools/ci/fuzz-corpus.sh minimise "$RUNNER_TEMP/corpus"
+      - name: Keep the corpus (untrusted)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: untrusted-fuzz-corpus
+          path: ${{ runner.temp }}/corpus
+          retention-days: 90
+          if-no-files-found: error
+      - name: Upload logs and any reproducer (untrusted)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: untrusted-os-security-fuzz
+          path: ${{ runner.temp }}/os-fuzz
+          retention-days: 90
+          if-no-files-found: warn
+
+  deps:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+      - name: Dependency checks against today's advisories
+        run: tools/ci/os-deps.sh
+
+  unsafe-inventory:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+      - name: Inventory check and the last week's changes
+        run: tools/ci/inventory-diff.sh 7

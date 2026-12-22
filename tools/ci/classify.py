@@ -88,6 +88,8 @@ STATES = ("called", "planned", "separate")
 # changes, each required on its own. workflow file -> its job (check) names.
 SEPARATE_CHECKS: dict[str, tuple[str, ...]] = {
     "governance.yml": ("registry", "dco"),
+    # KOS-710: on pull requests, only the seeded parser bugs.
+    "os-security.yml": ("seeded-bugs",),
     # KOS-008: the human unsafe-review decision, kept apart from the
     # os-unsafe inventory check (docs/UNSAFE-POLICY.md).
     "unsafe-review.yml": ("unsafe-review",),
@@ -146,6 +148,11 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("tools/ci/fixtures-negative.sh", ("fixtures",)),
     ("tools/ci/baseline-negative.sh", ("fixtures",)),
     ("tools/ci/governance.sh", ()),
+    # Run by os-security.yml: seeded bugs on every pull request, the rest on
+    # its schedule.
+    ("tools/ci/fuzz-seeded.sh", ()),
+    ("tools/ci/fuzz-corpus.sh", ()),
+    ("tools/ci/inventory-diff.sh", ()),
     ("tools/ci/governance-negative.sh", ()),
     ("tools/ci/dco-negative.sh", ()),
     ("tools/ci/os-deps.sh", ("deps",)),
