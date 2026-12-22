@@ -18,6 +18,11 @@ role = "guest"
 target = "x86_64-unknown-none"
 
 [[workspace]]
+name = "fzkml-sync"
+role = "guest"
+target = "x86_64-unknown-none"
+
+[[workspace]]
 name = "fzkml-test-stub-efi"
 role = "guest-test"
 target = "x86_64-unknown-uefi"
@@ -50,6 +55,13 @@ version = "0.65.0"
 used-by = ["fzkml-qemu"]
 purpose = "Validate QEMU evidence records against schemas/evidence-v1.json. Built with default-features = false (no network resolver)."
 admitted = "KOS-011 (#12)"
+
+[[crate]]
+name = "loom"
+version = "0.7.3"
+used-by = ["fzkml-sync"]
+purpose = "Permutation testing of IrqSpinLock and OnceCell, host only. Declared twice with the same pin: as a cfg(loom) dependency (the library uses its atomics under RUSTFLAGS=\"--cfg loom\") and as a dev-dependency, so cargo-deny and this ledger see it and its tree. Never in a kernel build."
+admitted = "KOS-208 (#39)"
 
 [[crate]]
 name = "proc-macro2"
@@ -85,6 +97,13 @@ version = "0.10.9"
 used-by = ["fzkml-qemu", "fzkml-unsafe-audit"]
 purpose = "SHA-256 of boot images and firmware; digests of unsafe sites."
 admitted = "KOS-011 (#12)"
+
+[[crate]]
+name = "spin"
+version = "0.12.3"
+used-by = ["fzkml-sync"]
+purpose = "Spin mutex behind fzkml-sync's plain SpinLock. default-features = false, only `spin_mutex`: no lock_api, no std. The first third-party crate in the guest class."
+admitted = "KOS-208 (#39)"
 
 [[crate]]
 name = "syn"

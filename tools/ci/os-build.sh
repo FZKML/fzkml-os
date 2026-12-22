@@ -54,8 +54,18 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 step "cargo clippy (fzkml-kernel on x86_64-unknown-none)"
 cargo clippy -p fzkml-kernel --target x86_64-unknown-none --locked -- -D warnings
 
+# fzkml-sync's interrupt-masking assembly only exists on this target.
+step "cargo clippy (fzkml-sync on x86_64-unknown-none)"
+cargo clippy -p fzkml-sync --target x86_64-unknown-none --locked -- -D warnings
+
 step "cargo test (host crates)"
 cargo test --workspace --locked
+
+# KOS-208: Loom models of IrqSpinLock and OnceCell. Release, as Loom
+# recommends; its own target dir so the cfg does not invalidate the main one.
+step "Loom models (fzkml-sync, --cfg loom)"
+RUSTFLAGS="--cfg loom" CARGO_TARGET_DIR=target/loom \
+  cargo test -p fzkml-sync --release --locked --test loom
 
 # --- Cross-builds -----------------------------------------------------------
 rm -rf "$out"
