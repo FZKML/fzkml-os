@@ -2,21 +2,21 @@
 BdsDxe: starting Boot0001 "UEFI QEMU HARDDISK QM00001 " from PciRoot(0x0)/Pci(0x1F,0x2)/Sata(0x0,0xFFFF,0x0)
 
 fzkml-boot-uefi 0.0.0
-kernel-sha256 840bb20b3248f65b5e92c3672fc5642a0f7e930adfa755c84c0def89f0da3ce7
-loader: kernel 0xdc42000+0x70000 entry 0xffffffff80000000, 38 map entries; entering kernel
+kernel-sha256 8c2e920ec53708047a8a7b6fb4e3ac6fa1b6095f5968154fe886735f3d0c86d1
+loader: kernel 0xdc88000+0x70000 entry 0xffffffff80000000, 38 map entries; entering kernel
 
-FZKML kernel 0.0.0 (source d90d3866870b)
+FZKML kernel 0.0.0 (source b495643719a3)
 framebuffer: none; serial only
 bootinfo: v1 from uefi, 1304 bytes
 loader: fzkml-boot-uefi 0.0.0
 firmware: Ubuntu distribution of EDK II rev 0x10000
-memory: 38 map entries, 205612 KiB usable
-kernel: phys 0xdc42000 virt 0xffffffff80000000 size 0x70000
+memory: 38 map entries, 205888 KiB usable
+kernel: phys 0xdc88000 virt 0xffffffff80000000 size 0x70000
 cpu: nx on wp on smep off smap off umip off
-fzkml-diag: build-id c478cc0f9f4b4dbbf0d452c4ec938568226aa9c4 source d90d3866870b
+fzkml-diag: build-id c8eb9b0edd9c5650a5069560c4011dd4bd148aab source b495643719a3
 cmdline: "fzkml.test=ktest"
 frames: span 0x0-0x10000000, bitmap 28 KiB at 0xfe70000, 9 regions, 0 KiB above 64 TiB ignored
-frames total=51236 (200 MiB) free=51236 (200 MiB) largest=4096 KiB
+frames total=51305 (200 MiB) free=51305 (200 MiB) largest=4096 KiB
 initramfs: phys 0xe75a000 size 0x15
 vm: kernel tables at 0xe75b000: 143 table pages, physmap 251 MiB, 0 x 1 GiB + 122 x 2 MiB + 2123 x 4 KiB pages; pat wb/wc/uc
 vm: running on guarded stack 0xffffe40000070000-0xffffe40000080000; ist stacks guarded
@@ -31,7 +31,7 @@ acpi: irq 11 -> gsi 11 ActiveHigh Level
 acpi: hpet 0 at 0xfed00000
 apic: xapic id 0 version 0x14; 1 io-apic(s), 24 pins masked; 8259s masked
 clock: source hpet, calibrated against hpet over 50 ms
-clock: hpet 100000000 Hz, tsc 2112082159 Hz (invariant no), lapic timer 62930065 Hz at divide 16
+clock: hpet 100000000 Hz, tsc 2309930499 Hz (invariant no), lapic timer 62835120 Hz at divide 16
 devmap: 3 pages mapped
 ktest: run boot-info.map-sorted
 fzkml-test: ktest.boot-info.map-sorted pass
@@ -42,13 +42,13 @@ fzkml-test: ktest.boot-info.cmdline-selects-ktest pass
 ktest: run arch.pit-wait
 fzkml-test: ktest.arch.pit-wait pass
 ktest: run cpu.breakpoint-returns
-cpu: breakpoint at 0xffffffff80013296
+cpu: breakpoint at 0xffffffff80025e36
 fzkml-test: ktest.cpu.breakpoint-returns pass
 ktest: run cpu.protection-features
 ktest: cr4 protection bits: cpuid 0x0, enabled 0x0
 fzkml-test: ktest.cpu.protection-features pass
 ktest: run vm.map-unmap-round-trip
-ktest: round trip at 0xffffe00000070000 via frame 0xfe36000; free frames 51061 -> 51061
+ktest: round trip at 0xffffe00000070000 via frame 0xfe3b000; free frames 51130 -> 51130
 fzkml-test: ktest.vm.map-unmap-round-trip pass
 ktest: run vm.wx-walk
 ktest: 2276 leaves; 0 writable+executable; 0 executable outside text
@@ -59,18 +59,18 @@ ktest: run apic.serial-irq
 ktest: com1 irq 4 -> gsi 4 -> vector 0x34: 1 interrupt(s)
 fzkml-test: ktest.apic.serial-irq pass
 ktest: run clock.calibrated
-ktest: pit says 49999916 ns, clock says 50285660 ns
+ktest: pit says 49999916 ns, clock says 50163340 ns
 fzkml-test: ktest.clock.calibrated pass
 ktest: run clock.monotonic
-ktest: 1000000 reads over 1588385350 ns; 0 backwards, source 0 backwards
+ktest: 1000000 reads over 1592728050 ns; 0 backwards, source 0 backwards
 fzkml-test: ktest.clock.monotonic pass
 ktest: run timer.tick-rate
-fzkml-timer: requested 100 Hz (initial count 629300 at 62930065 Hz), 100 ticks in 1007347580 ns, measured 99.27 Hz, tolerance 10 %
+fzkml-timer: requested 100 Hz (initial count 628351 at 62835120 Hz), 100 ticks in 1005425320 ns, measured 99.46 Hz, tolerance 10 %
 fzkml-test: ktest.timer.tick-rate pass
 ktest: run frames.exhaustion
-ktest: frames before: frames total=51236 (200 MiB) free=51061 (199 MiB) largest=4096 KiB
-ktest: frames exhausted after 51059: frames total=51236 (200 MiB) free=0 (0 MiB) largest=0 KiB
-ktest: frames after: frames total=51236 (200 MiB) free=51061 (199 MiB) largest=4096 KiB
+ktest: frames before: frames total=51305 (200 MiB) free=51130 (199 MiB) largest=4096 KiB
+ktest: frames exhausted after 51128: frames total=51305 (200 MiB) free=0 (0 MiB) largest=0 KiB
+ktest: frames after: frames total=51305 (200 MiB) free=51130 (199 MiB) largest=4096 KiB
 fzkml-test: ktest.frames.exhaustion pass
 ktest: run frames.below-4g
 fzkml-test: ktest.frames.below-4g pass

@@ -3,5 +3,5 @@ BdsDxe: starting Boot0001 "UEFI QEMU HARDDISK QM00001 " from PciRoot(0x0)/Pci(0x
 fzkml-stub: injected BootInfo fault: version
 fzkml-stub: kernel 0xdfa7000+0x70000 entry 0xffffffff80000000, 36 map entries
 
-FZKML kernel 0.0.0 (source d90d3866870b)
+FZKML kernel 0.0.0 (source b495643719a3)
 BOOTINFO-REJECT 3 UnsupportedVersion

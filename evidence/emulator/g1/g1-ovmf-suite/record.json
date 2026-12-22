@@ -4,21 +4,21 @@
       "bytes": 139460608,
       "path": "target/g1/build/suite.img",
       "role": "disk-image",
-      "sha256": "3e35408e46dc99914a9fc18fe961ed4ccc72b5dfdd48023c23907f477fa317ba",
+      "sha256": "c1944d0f408ecd788c935520a8b13c292d2ce9d179968f6d99de37afbf76027c",
       "version": null
     },
     {
-      "bytes": 2970176,
+      "bytes": 2689512,
       "path": "target/g1/build/fzkml-kernel",
       "role": "kernel",
-      "sha256": "840bb20b3248f65b5e92c3672fc5642a0f7e930adfa755c84c0def89f0da3ce7",
+      "sha256": "8c2e920ec53708047a8a7b6fb4e3ac6fa1b6095f5968154fe886735f3d0c86d1",
       "version": null
     },
     {
-      "bytes": 282624,
+      "bytes": 280576,
       "path": "target/g1/build/fzkml-boot-uefi.efi",
       "role": "loader",
-      "sha256": "d7ea940efdd0880f7ccc378bf5a2c2e9db44b742297c8ecca53d1eb0a8c72d51",
+      "sha256": "0cad13e6699deaa78d7794b7c4582cf41646c6cbfdcfd147a8a665b236871359",
       "version": null
     }
   ],
@@ -53,7 +53,7 @@
     "-drive",
     "if=pflash,format=raw,unit=1,file=/home/user/fzkml-os/target/g1/g1-ovmf-suite/ovmf-vars.fd"
   ],
-  "created_utc": "2026-12-22T16:49:23Z",
+  "created_utc": "2026-12-22T21:00:56Z",
   "environment": {
     "harness": "fzkml-qemu",
     "harness_version": "0.1.0",
@@ -62,7 +62,7 @@
   },
   "exit": {
     "debug_exit_value": 16,
-    "duration_ms": 7283,
+    "duration_ms": 7675,
     "process_exit_code": 33,
     "timed_out": false
   },
@@ -110,9 +110,9 @@
   "serial": {
     "bytes": 4109,
     "path": "serial.log",
-    "sha256": "1c445110f6c7b0fa0c24ad67b7433d25853ce4a95eab3390cee14f9f586ebe5b"
+    "sha256": "a5888f0f4e48258c9c0b216fdd0d9dcaf3a1eee5593dfbdf5ad3f27c2a01bcff"
   },
-  "source_revision": "d90d3866870b4d97d0608624bc86fbbafa3c40c1",
+  "source_revision": "b495643719a344c6a95322a50e97f67610bf1e5e",
   "source_tree_clean": true,
   "tests": [
     {

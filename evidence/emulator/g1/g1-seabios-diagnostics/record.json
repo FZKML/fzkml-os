@@ -4,21 +4,21 @@
       "bytes": 139460608,
       "path": "target/g1/build/diagnostics.img",
       "role": "disk-image",
-      "sha256": "f1b9d160a2981928e2ebe5e52a6627385a38520c8d98ffed95c69e5b8573b68c",
+      "sha256": "c3cd6139dcb55610df7639ab4d6c7c41be6e213f49836357c997f58a7414ba26",
       "version": null
     },
     {
-      "bytes": 2970176,
+      "bytes": 2689512,
       "path": "target/g1/build/fzkml-kernel",
       "role": "kernel",
-      "sha256": "840bb20b3248f65b5e92c3672fc5642a0f7e930adfa755c84c0def89f0da3ce7",
+      "sha256": "8c2e920ec53708047a8a7b6fb4e3ac6fa1b6095f5968154fe886735f3d0c86d1",
       "version": null
     },
     {
-      "bytes": 230800,
+      "bytes": 230304,
       "path": "target/g1/build/fzkml-bios-stage2",
       "role": "loader",
-      "sha256": "ac476e1aa51abf5524c50f2b1c8215e7edabd5951179f11a7cf59389c4af9a2d",
+      "sha256": "01e24b1823c8c0534f070ad2ca0451f36a7c05bc6b17a0ebb4bcc5bd1092ea58",
       "version": null
     }
   ],
@@ -51,7 +51,7 @@
     "-bios",
     "/usr/share/seabios/bios-256k.bin"
   ],
-  "created_utc": "2026-12-22T16:49:43Z",
+  "created_utc": "2026-12-22T21:01:16Z",
   "environment": {
     "harness": "fzkml-qemu",
     "harness_version": "0.1.0",
@@ -60,7 +60,7 @@
   },
   "exit": {
     "debug_exit_value": 16,
-    "duration_ms": 3116,
+    "duration_ms": 3864,
     "process_exit_code": 33,
     "timed_out": false
   },
@@ -103,9 +103,9 @@
   "serial": {
     "bytes": 2956,
     "path": "serial.log",
-    "sha256": "3210e51ea3e50d86f35aa584c0200f11bf59ddf2bcd178df5fc00c17aae3f20f"
+    "sha256": "5319fdebee8953a81a3ae6f0afda3cc6e4ff3bc7695432cc129f05ee83dd2864"
   },
-  "source_revision": "d90d3866870b4d97d0608624bc86fbbafa3c40c1",
+  "source_revision": "b495643719a344c6a95322a50e97f67610bf1e5e",
   "source_tree_clean": true,
   "tests": [
     {

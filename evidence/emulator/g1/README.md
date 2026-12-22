@@ -37,7 +37,7 @@ git clone https://github.com/FZKML/fzkml-os
 ```
 
 ```bash
-cd fzkml-os && git checkout --detach d90d3866870b4d97d0608624bc86fbbafa3c40c1
+cd fzkml-os && git checkout --detach b495643719a344c6a95322a50e97f67610bf1e5e
 ```
 
 ```bash
@@ -45,7 +45,7 @@ rustup toolchain install && tools/ci/install-qemu.sh
 ```
 
 ```bash
-tools/ci/g1.sh --expect-kernel 840bb20b3248f65b5e92c3672fc5642a0f7e930adfa755c84c0def89f0da3ce7
+tools/ci/g1.sh --expect-kernel 8c2e920ec53708047a8a7b6fb4e3ac6fa1b6095f5968154fe886735f3d0c86d1
 ```
 
 `install-qemu.sh` uses `sudo apt-get`. If Ubuntu has withdrawn a pinned
@@ -55,9 +55,9 @@ because the pin has to be updated first (ADR 0005).
 **Expected result:** exit code 0, and these lines:
 
 ```text
-ok: the kernel has the expected digest 840bb20b3248f65b5e92c3672fc5642a0f7e930adfa755c84c0def89f0da3ce7
-ok: both runs booted one disk image (3e35408e46dc99914a9fc18fe961ed4ccc72b5dfdd48023c23907f477fa317ba)
-G1 emulator runs: ok, kernel 840bb20b3248f65b5e92c3672fc5642a0f7e930adfa755c84c0def89f0da3ce7
+ok: the kernel has the expected digest 8c2e920ec53708047a8a7b6fb4e3ac6fa1b6095f5968154fe886735f3d0c86d1
+ok: both runs booted one disk image (c1944d0f408ecd788c935520a8b13c292d2ce9d179968f6d99de37afbf76027c)
+G1 emulator runs: ok, kernel 8c2e920ec53708047a8a7b6fb4e3ac6fa1b6095f5968154fe886735f3d0c86d1
 ```
 
 `target/g1/digests.txt` must equal `digests.txt` here.
@@ -66,8 +66,8 @@ G1 emulator runs: ok, kernel 840bb20b3248f65b5e92c3672fc5642a0f7e930adfa755c84c0
 `target/g1/g1-seabios-suite/serial.log`:
 
 ```text
-kernel-sha256 840bb20b3248f65b5e92c3672fc5642a0f7e930adfa755c84c0def89f0da3ce7
-FZKML kernel 0.0.0 (source d90d3866870b)
+kernel-sha256 8c2e920ec53708047a8a7b6fb4e3ac6fa1b6095f5968154fe886735f3d0c86d1
+FZKML kernel 0.0.0 (source b495643719a3)
 bootinfo: v1 from uefi        (from bios under SeaBIOS)
 cpu: nx on wp on smep off smap off umip off
 fzkml-test: ktest.frames.exhaustion pass
