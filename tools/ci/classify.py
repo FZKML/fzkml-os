@@ -88,6 +88,8 @@ STATES = ("called", "planned", "separate")
 # changes, each required on its own. workflow file -> its job (check) names.
 SEPARATE_CHECKS: dict[str, tuple[str, ...]] = {
     "governance.yml": ("registry", "dco"),
+    # KOS-704: two independent builds must give the same bytes.
+    "os-repro.yml": ("reproducible",),
     # KOS-008: the human unsafe-review decision, kept apart from the
     # os-unsafe inventory check (docs/UNSAFE-POLICY.md).
     "unsafe-review.yml": ("unsafe-review",),
@@ -146,6 +148,8 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("tools/ci/fixtures-negative.sh", ("fixtures",)),
     ("tools/ci/baseline-negative.sh", ("fixtures",)),
     ("tools/ci/governance.sh", ()),
+    # Run by os-repro.yml, which every pull request gets.
+    ("tools/ci/os-repro.sh", ()),
     ("tools/ci/governance-negative.sh", ()),
     ("tools/ci/dco-negative.sh", ()),
     ("tools/ci/os-deps.sh", ("deps",)),

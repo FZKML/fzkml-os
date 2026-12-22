@@ -39,6 +39,9 @@ Host-side tools.
   `docs/porting/verifier-matrix.md` (KOS-013), and `verifier-probe/` is the
   no_std dependency probe it builds. The probe is its own workspace, not a
   member of this one.
+- `ci/os-repro.sh`: builds the kernel, loaders and disk image without host
+  paths or times in them, and compares two such builds (KOS-704,
+  `docs/REPRODUCIBLE-BUILDS.md`).
 - CI maintenance: `governance.sh`, `os-fixtures.sh`, and `test-matrix.sh`,
   with the offline checks `governance-negative.sh`, `dco-negative.sh`,
   `fixtures-negative.sh`, and `baseline-negative.sh`. `ci/LANES.md` describes
