@@ -1,0 +1,15 @@
+[package]
+name = "fzkml-symbolize"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Symbolise a kernel panic backtrace against the kernel ELF (KOS-210)"
+
+[dependencies]
+rustc-demangle = "=0.1.28"
+
+[lints]
+workspace = true

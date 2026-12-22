@@ -69,7 +69,7 @@ cargo clippy -p fzkml-boot-bios --target x86_64-unknown-none --features qemu-tes
 
 # Libraries the kernel and loaders link (KOS-101 onward): lint and build
 # them for the bare-metal target too. They produce no artifact.
-guest_libs=(fzkml-boot-info fzkml-elf)
+guest_libs=(fzkml-acpi fzkml-boot-info fzkml-elf fzkml-memory fzkml-paging)
 for lib in "${guest_libs[@]}"; do
   step "cargo clippy ($lib on x86_64-unknown-none)"
   cargo clippy -p "$lib" --target x86_64-unknown-none --locked -- -D warnings
@@ -79,6 +79,14 @@ for lib in "${guest_libs[@]}"; do
   done
 done
 
+# fzkml-sync's interrupt-masking assembly only exists on this target.
+step "cargo clippy (fzkml-sync on x86_64-unknown-none)"
+cargo clippy -p fzkml-sync --target x86_64-unknown-none --locked -- -D warnings
+
+step "acceptance checker tests (freestanding, boot milestones, dual boot)"
+python3 -I tools/ci/test_acceptance.py
+python3 -I tools/ci/test_dual_boot.py
+
 step "cargo test (host crates)"
 cargo test --workspace --locked
 
@@ -87,6 +95,12 @@ python3 -I tools/fixtures/boot_info_vectors.py check
 
 step "ELF corpus (KOS-102)"
 python3 -I tools/fixtures/elf_corpus.py check
+
+# KOS-208: Loom models of IrqSpinLock and OnceCell. Release, as Loom
+# recommends; its own target dir so the cfg does not invalidate the main one.
+step "Loom models (fzkml-sync, --cfg loom)"
+RUSTFLAGS="--cfg loom" CARGO_TARGET_DIR=target/loom \
+  cargo test -p fzkml-sync --release --locked --test loom
 
 # --- Cross-builds -----------------------------------------------------------
 rm -rf "$out"
@@ -122,6 +136,17 @@ for bad in valid-kernel valid-one-segment bad-18-rwx; do
     exit 1
   fi
 done
+
+# --- Freestanding check ----------------------------------------------------
+# The kernel and the UEFI loader must run with no host OS underneath: no
+# program interpreter, dynamic section, host ABI note, undefined symbol or PE
+# import. The BIOS stages are flat binaries with nothing to import.
+step "freestanding check (kernel and UEFI loader, every profile)"
+freestanding=()
+for f in "$out"/fzkml-kernel-* "$out"/fzkml-boot-uefi-*; do
+  freestanding+=("$f")
+done
+python3 -I tools/ci/freestanding.py "${freestanding[@]}"
 
 # --- Record -----------------------------------------------------------------
 (cd "$out" && sha256sum -- * > SHA256SUMS)
