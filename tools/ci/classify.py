@@ -85,13 +85,19 @@ CONTRACT: dict[str, dict[str, str]] = {
 STATES = ("called", "planned", "separate")
 
 # Workflows that are not lanes: checks every pull request gets whatever it
-# changes, each required on its own. workflow file -> its job (check) names.
+# changes, reported on their own. workflow file -> its job (check) names.
 SEPARATE_CHECKS: dict[str, tuple[str, ...]] = {
     "governance.yml": ("registry", "dco"),
     # KOS-008: the human unsafe-review decision, kept apart from the
-    # os-unsafe inventory check (docs/UNSAFE-POLICY.md).
+    # os-unsafe inventory check (docs/UNSAFE-POLICY.md). The advisory check
+    # reports at once on reviews; it is not one to require.
     "unsafe-review.yml": ("unsafe-review",),
+    "unsafe-review-advisory.yml": ("unsafe-review (advisory)",),
 }
+
+# Separate checks GitHub must run as the base branch has them, so a pull
+# request cannot edit the check that judges it: `pull_request_target` only.
+TRUSTED_CHECKS = frozenset({"unsafe-review.yml"})
 
 # The dispatcher itself.
 DISPATCHER = "ci.yml"
@@ -431,7 +437,11 @@ def check_contract(root: str | pathlib.Path,
             errors.append(f"separate check workflow {wf} does not exist")
             continue
         text = path.read_text(encoding="utf-8")
-        if "pull_request" not in triggers(text):
+        on = triggers(text)
+        if wf in TRUSTED_CHECKS:
+            if on != {"pull_request_target"}:
+                errors.append(f"{wf} must run on pull_request_target only, as the base branch has it")
+        elif "pull_request" not in on:
             errors.append(f"{wf} does not run on pull requests")
         found = jobs(text)
         names = set(found) | {d.get("name", "") for d in found.values()}
