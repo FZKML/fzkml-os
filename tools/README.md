@@ -35,12 +35,12 @@ Host-side tools.
   `compare_baseline.py` compares a fresh hosted baseline with the stored one
   by meaning (timing ignored; result, counts, tests, commit and toolchain
   must match).
+- `ci/fuzz-seeded.sh`, `ci/fuzz-corpus.sh` and `ci/inventory-diff.sh`: the
+  daily `os-security` run (KOS-710, `docs/FUZZING.md`).
 - `porting/`: `verifier-matrix.sh` regenerates the command outputs behind
   `docs/porting/verifier-matrix.md` (KOS-013), and `verifier-probe/` is the
   no_std dependency probe it builds. The probe is its own workspace, not a
   member of this one.
-- `ci/fuzz-seeded.sh`, `ci/fuzz-corpus.sh` and `ci/inventory-diff.sh`: the
-  daily `os-security` run (KOS-710, `docs/FUZZING.md`).
 - CI maintenance: `governance.sh`, `os-fixtures.sh`, and `test-matrix.sh`,
   with the offline checks `governance-negative.sh`, `dco-negative.sh`,
   `fixtures-negative.sh`, and `baseline-negative.sh`. `ci/LANES.md` describes

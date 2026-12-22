@@ -87,9 +87,9 @@ STATES = ("called", "planned", "separate")
 # Workflows that are not lanes: checks every pull request gets whatever it
 # changes, each required on its own. workflow file -> its job (check) names.
 SEPARATE_CHECKS: dict[str, tuple[str, ...]] = {
-    "governance.yml": ("registry", "dco"),
     # KOS-710: on pull requests, only the seeded parser bugs.
     "os-security.yml": ("seeded-bugs",),
+    "governance.yml": ("registry", "dco"),
     # KOS-008: the human unsafe-review decision, kept apart from the
     # os-unsafe inventory check (docs/UNSAFE-POLICY.md).
     "unsafe-review.yml": ("unsafe-review",),
@@ -148,11 +148,6 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("tools/ci/fixtures-negative.sh", ("fixtures",)),
     ("tools/ci/baseline-negative.sh", ("fixtures",)),
     ("tools/ci/governance.sh", ()),
-    # Run by os-security.yml: seeded bugs on every pull request, the rest on
-    # its schedule.
-    ("tools/ci/fuzz-seeded.sh", ()),
-    ("tools/ci/fuzz-corpus.sh", ()),
-    ("tools/ci/inventory-diff.sh", ()),
     ("tools/ci/governance-negative.sh", ()),
     ("tools/ci/dco-negative.sh", ()),
     ("tools/ci/os-deps.sh", ("deps",)),
@@ -161,6 +156,11 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("tools/ci/os-fuzz.sh", ("fuzz",)),
     ("tools/ci/os-image.sh", ("image",)),
     ("tools/ci/os-kernel.sh", ("kernel",)),
+    # Run by os-security.yml: seeded bugs on every pull request, the rest on
+    # its schedule.
+    ("tools/ci/fuzz-seeded.sh", ()),
+    ("tools/ci/fuzz-corpus.sh", ()),
+    ("tools/ci/inventory-diff.sh", ()),
     # Code that runs on the machine: kernel, loaders, drivers, services.
     ("kernel/*", ("build", "qemu", "image", "kernel", "unsafe")),
     ("boot/*", ("build", "qemu", "image", "kernel", "unsafe")),
