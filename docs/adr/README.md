@@ -15,3 +15,4 @@ independence, the repository boundary and what may be claimed.
 | [0006](0006-memory.md) | Memory management | KOS-201 |
 | [0007](0007-capabilities.md) | Capability security model | KOS-301 |
 | [0008](0008-process-and-ipc-abi.md) | Process, syscall and IPC ABI v0 | KOS-302 |
+| [0009](0009-drivers-and-hal.md) | Driver isolation, HAL and DMA trust | KOS-401 |
