@@ -52,77 +52,150 @@ pub const TRANSFER_MOVE: u32 = 2;
 /// original.
 pub const IDENTIFY_ORIGINAL: u64 = 1 << 32;
 
-/// An enum of numbered values, with lookup by number and the ADR's name.
-macro_rules! codes {
-    ($(#[$meta:meta])* $name:ident: $repr:ty { $($variant:ident = $value:literal $adr:literal,)* }) => {
-        $(#[$meta])*
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-        #[repr($repr)]
-        #[allow(missing_docs)]
-        pub enum $name { $($variant = $value,)* }
-
-        impl $name {
-            /// Every value, in ascending order.
-            pub const ALL: &'static [Self] = &[$(Self::$variant,)*];
-
-            /// The value with this number, if there is one.
-            #[must_use]
-            pub const fn from_code(code: $repr) -> Option<Self> {
-                match code { $($value => Some(Self::$variant),)* _ => None }
-            }
-
-            /// Its number in the ABI.
-            #[must_use]
-            pub const fn code(self) -> $repr { self as $repr }
-
-            /// Its name in the ADR.
-            #[must_use]
-            pub const fn name(self) -> &'static str {
-                match self { $(Self::$variant => $adr,)* }
-            }
-        }
-    };
+/// Syscall numbers, passed in `RAX` (ADR 0008, "Syscall numbers").
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u64)]
+#[allow(missing_docs)]
+pub enum Syscall {
+    CapCopy = 1,
+    CapMint = 2,
+    CapMove = 3,
+    CapDelete = 4,
+    CapRevoke = 5,
+    CapIdentify = 6,
+    ObjCreate = 16,
+    ProcCreate = 17,
+    ProcKill = 18,
+    ProcStatus = 19,
+    ProcExit = 20,
+    ThreadConfigure = 24,
+    ThreadStart = 25,
+    ThreadSuspend = 26,
+    ThreadResume = 27,
+    ThreadSetPriority = 28,
+    ThreadYield = 29,
+    AsMap = 32,
+    AsUnmap = 33,
+    EpSend = 40,
+    EpCall = 41,
+    EpRecv = 42,
+    EpReply = 43,
+    EpReplyRecv = 44,
+    NtfnSignal = 48,
+    NtfnWait = 49,
+    NtfnPoll = 50,
+    IrqBind = 56,
+    IrqAck = 57,
+    IoportEnable = 58,
+    IoportDisable = 59,
+    LogWrite = 64,
+    LogRead = 65,
+    TimeMonotonic = 72,
+    EntropyStatus = 73,
+    EntropyGet = 74,
 }
 
-codes! {
-    /// Syscall numbers, passed in `RAX` (ADR 0008, "Syscall numbers").
-    Syscall: u64 {
-        CapCopy = 1 "cap_copy",
-        CapMint = 2 "cap_mint",
-        CapMove = 3 "cap_move",
-        CapDelete = 4 "cap_delete",
-        CapRevoke = 5 "cap_revoke",
-        CapIdentify = 6 "cap_identify",
-        ObjCreate = 16 "obj_create",
-        ProcCreate = 17 "proc_create",
-        ProcKill = 18 "proc_kill",
-        ProcStatus = 19 "proc_status",
-        ProcExit = 20 "proc_exit",
-        ThreadConfigure = 24 "thread_configure",
-        ThreadStart = 25 "thread_start",
-        ThreadSuspend = 26 "thread_suspend",
-        ThreadResume = 27 "thread_resume",
-        ThreadSetPriority = 28 "thread_set_priority",
-        ThreadYield = 29 "thread_yield",
-        AsMap = 32 "as_map",
-        AsUnmap = 33 "as_unmap",
-        EpSend = 40 "ep_send",
-        EpCall = 41 "ep_call",
-        EpRecv = 42 "ep_recv",
-        EpReply = 43 "ep_reply",
-        EpReplyRecv = 44 "ep_reply_recv",
-        NtfnSignal = 48 "ntfn_signal",
-        NtfnWait = 49 "ntfn_wait",
-        NtfnPoll = 50 "ntfn_poll",
-        IrqBind = 56 "irq_bind",
-        IrqAck = 57 "irq_ack",
-        IoportEnable = 58 "ioport_enable",
-        IoportDisable = 59 "ioport_disable",
-        LogWrite = 64 "log_write",
-        LogRead = 65 "log_read",
-        TimeMonotonic = 72 "time_monotonic",
-        EntropyStatus = 73 "entropy_status",
-        EntropyGet = 74 "entropy_get",
+impl Syscall {
+    /// Every value, in ascending order.
+    pub const ALL: &[Self] = &[
+        Self::CapCopy,
+        Self::CapMint,
+        Self::CapMove,
+        Self::CapDelete,
+        Self::CapRevoke,
+        Self::CapIdentify,
+        Self::ObjCreate,
+        Self::ProcCreate,
+        Self::ProcKill,
+        Self::ProcStatus,
+        Self::ProcExit,
+        Self::ThreadConfigure,
+        Self::ThreadStart,
+        Self::ThreadSuspend,
+        Self::ThreadResume,
+        Self::ThreadSetPriority,
+        Self::ThreadYield,
+        Self::AsMap,
+        Self::AsUnmap,
+        Self::EpSend,
+        Self::EpCall,
+        Self::EpRecv,
+        Self::EpReply,
+        Self::EpReplyRecv,
+        Self::NtfnSignal,
+        Self::NtfnWait,
+        Self::NtfnPoll,
+        Self::IrqBind,
+        Self::IrqAck,
+        Self::IoportEnable,
+        Self::IoportDisable,
+        Self::LogWrite,
+        Self::LogRead,
+        Self::TimeMonotonic,
+        Self::EntropyStatus,
+        Self::EntropyGet,
+    ];
+
+    /// The value with this number, if there is one.
+    #[must_use]
+    pub const fn from_code(code: u64) -> Option<Self> {
+        let mut i = 0;
+        while i < Self::ALL.len() {
+            if Self::ALL[i].code() == code {
+                return Some(Self::ALL[i]);
+            }
+            i += 1;
+        }
+        None
+    }
+
+    /// Its number in the ABI.
+    #[must_use]
+    pub const fn code(self) -> u64 {
+        self as u64
+    }
+
+    /// Its name in the ADR.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::CapCopy => "cap_copy",
+            Self::CapMint => "cap_mint",
+            Self::CapMove => "cap_move",
+            Self::CapDelete => "cap_delete",
+            Self::CapRevoke => "cap_revoke",
+            Self::CapIdentify => "cap_identify",
+            Self::ObjCreate => "obj_create",
+            Self::ProcCreate => "proc_create",
+            Self::ProcKill => "proc_kill",
+            Self::ProcStatus => "proc_status",
+            Self::ProcExit => "proc_exit",
+            Self::ThreadConfigure => "thread_configure",
+            Self::ThreadStart => "thread_start",
+            Self::ThreadSuspend => "thread_suspend",
+            Self::ThreadResume => "thread_resume",
+            Self::ThreadSetPriority => "thread_set_priority",
+            Self::ThreadYield => "thread_yield",
+            Self::AsMap => "as_map",
+            Self::AsUnmap => "as_unmap",
+            Self::EpSend => "ep_send",
+            Self::EpCall => "ep_call",
+            Self::EpRecv => "ep_recv",
+            Self::EpReply => "ep_reply",
+            Self::EpReplyRecv => "ep_reply_recv",
+            Self::NtfnSignal => "ntfn_signal",
+            Self::NtfnWait => "ntfn_wait",
+            Self::NtfnPoll => "ntfn_poll",
+            Self::IrqBind => "irq_bind",
+            Self::IrqAck => "irq_ack",
+            Self::IoportEnable => "ioport_enable",
+            Self::IoportDisable => "ioport_disable",
+            Self::LogWrite => "log_write",
+            Self::LogRead => "log_read",
+            Self::TimeMonotonic => "time_monotonic",
+            Self::EntropyStatus => "entropy_status",
+            Self::EntropyGet => "entropy_get",
+        }
     }
 }
 
@@ -174,66 +247,253 @@ impl Syscall {
     }
 }
 
-codes! {
-    /// The status in `RAX` on return (ADR 0008, "Error codes"). `Ok` is
-    /// success.
-    Error: u64 {
-        Ok = 0 "Ok",
-        InvalidSyscall = 1 "InvalidSyscall",
-        InvalidArgument = 2 "InvalidArgument",
-        InvalidAddress = 3 "InvalidAddress",
-        InvalidSlot = 4 "InvalidSlot",
-        EmptySlot = 5 "EmptySlot",
-        WrongType = 6 "WrongType",
-        InsufficientRights = 7 "InsufficientRights",
-        UndefinedRights = 8 "UndefinedRights",
-        RightsNotSubset = 9 "RightsNotSubset",
-        BadgeAlreadySet = 10 "BadgeAlreadySet",
-        WindowNotSubset = 11 "WindowNotSubset",
-        SlotOccupied = 12 "SlotOccupied",
-        QuotaExceeded = 13 "QuotaExceeded",
-        TransferRefused = 14 "TransferRefused",
-        Revoked = 15 "Revoked",
-        ObjectDestroyed = 16 "ObjectDestroyed",
-        Busy = 17 "Busy",
-        AlreadyMapped = 18 "AlreadyMapped",
-        Timeout = 19 "Timeout",
-        WouldBlock = 20 "WouldBlock",
-        InvalidState = 21 "InvalidState",
-        NoReplyPending = 22 "NoReplyPending",
-        Cancelled = 23 "Cancelled",
-        NotReady = 24 "NotReady",
+/// The status in `RAX` on return (ADR 0008, "Error codes"). `Ok` is
+/// success.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u64)]
+#[allow(missing_docs)]
+pub enum Error {
+    Ok = 0,
+    InvalidSyscall = 1,
+    InvalidArgument = 2,
+    InvalidAddress = 3,
+    InvalidSlot = 4,
+    EmptySlot = 5,
+    WrongType = 6,
+    InsufficientRights = 7,
+    UndefinedRights = 8,
+    RightsNotSubset = 9,
+    BadgeAlreadySet = 10,
+    WindowNotSubset = 11,
+    SlotOccupied = 12,
+    QuotaExceeded = 13,
+    TransferRefused = 14,
+    Revoked = 15,
+    ObjectDestroyed = 16,
+    Busy = 17,
+    AlreadyMapped = 18,
+    Timeout = 19,
+    WouldBlock = 20,
+    InvalidState = 21,
+    NoReplyPending = 22,
+    Cancelled = 23,
+    NotReady = 24,
+}
+
+impl Error {
+    /// Every value, in ascending order.
+    pub const ALL: &[Self] = &[
+        Self::Ok,
+        Self::InvalidSyscall,
+        Self::InvalidArgument,
+        Self::InvalidAddress,
+        Self::InvalidSlot,
+        Self::EmptySlot,
+        Self::WrongType,
+        Self::InsufficientRights,
+        Self::UndefinedRights,
+        Self::RightsNotSubset,
+        Self::BadgeAlreadySet,
+        Self::WindowNotSubset,
+        Self::SlotOccupied,
+        Self::QuotaExceeded,
+        Self::TransferRefused,
+        Self::Revoked,
+        Self::ObjectDestroyed,
+        Self::Busy,
+        Self::AlreadyMapped,
+        Self::Timeout,
+        Self::WouldBlock,
+        Self::InvalidState,
+        Self::NoReplyPending,
+        Self::Cancelled,
+        Self::NotReady,
+    ];
+
+    /// The value with this number, if there is one.
+    #[must_use]
+    pub const fn from_code(code: u64) -> Option<Self> {
+        let mut i = 0;
+        while i < Self::ALL.len() {
+            if Self::ALL[i].code() == code {
+                return Some(Self::ALL[i]);
+            }
+            i += 1;
+        }
+        None
+    }
+
+    /// Its number in the ABI.
+    #[must_use]
+    pub const fn code(self) -> u64 {
+        self as u64
+    }
+
+    /// Its name in the ADR.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Ok => "Ok",
+            Self::InvalidSyscall => "InvalidSyscall",
+            Self::InvalidArgument => "InvalidArgument",
+            Self::InvalidAddress => "InvalidAddress",
+            Self::InvalidSlot => "InvalidSlot",
+            Self::EmptySlot => "EmptySlot",
+            Self::WrongType => "WrongType",
+            Self::InsufficientRights => "InsufficientRights",
+            Self::UndefinedRights => "UndefinedRights",
+            Self::RightsNotSubset => "RightsNotSubset",
+            Self::BadgeAlreadySet => "BadgeAlreadySet",
+            Self::WindowNotSubset => "WindowNotSubset",
+            Self::SlotOccupied => "SlotOccupied",
+            Self::QuotaExceeded => "QuotaExceeded",
+            Self::TransferRefused => "TransferRefused",
+            Self::Revoked => "Revoked",
+            Self::ObjectDestroyed => "ObjectDestroyed",
+            Self::Busy => "Busy",
+            Self::AlreadyMapped => "AlreadyMapped",
+            Self::Timeout => "Timeout",
+            Self::WouldBlock => "WouldBlock",
+            Self::InvalidState => "InvalidState",
+            Self::NoReplyPending => "NoReplyPending",
+            Self::Cancelled => "Cancelled",
+            Self::NotReady => "NotReady",
+        }
     }
 }
 
-codes! {
-    /// Kernel object types (ADR 0007, "Kernel objects"). 0 is an empty slot.
-    ObjectType: u32 {
-        Process = 1 "Process",
-        AddressSpace = 2 "AddressSpace",
-        Thread = 3 "Thread",
-        Endpoint = 4 "Endpoint",
-        Notification = 5 "Notification",
-        MemoryRegion = 6 "MemoryRegion",
-        Irq = 7 "Irq",
-        IoPortRange = 8 "IoPortRange",
-        MmioRegion = 9 "MmioRegion",
-        KernelLog = 10 "KernelLog",
+/// Kernel object types (ADR 0007, "Kernel objects"). 0 is an empty slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u32)]
+#[allow(missing_docs)]
+pub enum ObjectType {
+    Process = 1,
+    AddressSpace = 2,
+    Thread = 3,
+    Endpoint = 4,
+    Notification = 5,
+    MemoryRegion = 6,
+    Irq = 7,
+    IoPortRange = 8,
+    MmioRegion = 9,
+    KernelLog = 10,
+}
+
+impl ObjectType {
+    /// Every value, in ascending order.
+    pub const ALL: &[Self] = &[
+        Self::Process,
+        Self::AddressSpace,
+        Self::Thread,
+        Self::Endpoint,
+        Self::Notification,
+        Self::MemoryRegion,
+        Self::Irq,
+        Self::IoPortRange,
+        Self::MmioRegion,
+        Self::KernelLog,
+    ];
+
+    /// The value with this number, if there is one.
+    #[must_use]
+    pub const fn from_code(code: u32) -> Option<Self> {
+        let mut i = 0;
+        while i < Self::ALL.len() {
+            if Self::ALL[i].code() == code {
+                return Some(Self::ALL[i]);
+            }
+            i += 1;
+        }
+        None
+    }
+
+    /// Its number in the ABI.
+    #[must_use]
+    pub const fn code(self) -> u32 {
+        self as u32
+    }
+
+    /// Its name in the ADR.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Process => "Process",
+            Self::AddressSpace => "AddressSpace",
+            Self::Thread => "Thread",
+            Self::Endpoint => "Endpoint",
+            Self::Notification => "Notification",
+            Self::MemoryRegion => "MemoryRegion",
+            Self::Irq => "Irq",
+            Self::IoPortRange => "IoPortRange",
+            Self::MmioRegion => "MmioRegion",
+            Self::KernelLog => "KernelLog",
+        }
     }
 }
 
-codes! {
-    /// Rights, by bit number (ADR 0007, "Rights mask").
-    Right: u32 {
-        Read = 0 "READ",
-        Write = 1 "WRITE",
-        Execute = 2 "EXECUTE",
-        Send = 3 "SEND",
-        Receive = 4 "RECEIVE",
-        Grant = 5 "GRANT",
-        Copy = 6 "COPY",
-        Control = 7 "CONTROL",
-        Create = 8 "CREATE",
+/// Rights, by bit number (ADR 0007, "Rights mask").
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u32)]
+#[allow(missing_docs)]
+pub enum Right {
+    Read = 0,
+    Write = 1,
+    Execute = 2,
+    Send = 3,
+    Receive = 4,
+    Grant = 5,
+    Copy = 6,
+    Control = 7,
+    Create = 8,
+}
+
+impl Right {
+    /// Every value, in ascending order.
+    pub const ALL: &[Self] = &[
+        Self::Read,
+        Self::Write,
+        Self::Execute,
+        Self::Send,
+        Self::Receive,
+        Self::Grant,
+        Self::Copy,
+        Self::Control,
+        Self::Create,
+    ];
+
+    /// The value with this number, if there is one.
+    #[must_use]
+    pub const fn from_code(code: u32) -> Option<Self> {
+        let mut i = 0;
+        while i < Self::ALL.len() {
+            if Self::ALL[i].code() == code {
+                return Some(Self::ALL[i]);
+            }
+            i += 1;
+        }
+        None
+    }
+
+    /// Its number in the ABI.
+    #[must_use]
+    pub const fn code(self) -> u32 {
+        self as u32
+    }
+
+    /// Its name in the ADR.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Read => "READ",
+            Self::Write => "WRITE",
+            Self::Execute => "EXECUTE",
+            Self::Send => "SEND",
+            Self::Receive => "RECEIVE",
+            Self::Grant => "GRANT",
+            Self::Copy => "COPY",
+            Self::Control => "CONTROL",
+            Self::Create => "CREATE",
+        }
     }
 }
 
@@ -265,22 +525,92 @@ impl ObjectType {
     }
 }
 
-codes! {
-    /// Process states (ADR 0008, "Process lifecycle").
-    ProcessState: u64 {
-        Created = 0 "Created",
-        Running = 1 "Running",
-        Faulted = 2 "Faulted",
-        Dead = 3 "Dead",
+/// Process states (ADR 0008, "Process lifecycle").
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u64)]
+#[allow(missing_docs)]
+pub enum ProcessState {
+    Created = 0,
+    Running = 1,
+    Faulted = 2,
+    Dead = 3,
+}
+
+impl ProcessState {
+    /// Every value, in ascending order.
+    pub const ALL: &[Self] = &[Self::Created, Self::Running, Self::Faulted, Self::Dead];
+
+    /// The value with this number, if there is one.
+    #[must_use]
+    pub const fn from_code(code: u64) -> Option<Self> {
+        let mut i = 0;
+        while i < Self::ALL.len() {
+            if Self::ALL[i].code() == code {
+                return Some(Self::ALL[i]);
+            }
+            i += 1;
+        }
+        None
+    }
+
+    /// Its number in the ABI.
+    #[must_use]
+    pub const fn code(self) -> u64 {
+        self as u64
+    }
+
+    /// Its name in the ADR.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Created => "Created",
+            Self::Running => "Running",
+            Self::Faulted => "Faulted",
+            Self::Dead => "Dead",
+        }
     }
 }
 
-codes! {
-    /// Labels of kernel reports (ADR 0008, "Reports"). Only a message with
-    /// [`MSG_FLAG_KERNEL`] set is one.
-    ReportLabel: u64 {
-        Fault = 1 "FAULT",
-        Exit = 2 "EXIT",
+/// Labels of kernel reports (ADR 0008, "Reports"). Only a message with
+/// [`MSG_FLAG_KERNEL`] set is one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u64)]
+#[allow(missing_docs)]
+pub enum ReportLabel {
+    Fault = 1,
+    Exit = 2,
+}
+
+impl ReportLabel {
+    /// Every value, in ascending order.
+    pub const ALL: &[Self] = &[Self::Fault, Self::Exit];
+
+    /// The value with this number, if there is one.
+    #[must_use]
+    pub const fn from_code(code: u64) -> Option<Self> {
+        let mut i = 0;
+        while i < Self::ALL.len() {
+            if Self::ALL[i].code() == code {
+                return Some(Self::ALL[i]);
+            }
+            i += 1;
+        }
+        None
+    }
+
+    /// Its number in the ABI.
+    #[must_use]
+    pub const fn code(self) -> u64 {
+        self as u64
+    }
+
+    /// Its name in the ADR.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Fault => "FAULT",
+            Self::Exit => "EXIT",
+        }
     }
 }
 
@@ -304,13 +634,54 @@ pub enum ExitCause {
     Destroyed = 3,
 }
 
-codes! {
-    /// Entropy states (ADR 0008, "Entropy").
-    EntropyState: u64 {
-        NotReady = 0 "NotReady",
-        Ready = 1 "Ready",
-        Unavailable = 2 "Unavailable",
-        TestDeterministic = 3 "TestDeterministic",
+/// Entropy states (ADR 0008, "Entropy").
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u64)]
+#[allow(missing_docs)]
+pub enum EntropyState {
+    NotReady = 0,
+    Ready = 1,
+    Unavailable = 2,
+    TestDeterministic = 3,
+}
+
+impl EntropyState {
+    /// Every value, in ascending order.
+    pub const ALL: &[Self] = &[
+        Self::NotReady,
+        Self::Ready,
+        Self::Unavailable,
+        Self::TestDeterministic,
+    ];
+
+    /// The value with this number, if there is one.
+    #[must_use]
+    pub const fn from_code(code: u64) -> Option<Self> {
+        let mut i = 0;
+        while i < Self::ALL.len() {
+            if Self::ALL[i].code() == code {
+                return Some(Self::ALL[i]);
+            }
+            i += 1;
+        }
+        None
+    }
+
+    /// Its number in the ABI.
+    #[must_use]
+    pub const fn code(self) -> u64 {
+        self as u64
+    }
+
+    /// Its name in the ADR.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::NotReady => "NotReady",
+            Self::Ready => "Ready",
+            Self::Unavailable => "Unavailable",
+            Self::TestDeterministic => "TestDeterministic",
+        }
     }
 }
 

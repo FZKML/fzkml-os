@@ -85,20 +85,15 @@ fn fields(adr: &str, heading: &str, code: &[(usize, usize, &str)]) -> Check {
     same(heading, &rows[..], code)
 }
 
-macro_rules! layout {
-    ($t:ty { $($field:ident $adr:literal),* $(,)? }) => {{
-        fn size<T, F>(_: fn(&T) -> &F) -> usize { size_of::<F>() }
-        [$((offset_of!($t, $field), size(|t: &$t| &t.$field), $adr)),*]
-    }};
-}
-
-macro_rules! pairs {
-    ($t:ty) => {
-        <$t>::ALL
-            .iter()
-            .map(|v| (u64::from(v.code()), v.name()))
-            .collect()
-    };
+/// A layout from its fields' offsets. The types have no padding (zerocopy
+/// rejects any), so each field ends where the next one starts.
+fn layout<'a>(total: usize, offsets: &[(usize, &'a str)]) -> Vec<(usize, usize, &'a str)> {
+    let ends = offsets[1..].iter().map(|(at, _)| *at).chain([total]);
+    offsets
+        .iter()
+        .zip(ends)
+        .map(|((at, name), end)| (*at, end - at, *name))
+        .collect()
 }
 
 /// How many of the `;`-separated parts of a cell are `a0 ...`, `a1 ...` in
@@ -118,7 +113,11 @@ fn registers(cell: &str, letter: char) -> Result<usize, String> {
 }
 
 fn check(adr7: &str, adr8: &str) -> Check {
-    numbered(adr8, "## Syscall numbers", pairs!(Syscall))?;
+    numbered(
+        adr8,
+        "## Syscall numbers",
+        Syscall::ALL.iter().map(|v| (v.code(), v.name())).collect(),
+    )?;
     for r in table(adr8, "## Syscall numbers")? {
         let call = Syscall::from_code(number(r[0])?).ok_or("unknown syscall")?;
         same(
@@ -132,12 +131,51 @@ fn check(adr7: &str, adr8: &str) -> Check {
             call.result_count(),
         )?;
     }
-    numbered(adr8, "## Error codes", pairs!(Error))?;
-    numbered(adr8, "## Process lifecycle", pairs!(ProcessState))?;
-    numbered(adr8, "**Report labels:**", pairs!(ReportLabel))?;
-    numbered(adr8, "**Entropy states**", pairs!(EntropyState))?;
-    numbered(adr7, "## Kernel objects", pairs!(ObjectType))?;
-    numbered(adr7, "## Rights mask", pairs!(Right))?;
+    numbered(
+        adr8,
+        "## Error codes",
+        Error::ALL.iter().map(|v| (v.code(), v.name())).collect(),
+    )?;
+    numbered(
+        adr8,
+        "## Process lifecycle",
+        ProcessState::ALL
+            .iter()
+            .map(|v| (v.code(), v.name()))
+            .collect(),
+    )?;
+    numbered(
+        adr8,
+        "**Report labels:**",
+        ReportLabel::ALL
+            .iter()
+            .map(|v| (v.code(), v.name()))
+            .collect(),
+    )?;
+    numbered(
+        adr8,
+        "**Entropy states**",
+        EntropyState::ALL
+            .iter()
+            .map(|v| (v.code(), v.name()))
+            .collect(),
+    )?;
+    numbered(
+        adr7,
+        "## Kernel objects",
+        ObjectType::ALL
+            .iter()
+            .map(|v| (u64::from(v.code()), v.name()))
+            .collect(),
+    )?;
+    numbered(
+        adr7,
+        "## Rights mask",
+        Right::ALL
+            .iter()
+            .map(|v| (u64::from(v.code()), v.name()))
+            .collect(),
+    )?;
 
     let matrix = table(adr7, "**Which rights mean something for which type.**")?
         .iter()
@@ -172,29 +210,61 @@ fn check(adr7: &str, adr8: &str) -> Check {
     fields(
         adr8,
         "### The IPC buffer",
-        &layout!(IpcBuffer {
-            label "label", word_count "word_count", cap_count "cap_count", caps "caps",
-            recv_slots "recv_slots", badge "badge", flags "flags", reserved0 "reserved0",
-            reserved1 "reserved1", data "data", user "user",
-        }),
+        &layout(
+            size_of::<IpcBuffer>(),
+            &[
+                (offset_of!(IpcBuffer, label), "label"),
+                (offset_of!(IpcBuffer, word_count), "word_count"),
+                (offset_of!(IpcBuffer, cap_count), "cap_count"),
+                (offset_of!(IpcBuffer, caps), "caps"),
+                (offset_of!(IpcBuffer, recv_slots), "recv_slots"),
+                (offset_of!(IpcBuffer, badge), "badge"),
+                (offset_of!(IpcBuffer, flags), "flags"),
+                (offset_of!(IpcBuffer, reserved0), "reserved0"),
+                (offset_of!(IpcBuffer, reserved1), "reserved1"),
+                (offset_of!(IpcBuffer, data), "data"),
+                (offset_of!(IpcBuffer, user), "user"),
+            ],
+        ),
     )?;
     fields(
         adr8,
         "**Header (64 bytes):**",
-        &layout!(StartInfoHeader {
-            magic "magic", abi_version "abi_version", total_size "total_size", flags "flags",
-            table_slots "table_slots", ipc_buffer_virt "ipc_buffer_virt",
-            stack_virt "stack_virt", stack_size "stack_size", caps_off "caps_off",
-            caps_count "caps_count", args_off "args_off", args_len "args_len",
-        }),
+        &layout(
+            size_of::<StartInfoHeader>(),
+            &[
+                (offset_of!(StartInfoHeader, magic), "magic"),
+                (offset_of!(StartInfoHeader, abi_version), "abi_version"),
+                (offset_of!(StartInfoHeader, total_size), "total_size"),
+                (offset_of!(StartInfoHeader, flags), "flags"),
+                (offset_of!(StartInfoHeader, table_slots), "table_slots"),
+                (
+                    offset_of!(StartInfoHeader, ipc_buffer_virt),
+                    "ipc_buffer_virt",
+                ),
+                (offset_of!(StartInfoHeader, stack_virt), "stack_virt"),
+                (offset_of!(StartInfoHeader, stack_size), "stack_size"),
+                (offset_of!(StartInfoHeader, caps_off), "caps_off"),
+                (offset_of!(StartInfoHeader, caps_count), "caps_count"),
+                (offset_of!(StartInfoHeader, args_off), "args_off"),
+                (offset_of!(StartInfoHeader, args_len), "args_len"),
+            ],
+        ),
     )?;
     fields(
         adr8,
         "**Capability entry (32 bytes)**",
-        &layout!(CapEntry {
-            slot "slot", object_type "type", rights "rights", role "role", base "base",
-            length "length",
-        }),
+        &layout(
+            size_of::<CapEntry>(),
+            &[
+                (offset_of!(CapEntry, slot), "slot"),
+                (offset_of!(CapEntry, object_type), "type"),
+                (offset_of!(CapEntry, rights), "rights"),
+                (offset_of!(CapEntry, role), "role"),
+                (offset_of!(CapEntry, base), "base"),
+                (offset_of!(CapEntry, length), "length"),
+            ],
+        ),
     )?;
 
     let slots: Vec<_> = table(adr8, "**Well-known slots.**")?
