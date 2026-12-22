@@ -27,6 +27,53 @@ and the suite under OVMF and SeaBIOS from one image with both loaders.
 `selftest.fail` fails on purpose in a boot of its own, which shows that a
 failing test turns the run red and is named in the log.
 
+## Timer and clock tests (KOS-206)
+
+The in-kernel suite checks the interrupt controllers, the timer and the
+clock on both boot paths:
+
+| Test | Checks | Tolerance |
+|---|---|---|
+| `devmap.reuses-pages` | Mapping a device-window page again returns the same address | exact |
+| `apic.serial-irq` | COM1's IRQ 4 reaches the CPU through the I/O APIC, with the MADT's routing | at least one interrupt within 100 ms |
+| `clock.calibrated` | The clock agrees with a 50 ms wait on PIT channel 2, which it does not run on | ±10 % |
+| `clock.monotonic` | 10^6 reads never go backwards, and neither does the source under the never-decreases guard | none backwards |
+| `timer.tick-rate` | The local APIC timer, set to 100 Hz from its calibration, fires 100 times a second, measured on the clock over 1 s | ±10 % |
+
+The timer runs at 100 Hz rather than 1 kHz because QEMU without KVM drops a
+periodic tick whenever the host runs the timer callback a whole period
+late. At 1 kHz a busy runner lost about 6 % of ticks; at 100 Hz a tick is
+lost only to a 10 ms stall. On hardware the tolerance can be tightened.
+
+`tools/ci/os-kernel.sh` collects the measured rate and what the kernel found
+(ACPI tables, APIC mode, clock source and calibrated frequencies) from both
+boot paths into `timer-rate.txt` in its output directory: the evidence
+artifact for KOS-206. The `fzkml-timer:` line gives the rate:
+
+```text
+fzkml-timer: requested 100 Hz (initial count 628404 at 62840456 Hz), 100 ticks in 1005649420 ns, measured 99.43 Hz, tolerance 10 %
+```
+
+## Kernel page tables (KOS-205)
+
+`crates/fzkml-paging` is tested on the host against a model of the address
+space: fixed cases for each page size and refusal, and random sequences of
+map, unmap and protect compared with the model (`FZKML_PROPTEST_CASES`,
+default 4000). Miri runs the fixed cases.
+
+In the kernel, after the switch to its own tables:
+
+| Test | Checks |
+|---|---|
+| `vm.map-unmap-round-trip` | A 4 KiB heap-slot mapping reads back through its physmap alias, unmaps, and leaves the frame allocator's counts unchanged |
+| `vm.wx-walk` | A walk of every leaf finds none writable and executable, and none executable outside the kernel's text |
+| `vm.guard-page-faults` | Touching the guard page under a kernel stack raises #PF (own boot) |
+| `vm.write-text-faults` | Writing the kernel's text raises #PF (own boot) |
+| `vm.exec-data-faults` | Calling into the kernel's data raises #PF (own boot) |
+
+`cpu.stack-overflow-double-fault` now overflows a stack from `stack::alloc`
+onto its guard page, so it exercises the real stack layout.
+
 ## Symbolising a kernel backtrace (KOS-210)
 
 A panic or fatal exception prints `fzkml-diag: build-id ...` and

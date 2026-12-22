@@ -124,7 +124,22 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("tools/ci/freestanding.py", ("build",)),
     ("tools/ci/test_acceptance.py", ("build",)),
     ("tools/ci/milestones.py", ("build", "kernel")),
+    # One image, one kernel on both firmware paths: run by os-qemu (loader
+    # banners) and os-kernel (suite boots); its tests run in os-build.
+    ("tools/ci/dual_boot.py", ("build", "qemu", "kernel")),
+    ("tools/ci/test_dual_boot.py", ("build",)),
+    # Shared by the lane workflows: failure diagnostics (os-build, os-image,
+    # os-qemu, os-kernel) and the pinned QEMU install (os-qemu, os-kernel).
+    ("tools/ci/ci-diag.sh", ("build", "qemu", "image", "kernel")),
+    ("tools/ci/install-qemu.sh", ("qemu", "kernel")),
     ("tools/ci/os-qemu.sh", ("qemu",)),
+    # Failure diagnostics wrapper for the build, QEMU, image and kernel jobs.
+    ("tools/ci/ci-diag.sh", ("build", "qemu", "image", "kernel")),
+    ("tools/ci/install-qemu.sh", ("qemu", "kernel")),
+    # One-image check of the dual-boot runs (os-qemu, os-kernel); its tests
+    # run in os-build.
+    ("tools/ci/dual_boot.py", ("build", "qemu", "kernel")),
+    ("tools/ci/test_dual_boot.py", ("build",)),
     ("tools/ci/screenshot.py", ("qemu",)),
     ("tools/ci/test-matrix.sh", ("test-matrix",)),
     ("tools/ci/os-fixtures.sh", ("fixtures",)),
