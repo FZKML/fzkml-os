@@ -1,5 +1,6 @@
 //! The x86-64 instructions the skeleton needs: port I/O, masking interrupts
-//! and halting. KOS-204 replaces this with the full architecture layer.
+//! and halting. The CPU tables and exception entry are in `cpu.rs` and
+//! `exceptions.rs` (KOS-204).
 //!
 //! Every function here is a safe wrapper around one instruction. Port I/O
 //! is only used on COM1 (0x3F8–0x3FF), the 8254 PIT (0x40, 0x43) for

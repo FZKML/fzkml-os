@@ -59,6 +59,20 @@ class Rules(unittest.TestCase):
     def test_unknown_ci_script_selects_everything(self):
         self.assertTrue(classify.classify(["tools/ci/new-lane.sh"])["full"])
 
+    def test_shared_lane_scripts_select_their_users(self):
+        # The machine-acceptance helpers from #153 select the lanes that run
+        # them, not every lane.
+        for path, lanes in [
+            ("tools/ci/dual_boot.py", {"build", "qemu", "kernel"}),
+            ("tools/ci/test_dual_boot.py", {"build"}),
+            ("tools/ci/ci-diag.sh", {"build", "qemu", "image", "kernel"}),
+            ("tools/ci/install-qemu.sh", {"qemu", "kernel"}),
+        ]:
+            with self.subTest(path):
+                v = classify.classify([path])
+                self.assertFalse(v["full"], v)
+                self.assertEqual(on(v), lanes)
+
     def test_ci_definition_selects_everything(self):
         for p in [".github/workflows/os-build.yml", "tools/ci/classify.py",
                   "tools/ci/test_classify.py", "Cargo.lock", "rust-toolchain.toml"]:
