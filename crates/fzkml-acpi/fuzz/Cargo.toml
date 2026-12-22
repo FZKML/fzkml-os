@@ -1,0 +1,27 @@
+# cargo-fuzz target for fzkml-acpi (KOS-206). A separate workspace with its
+# own committed Cargo.lock, built with the pinned nightly by
+# tools/ci/os-fuzz.sh; see docs/DEPENDENCY-POLICY.md. From crates/fzkml-acpi:
+#
+#   cargo +nightly fuzz run tables fuzz/corpus/tables tests/corpus
+[package]
+name = "fzkml-acpi-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "=0.4.13"
+fzkml-acpi = { path = ".." }
+
+[[bin]]
+name = "tables"
+path = "fuzz_targets/tables.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]
