@@ -313,11 +313,12 @@ fn report(info: &BootInfo<'_>) {
     let f = cpu::features();
     let on = |b: bool| if b { "on" } else { "off" };
     kprintln!(
-        "cpu: nx {} wp {} smep {} smap {}",
+        "cpu: nx {} wp {} smep {} smap {} umip {}",
         on(f.nx),
         on(f.wp),
         on(f.smep),
-        on(f.smap)
+        on(f.smap),
+        on(f.umip)
     );
     diag::print_build_id();
     kprintln!("cmdline: {:?}", info.cmdline());

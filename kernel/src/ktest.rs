@@ -543,11 +543,20 @@ fn breakpoint_returns(_: &BootInfo<'_>) -> Result<(), &'static str> {
     check(after == before + 1, "breakpoint handler did not run once")
 }
 
-/// NX and write-protect are on, as ADR 0003 requires of the loader.
+/// NX and write-protect are on, as ADR 0003 requires of the loader, and
+/// each of SMEP, SMAP and UMIP is on exactly when CPUID reports it (ADR
+/// 0006). QEMU's default CPU reports none of them, so os-kernel.sh boots the
+/// suite again on a CPU model that has all three.
 fn protection_features(_: &BootInfo<'_>) -> Result<(), &'static str> {
     let f = crate::cpu::features();
     check(f.nx, "EFER.NXE is off")?;
-    check(f.wp, "CR0.WP is off")
+    check(f.wp, "CR0.WP is off")?;
+    let (supported, enabled) = (crate::cpu::supported_cr4(), crate::cpu::enabled_cr4());
+    kprintln!("ktest: cr4 protection bits: cpuid {supported:#x}, enabled {enabled:#x}");
+    check(
+        enabled == supported,
+        "CR4 does not match the features CPUID reports",
+    )
 }
 
 /// Unbounded recursion on a guarded kernel stack (KOS-205): the push that
