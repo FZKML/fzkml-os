@@ -54,6 +54,12 @@ pub(crate) struct Test {
 /// The registry. Add a test by adding a row.
 pub(crate) static TESTS: &[Test] = &[
     Test {
+        name: "proof.deliberately-failing",
+        expect: Expect::Pass,
+        suite: true,
+        run: deliberately_failing,
+    },
+    Test {
         name: "boot-info.map-sorted",
         expect: Expect::Pass,
         suite: true,
@@ -545,6 +551,10 @@ fn frames_bad_free_refused(_: &BootInfo<'_>) -> Result<(), &'static str> {
 
 fn selftest_should_panic(_: &BootInfo<'_>) -> Result<(), &'static str> {
     panic!("selftest.should-panic panics on purpose");
+}
+
+fn deliberately_failing(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    Err("fails on purpose")
 }
 
 fn selftest_fail(_: &BootInfo<'_>) -> Result<(), &'static str> {
