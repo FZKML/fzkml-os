@@ -6,7 +6,10 @@
 //! service does not exist yet (KOS-408), and nothing here is evidence about
 //! it or about its fault points K1 to K6.
 
-use fzkml_crashdisk::{Cut, SECTOR, Server, Tear};
+use std::path::Path;
+
+use fzkml_crashdisk::ledger::{Budget, Disk, DiskError, History, Store, Transaction, examine};
+use fzkml_crashdisk::{Cut, SECTOR, Server, Tear, standin};
 use fzkml_qtest::{Driver, Machine};
 use fzkml_virtio::block::{Block, DATA, DEVICE_IDS};
 use fzkml_virtio::transport::VENDOR;
@@ -72,11 +75,8 @@ fn recover(image: &[u8]) -> Option<(u64, bool)> {
         .max()
 }
 
-/// Commit through QEMU and the driver, then cut the power after every write
-/// and flush. Returns the images tried and what was wrong with some.
-fn run(bug: Bug) -> (usize, Vec<String>) {
-    let dir = std::env::temp_dir().join(format!("fzkml-crash-{}-{bug:?}", std::process::id()));
-    std::fs::create_dir(&dir).unwrap();
+/// A disk server in `dir`, and a machine whose driver has started on it.
+fn start(dir: &Path) -> (Server, Driver, Block) {
     let server = Server::start(&dir.join("disk"), vec![0; 64 * SECTOR]).unwrap();
     let drive = format!(
         "if=none,id=d0,format=raw,file=nbd:unix:{}",
@@ -91,8 +91,17 @@ fn run(bug: Bug) -> (usize, Vec<String>) {
     .expect("QEMU starts");
     let mut d = Driver::new(machine, VENDOR, &DEVICE_IDS, DATA + RECORD);
     let layout = d.virtio().unwrap();
-    let mut disk = Block::start(&mut d, layout, None).unwrap();
+    let disk = Block::start(&mut d, layout, None).unwrap();
     assert!(disk.info().write_cache);
+    (server, d, disk)
+}
+
+/// Commit through QEMU and the driver, then cut the power after every write
+/// and flush. Returns the images tried and what was wrong with some.
+fn run(bug: Bug) -> (usize, Vec<String>) {
+    let dir = std::env::temp_dir().join(format!("fzkml-crash-{}-{bug:?}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let (server, mut d, mut disk) = start(&dir);
     // Where in the log each commit began and was acknowledged.
     let (mut begun, mut acknowledged) = (Vec::new(), Vec::new());
     for n in 1..=COMMITS {
@@ -154,5 +163,74 @@ fn broken_commit_protocols_are_caught() {
             wrong.first().map_or("none", |w| w)
         );
         assert!(!wrong.is_empty(), "{bug:?} was not caught");
+    }
+}
+
+/// The disk of a virtual machine, through the VirtIO driver.
+struct Virtual(Driver, Block);
+
+impl Disk for Virtual {
+    fn sectors(&mut self) -> u64 {
+        self.1.info().blocks
+    }
+
+    fn read(&mut self, sector: u64, out: &mut [u8]) -> Result<(), DiskError> {
+        self.1.read(&mut self.0, sector, out).map_err(|_| DiskError)
+    }
+
+    fn write(&mut self, sector: u64, data: &[u8]) -> Result<(), DiskError> {
+        self.1
+            .write(&mut self.0, sector, data)
+            .map_err(|_| DiskError)
+    }
+
+    fn flush(&mut self) -> Result<(), DiskError> {
+        self.1.flush(&mut self.0).map_err(|_| DiskError)
+    }
+}
+
+/// The ledger checker on a log that came through the driver and QEMU. The
+/// store is `standin`, not the persistence service: that one takes its place
+/// here when it exists (KOS-408).
+#[test]
+#[ignore = "needs QEMU"]
+fn a_store_behind_the_driver_and_qemu_is_judged_the_same() {
+    use standin::{Bug, Log};
+    let work: Vec<_> = (1..=6u64)
+        .map(|key| Transaction {
+            key,
+            records: vec![record(key)[..900].to_vec(), vec![key as u8; 40]],
+        })
+        .collect();
+    for (bug, kind) in [
+        (Bug::None, None),
+        (Bug::EarlyAcknowledgement, Some("lost")),
+        (Bug::FramePerRecord, Some("incomplete")),
+        (Bug::WritesRepeats, Some("duplicate")),
+        (Bug::NoChecksum, Some("corrupt")),
+        (Bug::RefusesTornTail, Some("recovery failed")),
+    ] {
+        let dir = std::env::temp_dir().join(format!("fzkml-ledger-{}-{bug:?}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let (server, d, block) = start(&dir);
+        let mut disk = Virtual(d, block);
+        let mut store = Log::open(&mut disk, bug).unwrap();
+        let mut history = History::default();
+        history.run(&mut store, &mut disk, &work, &|| server.position());
+        assert!(history.not_committed().is_empty());
+
+        let open =
+            |disk: &mut dyn Disk| Log::open(disk, bug).map(|s| Box::new(s) as Box<dyn Store>);
+        let budget = Budget {
+            cuts: 24,
+            recovery_cuts: 2,
+        };
+        let report = examine(&open, &server.log(), &history, budget);
+        println!("{bug:?}: {report}");
+        match kind {
+            None => assert_eq!(report.problems, []),
+            Some(kind) => assert!(report.kinds().contains(&kind), "{bug:?}"),
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

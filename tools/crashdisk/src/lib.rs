@@ -8,13 +8,18 @@
 //! last flush may be there or not, for each of its sectors separately, and in
 //! any order. If a sector was written more than once, any of the versions may
 //! be there. With [`Tear::Bytes`], one sector may also be part new, part old.
+//! After a flush that failed, the writes it should have covered stay in doubt
+//! even if a later flush succeeds; only writing the sector again and flushing
+//! that ends the doubt.
 //!
 //! **What it is not.** Real disks can do worse: lie about flushes, or lose
 //! data that was durable. Passing here is evidence about the software under
 //! this model. Only power-cut tests on the real disk say anything about that
 //! disk (KOS-411).
 
+pub mod ledger;
 mod nbd;
+pub mod standin;
 
 pub use nbd::Server;
 
@@ -30,6 +35,8 @@ pub enum Event {
         data: Vec<u8>,
     },
     Flush,
+    /// A flush that the disk reported as failed.
+    FlushFailed,
 }
 
 /// Whether a single sector is always written completely.
@@ -55,6 +62,8 @@ pub enum Cut {
     /// Each sector is chosen from this seed.
     Random(u64),
 }
+
+type Versions<'a> = std::collections::BTreeMap<usize, Vec<(usize, &'a [u8])>>;
 
 /// The disk's first contents and everything that happened since.
 #[derive(Clone, Debug)]
@@ -115,7 +124,7 @@ impl Log {
     /// possible image, so there is one cut.
     #[must_use]
     pub fn cuts(&self, after: usize, random: u64) -> Vec<Cut> {
-        if self.pending(after).is_empty() {
+        if self.replay(after).1.is_empty() {
             return vec![Cut::AllKept];
         }
         [
@@ -129,39 +138,42 @@ impl Log {
         .collect()
     }
 
-    /// The writes that the last flush before `after` does not cover.
-    fn pending(&self, after: usize) -> &[Event] {
-        let done = &self.events[..after];
-        let flushed = done
-            .iter()
-            .rposition(|e| *e == Event::Flush)
-            .map_or(0, |i| i + 1);
-        &done[flushed..]
+    /// What is durable after the first `after` events, and every version of
+    /// every sector that is not, oldest first, each with its event's number.
+    fn replay(&self, after: usize) -> (Vec<u8>, Versions<'_>) {
+        let mut disk = self.base.clone();
+        // The number says up to which event a version is in doubt for good.
+        let mut open = Versions::new();
+        let mut failed_before = 0;
+        for (i, event) in self.events[..after].iter().enumerate() {
+            match event {
+                Event::Write { sector, data } => {
+                    for (s, bytes) in data.chunks(SECTOR).enumerate() {
+                        let sector = *sector as usize + s;
+                        open.entry(sector).or_default().push((i, bytes));
+                    }
+                }
+                Event::FlushFailed => failed_before = i,
+                Event::Flush => open.retain(|sector, written| {
+                    let (at, bytes) = written.last().expect("never empty");
+                    let durable = *at >= failed_before;
+                    if durable {
+                        disk[sector * SECTOR..][..SECTOR].copy_from_slice(bytes);
+                    }
+                    !durable
+                }),
+            }
+        }
+        (disk, open)
     }
 
     /// What the disk could hold if the power went after the first `after`
     /// events. The same arguments always give the same image.
     #[must_use]
     pub fn crash(&self, after: usize, cut: Cut, tear: Tear) -> Vec<u8> {
-        let mut disk = self.base.clone();
-        let pending = self.pending(after);
-        for event in &self.events[..after - pending.len()] {
-            if let Event::Write { sector, data } = event {
-                disk[*sector as usize * SECTOR..][..data.len()].copy_from_slice(data);
-            }
-        }
-        // Every version of every sector written since, oldest first.
-        let mut versions = std::collections::BTreeMap::<usize, Vec<(usize, &[u8])>>::new();
-        for (i, event) in pending.iter().enumerate() {
-            if let Event::Write { sector, data } = event {
-                for (s, bytes) in data.chunks(SECTOR).enumerate() {
-                    versions
-                        .entry(*sector as usize + s)
-                        .or_default()
-                        .push((i, bytes));
-                }
-            }
-        }
+        let (mut disk, versions) = self.replay(after);
+        let numbers = || versions.values().flatten().map(|(i, _)| *i);
+        let (first, last) = (numbers().min(), numbers().max());
         // The position is part of the seed, so that each boundary gets its
         // own choices.
         let mut random = Random::new(match cut {
@@ -175,12 +187,11 @@ impl Log {
             _ => None,
         };
         for (n, (sector, written)) in versions.iter().enumerate() {
-            let last = pending.len() - 1;
             let kept = match cut {
                 Cut::NothingKept => None,
                 Cut::AllKept => written.last(),
-                Cut::OnlyLast => written.last().filter(|(i, _)| *i == last),
-                Cut::AllButFirst => written.last().filter(|(i, _)| *i != 0),
+                Cut::OnlyLast => written.last().filter(|(i, _)| Some(*i) == last),
+                Cut::AllButFirst => written.last().filter(|(i, _)| Some(*i) != first),
                 Cut::Random(_) => match random.below(written.len() + 1) {
                     0 => None,
                     v => written.get(v - 1),

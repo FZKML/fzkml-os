@@ -184,7 +184,7 @@ step "driver libraries against QEMU's devices, without a guest (KOS-403, KOS-404
 # The machine's CPU only halts; no kernel runs. The host tests reach the device
 # models through QEMU's qtest socket (tools/qtest). A test that did not run
 # is a failure, so the count is checked too.
-qtest_expected=27
+qtest_expected=28
 if cargo test -p fzkml-qtest --locked -- --ignored --nocapture > "$out/qtest.log" 2>&1 &&
   [[ "$(sed -n 's/^test result: ok\. \([0-9]*\) passed.*/\1/p' "$out/qtest.log" | awk '{ n += $1 } END { print n }')" == "$qtest_expected" ]]; then
   grep -E '^\.*[0-9a-f]{2}:|^test result: ok\. [1-9]' "$out/qtest.log"

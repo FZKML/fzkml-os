@@ -43,7 +43,11 @@ Host-side tools.
   `os-qemu`; locally, `cargo test -p fzkml-qtest -- --ignored`.
 - `crashdisk/`: a disk for QEMU, over NBD, that logs every write and flush and
   builds what a power cut could leave behind at any point (KOS-410). The
-  model and its limits are in `src/lib.rs`.
+  model and its limits are in `src/lib.rs`. `src/ledger.rs` judges a
+  transactional store on those disks, whatever its format: lost, incomplete,
+  corrupt, repeated or invented transactions, and failed recovery, also when
+  the power goes again during recovery. `src/standin.rs` is a small store
+  with switchable bugs that tests the judge; it is not the OS's store.
 - `fixtures/pilot-a1/`: import, verification and hosted baseline for the
   pilot-a1 fixtures (KOS-012); see `fixtures/pilot-a1/README.md`.
   `compare_baseline.py` compares a fresh hosted baseline with the stored one
