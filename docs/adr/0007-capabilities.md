@@ -1,7 +1,8 @@
 # ADR 0007: Capability security model
 
-Status: proposed (KOS-301, [#44](https://github.com/FZKML/fzkml-os/issues/44)).
-Decision owner: maintainer. Approval: pending.
+Status: accepted (KOS-301, [#44](https://github.com/FZKML/fzkml-os/issues/44)).
+Decision owner: maintainer. Approval: given by the maintainer merging the pull
+request that set this line.
 
 Review: maintainer approval. No independent reviewer has been appointed
 ([ADR 0001](0001-scope-and-independence.md), U1). This ADR has been reviewed
