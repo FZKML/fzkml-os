@@ -460,6 +460,17 @@ impl UserSpace {
         Ok(phys)
     }
 
+    /// Whether ring 3 can write every page of `[start, start + len)`, which
+    /// lies in the user range.
+    pub(crate) fn can_write(&self, start: u64, len: usize) -> bool {
+        let page = PageSize::Size4K.bytes();
+        is_user_range(start, len as u64)
+            && (start / page..(start + len as u64).div_ceil(page)).all(|p| {
+                self.translate(p * page)
+                    .is_some_and(|m| m.flags.user && m.flags.writable)
+            })
+    }
+
     /// The mapping that covers `virt`.
     pub(crate) fn translate(&self, virt: u64) -> Option<Mapping> {
         self.0.translate(&KernelTables, virt)

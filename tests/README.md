@@ -121,6 +121,27 @@ QEMU's default CPU model has no SMEP or SMAP, so these runs do not show what
 those add. `tools/ci/os-kernel.sh` collects the `fzkml-user:` lines of both
 boot paths into `user-faults.txt`: the evidence artifact.
 
+## System calls (KOS-304)
+
+`crates/fzkml-syscall` decodes and checks the registers of a call and is
+tested on the host. Its fuzz target `dispatch` makes calls with arbitrary
+registers and checks that each returns a status ADR 0008 lists, that a
+malformed one has no effect, that no register changes that the call does not
+name, and that nothing is copied to an unchecked address. The same body runs on
+pseudo-random input in `cargo test`, and under Miri.
+
+In the kernel, called from ring 3:
+
+| Test | Checks |
+|---|---|
+| `syscall.registers-and-errors` | 166 unknown numbers, and every call with a non-zero unused register and with slots nobody holds: status, results, and every other register as it was |
+| `syscall.bad-pointers` | `entropy_get` refuses null, unmapped, read-only, kernel, non-canonical and wrapping addresses, and ranges that run into an unmapped page |
+| `syscall.exit` | `proc_exit` ends the process with its status and does not return |
+| `syscall.preempted` | Two processes that only make calls are preempted, and each still gets its own results |
+
+`tools/ci/os-kernel.sh` collects the `fzkml-syscall:` lines into
+`syscalls.txt`. The fuzz log is `dispatch.log` of `tools/ci/os-fuzz.sh`.
+
 ## Symbolising a kernel backtrace (KOS-210)
 
 A panic or fatal exception prints `fzkml-diag: build-id ...` and

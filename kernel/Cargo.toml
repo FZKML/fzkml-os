@@ -22,6 +22,7 @@ fzkml-memory = { path = "../crates/fzkml-memory" }
 fzkml-paging = { path = "../crates/fzkml-paging" }
 fzkml-sched = { path = "../crates/fzkml-sched" }
 fzkml-sync = { path = "../crates/fzkml-sync" }
+fzkml-syscall = { path = "../crates/fzkml-syscall" }
 
 [[bin]]
 name = "fzkml-kernel"

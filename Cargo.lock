@@ -242,6 +242,7 @@ dependencies = [
  "fzkml-paging",
  "fzkml-sched",
  "fzkml-sync",
+ "fzkml-syscall",
 ]
 
 [[package]]
@@ -290,6 +291,13 @@ version = "0.1.0"
 dependencies = [
  "loom",
  "spin",
+]
+
+[[package]]
+name = "fzkml-syscall"
+version = "0.0.0"
+dependencies = [
+ "fzkml-abi",
 ]
 
 [[package]]

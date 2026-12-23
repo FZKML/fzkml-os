@@ -35,6 +35,8 @@ const CAUSE_EXCEPTION: u64 = 1;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum End {
     Fault(FaultReport),
+    /// `proc_exit`, with this status.
+    Exited(u64),
     Killed,
 }
 
@@ -129,14 +131,19 @@ impl Process {
 
     /// End the process. Its thread is gone once it is joined.
     pub(crate) fn kill(&self) {
+        wake(self.die(End::Killed));
+    }
+
+    /// Make the process `Dead`; returns the supervisor to wake. How it ended
+    /// first is what counts.
+    fn die(&self, end: End) -> Option<ThreadId> {
         let mut s = self.state.lock();
         s.state = ProcessState::Dead;
-        let supervisor = s.end.is_none().then(|| {
-            s.end = Some(End::Killed);
-            s.supervisor
-        });
-        drop(s);
-        wake(supervisor.flatten());
+        if s.end.is_some() {
+            return None;
+        }
+        s.end = Some(end);
+        s.supervisor
     }
 
     /// Wait until the process faults or is killed. For one supervisor.
@@ -184,6 +191,11 @@ fn user_thread(_: u64) {
     unsafe {
         cpu::enter_user(e.rip, e.rsp, e.rdi)
     }
+}
+
+/// `proc_exit` by the calling thread, which ends in [`before_user`].
+pub(crate) fn exit_current(status: u64) {
+    wake(sched::with_process(|p| p.die(End::Exited(status))).flatten());
 }
 
 /// The last thing before every return to ring 3, with interrupts masked: a

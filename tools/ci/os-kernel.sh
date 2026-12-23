@@ -21,7 +21,8 @@
 # 5. The nested-fault backtraces symbolise (KOS-210), and the measured
 #    timer rate is collected into OUT_DIR/timer-rate.txt (KOS-206), and the
 #    threads' progress into OUT_DIR/sched-progress.txt (KOS-209), and the user
-#    programs' fault reports into OUT_DIR/user-faults.txt (KOS-303).
+#    programs' fault reports into OUT_DIR/user-faults.txt (KOS-303) and what
+#    their system calls returned into OUT_DIR/syscalls.txt (KOS-304).
 #
 # Evidence records and serial logs go to OUT_DIR. The script fails if any
 # case differs from its expectation or a record fails validation.
@@ -51,6 +52,7 @@ MIRIFLAGS="-Zmiri-disable-isolation" cargo "+$nightly" miri test --locked \
 cargo "+$nightly" miri test --locked -p fzkml-memory --test examples
 cargo "+$nightly" miri test --locked -p fzkml-allocator --test heap -- --skip random_operations
 cargo "+$nightly" miri test --locked -p fzkml-sched --test policy -- --skip random_operations
+cargo "+$nightly" miri test --locked -p fzkml-syscall --test dispatch -- --skip fuzz_corpus
 cargo "+$nightly" miri test --locked -p fzkml-paging --test model -- --skip random_operations
 MIRIFLAGS="-Zmiri-disable-isolation" cargo "+$nightly" miri test --locked -p fzkml-acpi --lib --test tables -- --skip fuzz_target
 
@@ -247,6 +249,20 @@ for fw in ovmf seabios; do
   grep '^fzkml-user: ' "$log" | sed "s/^/$fw: /" >> "$faults" || true
 done
 cat "$faults"
+
+step "system calls (KOS-304)"
+# The evidence for KOS-304: what calls from ring 3 returned, on each boot path.
+calls="$out/syscalls.txt"
+: > "$calls"
+for fw in ovmf seabios; do
+  log="$out/$fw-ktest-suite/serial.log"
+  if ! grep -q '^fzkml-syscall: entropy_get' "$log"; then
+    echo "$fw: the suite log lacks the system call results" >&2
+    failed=1
+  fi
+  grep '^fzkml-syscall: ' "$log" | sed "s/^/$fw: /" >> "$calls" || true
+done
+cat "$calls"
 
 {
   echo "## os-kernel"

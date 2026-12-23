@@ -368,6 +368,30 @@ pub(crate) static TESTS: &[Test] = &[
         run: user_teardown_erases,
     },
     Test {
+        name: "syscall.registers-and-errors",
+        expect: Expect::Pass,
+        suite: true,
+        run: syscall_registers_and_errors,
+    },
+    Test {
+        name: "syscall.bad-pointers",
+        expect: Expect::Pass,
+        suite: true,
+        run: syscall_bad_pointers,
+    },
+    Test {
+        name: "syscall.exit",
+        expect: Expect::Pass,
+        suite: true,
+        run: syscall_exit,
+    },
+    Test {
+        name: "syscall.preempted",
+        expect: Expect::Pass,
+        suite: true,
+        run: syscall_preempted,
+    },
+    Test {
         name: "selftest.should-panic",
         expect: Expect::Panic,
         suite: false,
@@ -1938,6 +1962,66 @@ mod user_programs {
         "    inc qword ptr [rdi]",
         "    jmp 2b",
         "3:  ud2",
+        ".org fzkml_user_start + 21 * 128", // 21: make the calls in the data page
+        "    mov r15, rdi",
+        "    mov ebx, 0x11",
+        "    mov ebp, 0x22",
+        "    mov r12d, 0x33",
+        "    mov r13d, 0x44",
+        "    mov r14, rsp",
+        "2:  mov rax, [r15]",
+        "    cmp rax, -1",
+        "    je 3f",
+        "    mov rdi, [r15 + 8]",
+        "    mov rsi, [r15 + 16]",
+        "    mov rdx, [r15 + 24]",
+        "    mov r10, [r15 + 32]",
+        "    mov r8, [r15 + 40]",
+        "    mov r9, [r15 + 48]",
+        "    syscall",
+        "    mov [r15], rax",
+        "    mov [r15 + 8], rdi",
+        "    mov [r15 + 16], rsi",
+        "    mov [r15 + 24], rdx",
+        "    mov [r15 + 32], r10",
+        "    mov [r15 + 40], r8",
+        "    mov [r15 + 48], r9",
+        "    mov [r15 + 56], r11",
+        "    add r15, 64",
+        "    jmp 2b",
+        "3:  xor ebx, 0x11", // what the kernel must keep, as one word
+        "    xor ebp, 0x22",
+        "    xor r12, 0x33",
+        "    xor r13, 0x44",
+        "    xor r14, rsp",
+        "    or rbx, rbp",
+        "    or rbx, r12",
+        "    or rbx, r13",
+        "    or rbx, r14",
+        "    mov [r15 + 8], rbx",
+        "    ud2",
+        ".org fzkml_user_start + 24 * 128", // 24: ask for the time for ever, with AC set
+        "    pushfq",
+        "    or dword ptr [rsp], 0x40000",
+        "    popfq",
+        "    mov r15, rdi",
+        "    xor ebx, ebx",
+        "2:  mov eax, 72",
+        "    xor edi, edi",
+        "    xor esi, esi",
+        "    xor edx, edx",
+        "    xor r10d, r10d",
+        "    xor r8d, r8d",
+        "    xor r9d, r9d",
+        "    syscall",
+        "    test rax, rax",
+        "    jne 3f",
+        "    cmp rdi, rbx",
+        "    jb 3f",
+        "    mov rbx, rdi",
+        "    inc qword ptr [r15]",
+        "    jmp 2b",
+        "3:  ud2",
         "fzkml_user_end:",
         ".popsection",
     );
@@ -2266,4 +2350,196 @@ fn user_teardown_erases(info: &BootInfo<'_>) -> Result<(), &'static str> {
     check(vm::tables_in_use() == tables, "page tables leaked")?;
     check(frames::stats() == before, "frames leaked")?;
     check(heap::stats() == heap, "heap memory leaked")
+}
+
+// --- KOS-304: system calls --------------------------------------------------
+
+/// RAX, RDI, RSI, RDX, R10, R8, R9 before and after a call.
+type CallRegs = [u64; 7];
+
+/// Make `calls` from ring 3, one after the other; returns the registers after
+/// each. The program ends with an undefined instruction.
+fn user_calls(info: &BootInfo<'_>, calls: &[CallRegs]) -> Result<Vec<CallRegs>, &'static str> {
+    let mut out = Vec::new();
+    // 64 bytes a call, and one more for the end marker.
+    for batch in calls.chunks(62) {
+        let mut page = Vec::new();
+        for c in batch {
+            page.extend(c.iter().chain(&[0]).flat_map(|w| w.to_le_bytes()));
+        }
+        page.extend([0xFF; 8]);
+        let (p, data) = user_process(&page)?;
+        let t = start_program(&p, 21)?;
+        let process::End::Fault(r) = p.wait() else {
+            return Err("the program ended early");
+        };
+        sched::join(t).map_err(|_| "join refused")?;
+        check(r[1] == 6, "the program faulted before its end")?;
+        for i in 0..batch.len() as u64 {
+            let w = |j| read_frame(info, data, 8 * i + j);
+            // IF set, and nothing but arithmetic flags beside it.
+            check(w(7) & !0x8D5 == 0x202, "wrong flags after a call")?;
+            out.push(core::array::from_fn(|j| w(j as u64)));
+        }
+        let kept = read_frame(info, data, 8 * batch.len() as u64 + 1);
+        check(kept == 0, "a callee-saved register or RSP changed")?;
+    }
+    Ok(out)
+}
+
+/// Numbers no call has fail; every call that has one fails or succeeds as
+/// ADR 0008 says, with every other register kept.
+fn syscall_registers_and_errors(info: &BootInfo<'_>) -> Result<(), &'static str> {
+    use fzkml_abi::{Error, Syscall};
+    let mut calls: Vec<CallRegs> = Vec::new();
+    let mut expect: Vec<CallRegs> = Vec::new();
+    let mut add = |call: CallRegs, status: Error, results: &[u64]| {
+        let mut after = call;
+        after[0] = status.code();
+        after[1..=results.len()].copy_from_slice(results);
+        calls.push(call);
+        expect.push(after);
+    };
+    for nr in (0..200).chain([1 << 32 | 72, u64::MAX - 1]) {
+        if Syscall::from_code(nr).is_none() {
+            add([nr, 1, 2, 3, 4, 5, 6], Error::InvalidSyscall, &[]);
+        }
+    }
+    let unknown = 200 + 2 - Syscall::ALL.len();
+    for &s in Syscall::ALL {
+        let results = &[0; 4][..s.result_count()];
+        let n = s.arg_count();
+        // One unused register that is not zero.
+        if n < 6 {
+            let mut c = [s.code(), 0, 0, 0, 0, 0, 0];
+            c[n + 1] = 1;
+            add(c, Error::InvalidArgument, results);
+        }
+        // Slot 1, then slot 0, which nobody holds.
+        let with = |slot| {
+            let mut c = [s.code(), 0, 0, 0, 0, 0, 0];
+            c[1..=n].fill(1);
+            if n > 0 {
+                c[1] = slot;
+            }
+            c
+        };
+        match s {
+            Syscall::ProcExit | Syscall::EntropyGet | Syscall::TimeMonotonic => {}
+            Syscall::ThreadYield => add(with(0), Error::Ok, results),
+            Syscall::EntropyStatus => add(with(0), Error::Ok, &[0]), // NotReady
+            Syscall::EpReply => add(with(0), Error::NoReplyPending, results),
+            _ => {
+                add(with(1), Error::InvalidSlot, results);
+                add(with(0), Error::EmptySlot, results);
+            }
+        }
+    }
+    scheduled(|| {
+        let got = user_calls(info, &calls)?;
+        for ((c, e), g) in calls.iter().zip(&expect).zip(&got) {
+            if e != g {
+                kprintln!("ktest: call {c:x?}: expected {e:x?}, got {g:x?}");
+                return Err("a call returned the wrong registers");
+            }
+        }
+        kprintln!(
+            "fzkml-syscall: {} calls returned as ADR 0008 says, {unknown} of them unknown numbers",
+            got.len()
+        );
+        let time = user_calls(info, &[[72, 0, 0, 0, 0, 0, 0]; 2])?;
+        check(
+            time[0][0] == 0 && time[0][1] > 0 && time[1][1] > time[0][1],
+            "time_monotonic did not advance",
+        )
+    })
+}
+
+/// A pointer a process may not write, however it is wrong, is an error.
+fn syscall_bad_pointers(info: &BootInfo<'_>) -> Result<(), &'static str> {
+    use fzkml_abi::Error;
+    let end = USER_DATA + PAGE_SIZE;
+    let cases = [
+        (0, 16, Error::InvalidAddress),
+        (vm::USER_START - 8, 16, Error::InvalidAddress),
+        (0x1234_5000, 16, Error::InvalidAddress),
+        (USER_CODE, 16, Error::InvalidAddress), // read-only
+        (end - 8, 16, Error::InvalidAddress),   // runs into an unmapped page
+        (vm::USER_END - 8, 16, Error::InvalidAddress),
+        (0x7FFF_FFFF_FFF8, 16, Error::InvalidAddress),
+        (0x8000_0000_0000, 16, Error::InvalidAddress),
+        (0xFFFF_FFFF_8000_0000, 16, Error::InvalidAddress),
+        (&raw const COPY_RESULT as u64, 8, Error::InvalidAddress),
+        (u64::MAX - 7, 16, Error::InvalidAddress), // wraps around
+        (USER_DATA, 257, Error::InvalidArgument),
+        (USER_DATA, u64::MAX, Error::InvalidArgument),
+        // Good pointers, but there is no generator yet (KOS-311).
+        (end - 16, 16, Error::NotReady),
+        (USER_STACK, 256, Error::NotReady),
+    ];
+    scheduled(|| {
+        let calls = cases.map(|(addr, len, _)| [74, addr, len, 0, 0, 0, 0]);
+        let got = user_calls(info, &calls)?;
+        for ((addr, len, want), g) in cases.iter().zip(&got) {
+            let status = Error::from_code(g[0]).ok_or("not a status code")?;
+            kprintln!(
+                "fzkml-syscall: entropy_get({addr:#x}, {len}): {}",
+                status.name()
+            );
+            check(status == *want, "wrong status for a pointer")?;
+            check(g[1..3] == [*addr, *len], "an argument register changed")?;
+        }
+        Ok(())
+    })
+}
+
+/// `proc_exit` ends the process with its status and does not return.
+fn syscall_exit(info: &BootInfo<'_>) -> Result<(), &'static str> {
+    scheduled(|| {
+        let mut page = Vec::new();
+        for w in [20, 0x1234_5678_9ABC, 0, 0, 0, 0, 0, 0, u64::MAX] {
+            page.extend(w.to_le_bytes());
+        }
+        let (p, data) = user_process(&page)?;
+        let t = start_program(&p, 21)?;
+        check(
+            p.wait() == process::End::Exited(0x1234_5678_9ABC),
+            "wrong end",
+        )?;
+        sched::join(t).map_err(|_| "join refused")?;
+        check(p.state() == fzkml_abi::ProcessState::Dead, "not Dead")?;
+        p.kill();
+        check(
+            p.wait() == process::End::Exited(0x1234_5678_9ABC),
+            "a kill changed how it ended",
+        )?;
+        check(read_frame(info, data, 0) == 20, "proc_exit returned")
+    })
+}
+
+/// Two processes that do nothing but make calls are preempted in and between
+/// them, and neither gets the other's registers or stack.
+fn syscall_preempted(info: &BootInfo<'_>) -> Result<(), &'static str> {
+    scheduled(|| {
+        let (a, a_data) = user_process(&[])?;
+        let (b, b_data) = user_process(&[])?;
+        let (ta, tb) = (start_program(&a, 24)?, start_program(&b, 24)?);
+        sched::sleep_ns(400 * MS);
+        let running = fzkml_abi::ProcessState::Running;
+        check(
+            a.state() == running && b.state() == running,
+            "a call returned something wrong",
+        )?;
+        a.kill();
+        b.kill();
+        let ca = sched::join(ta).map_err(|_| "join refused")?;
+        let cb = sched::join(tb).map_err(|_| "join refused")?;
+        let calls = [read_frame(info, a_data, 0), read_frame(info, b_data, 0)];
+        kprintln!("fzkml-syscall: two processes made {calls:?} calls; {ca:?}, {cb:?}");
+        check(calls[0] > 1000 && calls[1] > 1000, "too few calls")?;
+        check(
+            ca.is_some_and(|c| c.preemptions > 5) && cb.is_some_and(|c| c.preemptions > 5),
+            "not preempted",
+        )
+    })
 }

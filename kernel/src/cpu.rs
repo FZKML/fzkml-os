@@ -274,6 +274,7 @@ fn write_cr4(v: u64) {
 /// ring 3 (`TSS.RSP0`): the top of the running thread's kernel stack.
 pub(crate) fn set_kernel_stack(top: u64) {
     tss_set_u64(4, top);
+    crate::syscall::set_kernel_stack(top);
 }
 
 /// Close user memory to the kernel again. An interrupt or exception does not

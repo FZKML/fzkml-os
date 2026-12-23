@@ -46,6 +46,7 @@ mod process;
 mod sched;
 mod serial;
 mod stack;
+mod syscall;
 mod usercopy;
 mod vm;
 
@@ -185,6 +186,7 @@ extern "sysv64" fn kernel_main(boot_info: u64) -> ! {
     };
     platform::init(&info);
     usercopy::init();
+    syscall::init();
     match sched::init() {
         Ok(idle) => kprintln!(
             "sched: {} threads at most, tick {} Hz, slice {} ticks; idle thread {idle}",

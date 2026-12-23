@@ -89,7 +89,9 @@ pub(crate) fn rdmsr(msr: u32) -> u64 {
 pub(crate) fn wrmsr(msr: u32, value: u64) {
     // SAFETY: the callers write only the APIC base MSR (to enable the
     // APIC it already points at), x2APIC registers once x2APIC mode is on,
-    // and the PAT (vm.rs, before it loads its own tables). The first two
+    // the PAT (vm.rs, before it loads its own tables), and the MSRs that
+    // turn on `syscall` and point it at its entry (syscall.rs), which only
+    // ring 3 executes. The first two
     // change interrupt delivery only, with interrupts masked; the PAT
     // change keeps the memory types of every existing encoding the kernel
     // uses (WB and UC) and is followed by a cache and TLB flush.
