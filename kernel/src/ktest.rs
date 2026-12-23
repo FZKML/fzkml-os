@@ -470,6 +470,12 @@ pub(crate) static TESTS: &[Test] = &[
         run: ipc_million_messages,
     },
     Test {
+        name: "runtime.hello-echo",
+        expect: Expect::Pass,
+        suite: false,
+        run: runtime_hello_echo,
+    },
+    Test {
         name: "selftest.should-panic",
         expect: Expect::Panic,
         suite: false,
@@ -3513,6 +3519,150 @@ fn ipc_exchange(info: &BootInfo<'_>, calls: u64) -> Result<(), &'static str> {
         check(caps::with(|c| c.exists(server.id)), "the server is gone")?;
         server.process.kill();
         client.process.kill();
+        Ok(())
+    });
+    clear_test_slots();
+    result
+}
+
+// --- KOS-309: services built on fzkml-runtime --------------------------------
+
+/// The two test services, or nothing if this kernel was built without them.
+static HELLO: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/hello.elf"));
+static ECHO: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/echo.elf"));
+
+const SERVICE_STACK: u64 = 0x1000_0000;
+const SERVICE_STACK_SIZE: u64 = 64 << 10;
+const SERVICE_BUFFER: u64 = 0x1100_0000;
+const SERVICE_START: u64 = 0x1200_0000;
+
+/// A process with this image, as ADR 0008 has a creator make one: its
+/// original in the kernel's `slot`, the test endpoint with `rights` in its slot
+/// 16, and `args`. Loading services for real is for KOS-308.
+fn service(
+    image: &[u8],
+    slot: u32,
+    rights: u32,
+    args: &[u8],
+) -> Result<Arc<process::Process>, &'static str> {
+    use fzkml_paging::Flags;
+    let limits = fzkml_elf::Limits {
+        max_file_size: 16 << 20,
+        max_program_headers: 16,
+        max_load_segments: 8,
+        max_total_memsz: 16 << 20,
+        require_page_aligned: true,
+        vaddr_min: vm::USER_START,
+        vaddr_max: SERVICE_STACK - PAGE_SIZE,
+    };
+    let elf = fzkml_elf::parse(image, &limits).map_err(|e| e.name())?;
+    let space = vm::UserSpace::new().ok_or("no address space")?;
+    let map = |v, f, c: &[u8]| space.map(v, f, c).map_err(|_| "service mapping failed");
+    for s in elf.load_segments() {
+        let flags = match (s.writable(), s.executable()) {
+            (false, true) => Flags::READ_EXECUTE,
+            (true, false) => Flags::READ_WRITE,
+            (false, false) => Flags::READ,
+            (true, true) => return Err("writable and executable"),
+        };
+        let mut chunks = s.data.chunks(PAGE_SIZE as usize);
+        for page in 0..s.header.p_memsz.div_ceil(PAGE_SIZE) {
+            let contents = chunks.next().unwrap_or(&[]);
+            map(s.header.p_vaddr + page * PAGE_SIZE, flags, contents)?;
+        }
+    }
+    for page in 0..SERVICE_STACK_SIZE / PAGE_SIZE {
+        map(SERVICE_STACK + page * PAGE_SIZE, Flags::READ_WRITE, &[])?;
+    }
+    map(SERVICE_BUFFER, Flags::READ_WRITE, &[])?;
+    map(SERVICE_START, Flags::READ, &start_info(rights, args))?;
+    let process = process::Process::new(space);
+    let id = caps::adopt(&process, slot, TEST_PROCESS).map_err(|_| "not adopted")?;
+    caps::with(|c| c.grant(TEST_SLOT + 4, (id, 16), rights)).map_err(|_| "not granted")?;
+    let entry = process::UserEntry {
+        rip: elf.entry(),
+        rsp: SERVICE_STACK + SERVICE_STACK_SIZE - 8,
+        rdi: SERVICE_START,
+    };
+    process
+        .start("service", 100, entry, SERVICE_BUFFER)
+        .map_err(|_| "service not started")?;
+    Ok(process)
+}
+
+/// StartInfo (ADR 0008) with one entry, for the endpoint in slot 16.
+fn start_info(rights: u32, args: &[u8]) -> Vec<u8> {
+    let u32s = |v: &[u32]| v.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<u8>>();
+    let u64s = |v: &[u64]| v.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<u8>>();
+    let len = args.len() as u32;
+    [
+        fzkml_abi::START_MAGIC.to_vec(),
+        u32s(&[fzkml_abi::ABI_VERSION, 96 + len, 0, TEST_PROCESS.slots]),
+        u64s(&[SERVICE_BUFFER, SERVICE_STACK, SERVICE_STACK_SIZE]),
+        u32s(&[64, 1, 96, len]),
+        u32s(&[16, ObjectType::Endpoint.code(), rights, 0]),
+        u64s(&[0, 0]),
+        args.to_vec(),
+    ]
+    .concat()
+}
+
+/// `hello` and `echo` are separate processes and exchange messages. `hello`
+/// runs out of heap, in a way it can handle and then in one that ends it, and
+/// `echo` keeps answering (KOS-309's acceptance test).
+fn runtime_hello_echo(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    use process::End;
+    check(
+        !HELLO.is_empty() && !ECHO.is_empty(),
+        "built without services",
+    )?;
+    let result = scheduled(|| {
+        // Free frames after each `hello`. The first one also grows the
+        // kernel's heap and tables, which stay.
+        let mut free = Vec::with_capacity(3);
+        caps::create_kernel_queue(ObjectType::Endpoint, TEST_SLOT + 4)
+            .map_err(|_| "no endpoint")?;
+        let echo = service(ECHO, TEST_SLOT, Right::Receive.bit(), b"")?;
+        for (args, want) in [
+            (&b""[..], None),
+            (b"oom", Some(End::Exited(101))),
+            (b"", None),
+        ] {
+            let hello = service(HELLO, TEST_SLOT + 2, Right::Send.bit(), args)?;
+            let end = hello.wait();
+            let name = core::str::from_utf8(args).unwrap_or("?");
+            kprintln!(
+                "fzkml-runtime: hello({name}) ended: {end:x?}; echo {:?}",
+                echo.state()
+            );
+            match (want, end) {
+                (Some(want), end) => check(end == want, "wrong end")?,
+                // The low half counts the 8 KiB pieces its heap held.
+                (None, End::Exited(s)) => {
+                    check(
+                        s >> 16 == 0x4F4B && (16..32).contains(&(s & 0xFFFF)),
+                        "hello failed",
+                    )?;
+                }
+                _ => return Err("hello did not exit"),
+            }
+            check(
+                echo.state() == fzkml_abi::ProcessState::Running,
+                "echo ended",
+            )?;
+            let _ = caps::delete_kernel_slot(TEST_SLOT + 2);
+            let _ = caps::delete_kernel_slot(TEST_SLOT + 3);
+            drop(hello);
+            sched::reclaim();
+            free.push(frames::stats().free_frames);
+        }
+        kprintln!("fzkml-runtime: free frames after each hello: {free:?}");
+        check(free[1] == free[0] && free[2] == free[0], "frames leaked")?;
+        // Without its endpoint `echo` ends by itself.
+        let _ = caps::delete_kernel_slot(TEST_SLOT + 4);
+        let end = echo.wait();
+        kprintln!("fzkml-runtime: echo ended: {end:x?}");
+        check(end == End::Exited(2), "echo did not notice")?;
         Ok(())
     });
     clear_test_slots();

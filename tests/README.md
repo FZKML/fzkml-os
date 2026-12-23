@@ -201,6 +201,27 @@ In the kernel:
 `ipc-latency.txt`: the evidence artifact. The latencies are QEMU's, with software
 emulation, and say nothing about a real machine.
 
+## Services on `fzkml-runtime` (KOS-309)
+
+`services/hello` and `services/echo` are ordinary services: no unsafe code, linked
+with `crates/fzkml-runtime/user.ld`. `os-kernel.sh` builds them into the test
+kernel, and `runtime.hello-echo` runs them, in a boot of its own:
+
+- they are separate processes, and `hello` checks what `echo` sends back;
+- `hello` fills its 256 KiB heap until an allocation is refused, and then talks to
+  `echo` again;
+- a second `hello` allocates in a way that cannot fail gracefully. It panics and
+  ends with status 101, and `echo` keeps answering a third one;
+- each `hello` gives back every frame it used;
+- `echo` ends by itself when its endpoint goes.
+
+The test loads the images itself, until the kernel can start one from the initramfs
+(KOS-308). The panic message is lost, because the kernel has no `KernelLog`
+capability to give yet.
+
+The crate's host tests cover the heap's bookkeeping against a model, StartInfo and
+messages. `os-kernel.sh` writes `runtime.txt`: the evidence artifact.
+
 ## Symbolising a kernel backtrace (KOS-210)
 
 A panic or fatal exception prints `fzkml-diag: build-id ...` and

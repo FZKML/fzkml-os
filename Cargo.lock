@@ -254,6 +254,7 @@ dependencies = [
  "fzkml-allocator",
  "fzkml-boot-info",
  "fzkml-cap",
+ "fzkml-elf",
  "fzkml-ipc",
  "fzkml-memory",
  "fzkml-paging",
@@ -292,6 +293,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "fzkml-runtime"
+version = "0.0.0"
+dependencies = [
+ "fzkml-abi",
+ "zerocopy",
+]
+
+[[package]]
 name = "fzkml-sched"
 version = "0.0.0"
 
@@ -315,6 +324,20 @@ name = "fzkml-syscall"
 version = "0.0.0"
 dependencies = [
  "fzkml-abi",
+]
+
+[[package]]
+name = "fzkml-test-echo"
+version = "0.0.0"
+dependencies = [
+ "fzkml-runtime",
+]
+
+[[package]]
+name = "fzkml-test-hello"
+version = "0.0.0"
+dependencies = [
+ "fzkml-runtime",
 ]
 
 [[package]]

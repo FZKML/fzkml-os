@@ -16,7 +16,8 @@ Shared libraries. Most are `no_std`; each says whether it needs `alloc`.
 | [`fzkml-syscall`](fzkml-syscall) | KOS-304 | yes | no | no |
 | [`fzkml-cap`](fzkml-cap) | KOS-305 | yes | no | no |
 | [`fzkml-ipc`](fzkml-ipc) | KOS-306 | yes | no | no |
+| [`fzkml-runtime`](fzkml-runtime) | KOS-309 | yes | no | yes (allow-listed) |
 
-Planned: `fzkml-runtime` (KOS-309), `fzkml-hal` (KOS-401).
+Planned: `fzkml-hal` (KOS-401).
 
 New crates inherit the workspace lints, which forbid `unsafe` unless the crate is on the KOS-008 list.

@@ -25,6 +25,7 @@
 #    their system calls returned into OUT_DIR/syscalls.txt (KOS-304),
 #    and their capability calls into OUT_DIR/capabilities.txt (KOS-305),
 #    and IPC results and latencies into OUT_DIR/ipc-latency.txt (KOS-306).
+#    How the services on fzkml-runtime ended: OUT_DIR/runtime.txt (KOS-309).
 #
 # Evidence records and serial logs go to OUT_DIR. The script fails if any
 # case differs from its expectation or a record fails validation.
@@ -64,6 +65,10 @@ step "build the kernel, both loaders and the test images"
 FZKML_SOURCE_REV="$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)"
 export FZKML_SOURCE_REV
 cargo build -p fzkml-qemu -p fzkml-mkimage -p fzkml-symbolize --locked
+# The services the runtime.* tests run are part of the test kernel (KOS-309).
+cargo build --release -p fzkml-test-hello -p fzkml-test-echo --target x86_64-unknown-none --locked
+export FZKML_TEST_HELLO="$PWD/target/x86_64-unknown-none/release/fzkml-test-hello"
+export FZKML_TEST_ECHO="$PWD/target/x86_64-unknown-none/release/fzkml-test-echo"
 cargo build -p fzkml-kernel --target x86_64-unknown-none --features qemu-test --locked
 cargo build -p fzkml-boot-uefi --target x86_64-unknown-uefi --features qemu-test --locked
 cargo build -p fzkml-boot-bios --target x86_64-unknown-none --features qemu-test --locked
@@ -92,6 +97,7 @@ images=(
   "sched-spawn-irq|fzkml.ktest=sched.spawn-in-handler-panics"
   "sched-block-irq|fzkml.ktest=sched.block-in-handler-panics"
   "sched-overflow|fzkml.ktest=sched.thread-stack-overflow"
+  "runtime|fzkml.ktest=runtime.hello-echo"
   "selftest-fail|fzkml.ktest=selftest.fail"
 )
 for i in "${images[@]}"; do
@@ -123,6 +129,7 @@ for fw in ovmf seabios; do
     "$fw-ktest-sched-spawn-irq|pass|panicked as expected: thread creation in interrupt context (ADR 0006)|sched-spawn-irq"
     "$fw-ktest-sched-block-irq|pass|panicked as expected: blocking in interrupt context (ADR 0006)|sched-block-irq"
     "$fw-ktest-sched-overflow|pass|fzkml-test: ktest.sched.thread-stack-overflow pass|sched-overflow"
+    "$fw-ktest-runtime|pass|fzkml-test: ktest.runtime.hello-echo pass|runtime"
     "$fw-ktest-selftest-fail|fail|fzkml-test: ktest.selftest.fail fail|selftest-fail"
   )
 done
@@ -182,6 +189,12 @@ for fw in ovmf seabios; do
   records+=("$out/$name/record.json")
 done
 cat "$ipc"
+
+step "services on fzkml-runtime (KOS-309)"
+runtime="$out/runtime.txt"
+grep -H '^fzkml-runtime: ' "$out"/{ovmf,seabios}-ktest-runtime/serial.log \
+  | sed 's|.*/\([a-z]*\)-ktest-runtime/serial.log:|\1: |' > "$runtime" || failed=1
+cat "$runtime"
 
 step "validate records"
 "$harness" validate "${records[@]}" || failed=1

@@ -69,3 +69,10 @@ path = "crates/fzkml-sync"
 owner = "Session B (kernel core)"
 scope = "Lock primitives: Send/Sync impls and UnsafeCell access for IrqSpinLock and OnceCell; x86_64 inline assembly reading RFLAGS and executing cli/sti (kernel builds only)."
 admitted = "KOS-208"
+
+[[crate]]
+name = "fzkml-runtime"
+path = "crates/fzkml-runtime"
+owner = "Session C (portability and FZKML services)"
+scope = "User-space runtime, so that services need no unsafe code: the syscall instruction and its wrappers, the process entry point and reading StartInfo, the thread's IPC buffer, the static that names a service's main (found by user.ld), and the global allocator over a fixed piece of the image."
+admitted = "KOS-309"
