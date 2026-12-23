@@ -13,6 +13,11 @@ use fzkml_sync::SpinLock;
 
 use crate::{clock, cpu, kprintln};
 
+// The release profile is what images are made from. This also covers a build
+// that turns on every feature.
+#[cfg(all(feature = "deterministic-entropy", not(debug_assertions)))]
+compile_error!("deterministic-entropy is for tests: it cannot be in a release build (KOS-311)");
+
 /// What the banner says after the version.
 pub(crate) const BANNER: &str = if cfg!(feature = "deterministic-entropy") {
     " DETERMINISTIC TEST ENTROPY, NOT FOR KEYS"
