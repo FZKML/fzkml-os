@@ -215,6 +215,8 @@ in, or is linked into, an FZKML OS image. File hashes are checked by
 |---|---|---|---|
 | `actions/checkout` | `3d3c42e5aac5ba805825da76410c181273ba90b1` | v7.0.1 | KOS-010 (#11) |
 | `actions/upload-artifact` | `cf430e030ddbb5b0abf93d22962f4752f3646cd9` | v7.0.2 | KOS-010 (#11) |
+| `actions/cache/restore` | `55cc8345863c7cc4c66a329aec7e433d2d1c52a9` | v6.1.0 | KOS-009 (#10) |
+| `actions/cache/save` | `55cc8345863c7cc4c66a329aec7e433d2d1c52a9` | v6.1.0 | KOS-009 (#10) |
 
 ## CI tools
 

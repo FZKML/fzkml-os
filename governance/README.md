@@ -5,8 +5,9 @@
 | [`kos-registry.json`](kos-registry.json) | Every KOS ID and the issue that carries it; retired IDs; FZKML/fzkml's reserved ID namespaces | `tools/governance/kos_registry.py`, `governance` workflow |
 | [`upstream-overlap-2026-12-08.md`](upstream-overlap-2026-12-08.md) | Search of FZKML/fzkml for overlapping kernel or portability work, with date and query terms | — (a dated record) |
 
-The unsafe allow-list (`unsafe-allowlist.toml`, KOS-008) also lives here
-once FZKML/fzkml-os#113 merges.
+The unsafe allow-list (`unsafe-allowlist.toml`) and the keys that may sign
+unsafe changes (`allowed_signers`) also live here (KOS-008,
+[docs/UNSAFE-POLICY.md](../docs/UNSAFE-POLICY.md)).
 
 ## The KOS registry
 

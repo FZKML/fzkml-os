@@ -87,8 +87,10 @@ The workspace forbids `unsafe` by default. Only the crates in
 `governance/unsafe-allowlist.toml` may use it: today `fzkml-kernel` and the
 test stub `fzkml-test-stub-efi`. Each use needs a `SAFETY:` justification.
 Every unsafe site is listed in `unsafe-inventory.txt`, and a PR that changes
-that list needs the `unsafe-review` label and an approval from someone other
-than its author. Rust's memory safety is not evidence of kernel security,
+an unsafe site (or the allow-list, the signing keys, the toolchain, cargo
+config or the check itself) needs the `unsafe-review` label and a
+maintainer's SSH-signed sign-off; reviews count too only when
+`[review] count_reviews` is true. Rust's memory safety is not evidence of kernel security,
 side-channel resistance or cryptographic correctness. See
 `docs/UNSAFE-POLICY.md`.
 
