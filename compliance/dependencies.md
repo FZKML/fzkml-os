@@ -31,6 +31,10 @@ A crate in more than one class is counted once per class.
 | `fzkml-cap` | `guest` | `x86_64-unknown-none` |
 | `fzkml-ipc` | `guest` | `x86_64-unknown-none` |
 | `fzkml-runtime` | `guest` | `x86_64-unknown-none` |
+| `fzkml-supervise` | `guest` | `x86_64-unknown-none` |
+| `fzkml-init` | `guest` | `x86_64-unknown-none` |
+| `fzkml-test-crash` | `guest-test` | `x86_64-unknown-none` |
+| `fzkml-test-witness` | `guest-test` | `x86_64-unknown-none` |
 | `fzkml-test-echo` | `guest-test` | `x86_64-unknown-none` |
 | `fzkml-test-hello` | `guest-test` | `x86_64-unknown-none` |
 | `fzkml-test-runtime-init` | `guest-test` | `x86_64-unknown-none` |

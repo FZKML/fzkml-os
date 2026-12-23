@@ -242,6 +242,19 @@ The crate's host tests cover the heap's bookkeeping against a model, StartInfo i
 both directions, and messages. The `runtime` lines of `init.txt` are the evidence
 artifact.
 
+## `init` and its services (KOS-310)
+
+`crates/fzkml-supervise` is tested on the host: every rule of the manifest with the
+line and the reason of the refusal, the limits, manifests damaged at random, the
+restart budget, and the log lines.
+
+`os-kernel.sh` boots the real `init` with `services/restart.services`, the
+acceptance test. `crash` overflows its stack on every run. `witness` sees it come
+three times, once and two restarts, and not again in the half second after; between
+all that `echo`, which is never started again, has to answer each call. `init` ends
+with `witness`'s status, 784. With `README.md` for a manifest it starts nothing and
+ends with 227.
+
 ## Symbolising a kernel backtrace (KOS-210)
 
 A panic or fatal exception prints `fzkml-diag: build-id ...` and

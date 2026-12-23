@@ -43,6 +43,26 @@ role = "guest"
 target = "x86_64-unknown-none"
 
 [[workspace]]
+name = "fzkml-supervise"
+role = "guest"
+target = "x86_64-unknown-none"
+
+[[workspace]]
+name = "fzkml-init"
+role = "guest"
+target = "x86_64-unknown-none"
+
+[[workspace]]
+name = "fzkml-test-crash"
+role = "guest-test"
+target = "x86_64-unknown-none"
+
+[[workspace]]
+name = "fzkml-test-witness"
+role = "guest-test"
+target = "x86_64-unknown-none"
+
+[[workspace]]
 name = "fzkml-test-echo"
 role = "guest-test"
 target = "x86_64-unknown-none"

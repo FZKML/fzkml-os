@@ -142,6 +142,7 @@ fn spawn(
             kind: ObjectType::Endpoint,
             rights: right.bit(),
             role: 0,
+            badge: 0,
         }],
         args,
     })

@@ -28,7 +28,8 @@
 #    and what shared memory did into OUT_DIR/shared-memory.txt (KOS-307).
 # 6. `init` started from an initramfs on both boot paths, and the initramfs
 #    images the kernel must reject, into OUT_DIR/init.txt (KOS-308). One
-#    `init` starts services on fzkml-runtime (KOS-309).
+#    `init` starts services on fzkml-runtime (KOS-309), and the real one
+#    supervises services (KOS-310).
 #
 # Evidence records and serial logs go to OUT_DIR. The script fails if any
 # case differs from its expectation or a record fails validation.
@@ -62,6 +63,7 @@ cargo "+$nightly" miri test --locked -p fzkml-syscall --test dispatch -- --skip 
 cargo "+$nightly" miri test --locked -p fzkml-cap --test model -- --skip exhaustively
 cargo "+$nightly" miri test --locked -p fzkml-ipc --test model
 cargo "+$nightly" miri test --locked -p fzkml-maps --test model
+cargo "+$nightly" miri test --locked -p fzkml-supervise --test supervise
 cargo "+$nightly" miri test --locked -p fzkml-cpio --test archive -- --skip fuzz_target
 cargo "+$nightly" miri test --locked -p fzkml-paging --test model -- --skip random_operations
 MIRIFLAGS="-Zmiri-disable-isolation" cargo "+$nightly" miri test --locked -p fzkml-acpi --lib --test tables -- --skip fuzz_target
@@ -196,14 +198,20 @@ cargo build --release -p fzkml-test-stub-init --target x86_64-unknown-none --loc
 init=target/x86_64-unknown-none/release/fzkml-test-stub-init
 elves=crates/fzkml-elf/tests/corpus
 # An `init` on fzkml-runtime that starts other processes (KOS-309). It exits
-# with 777 if they all end as they should.
+# with 777 if they all end as they should. Then the real one (KOS-310): with
+# 784 if a crashing service comes back as often as it may and its peer answers
+# all the while, and with 227 if it refuses the manifest.
 cargo build --release -p fzkml-test-hello -p fzkml-test-echo \
-  -p fzkml-test-runtime-init --target x86_64-unknown-none --locked
+  -p fzkml-test-runtime-init -p fzkml-init -p fzkml-test-crash \
+  -p fzkml-test-witness --target x86_64-unknown-none --locked
+real_init=target/x86_64-unknown-none/release/fzkml-init
 services=target/x86_64-unknown-none/release/fzkml-test
 boots=(
   "good|INIT-EXIT exit 42 0x0|console=ttyS0|--file init=$init --file etc/motd=README.md"
   "junk-behind|INIT-EXIT exit 42 0x0||--file init=$init"
   "runtime|INIT-EXIT exit 777 0x0||--file init=$services-runtime-init --file echo=$services-echo --file hello=$services-hello"
+  "restart|INIT-EXIT exit 784 0x0||--file init=$real_init --file etc/services=tests/services/restart.services --file bin/echo=$services-echo --file bin/crash=$services-crash --file bin/witness=$services-witness"
+  "bad-services|INIT-EXIT exit 227 0x0||--file init=$real_init --file etc/services=README.md"
   "null|INIT-EXIT exception 14 0x4|init=null|--file init=$init"
   "guard|INIT-EXIT exception 14 0x4|init=guard|--file init=$init"
   "start-info|INIT-EXIT exception 14 0x4|init=start|--file init=$init"

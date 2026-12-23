@@ -52,6 +52,9 @@ pub struct Grant {
     pub rights: u32,
     /// A tag for the child.
     pub role: u32,
+    /// For an endpoint or a notification: the badge it gets. 0 leaves the
+    /// creator's.
+    pub badge: u64,
 }
 
 /// What to make.
@@ -141,7 +144,11 @@ impl Spawner {
             memory.add(START_INFO, start.len() as u64, start, Right::Read.bit())?;
             sys::obj_create(process, ObjectType::Thread, thread, 0)?;
             for g in child.grants {
-                sys::cap_copy(g.from, sys::Place::In(process, g.to), g.rights)?;
+                let to = sys::Place::In(process, g.to);
+                match g.badge {
+                    0 => sys::cap_copy(g.from, to, g.rights),
+                    badge => sys::cap_mint_badge(g.from, to, g.rights, badge),
+                }?;
             }
             configure(thread, elf.entry())?;
             sys::thread_start(thread)
@@ -302,6 +309,7 @@ mod tests {
         kind: ObjectType::Endpoint,
         rights: 1 << 3,
         role: 7,
+        badge: 0,
     };
 
     fn child<'a>(grants: &'a [Grant], args: &'a [u8]) -> Child<'a> {
