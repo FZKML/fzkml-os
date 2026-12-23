@@ -6,6 +6,8 @@
 //!                --out DIR [--payload test-stub|kernel] [--expect OUTCOME]
 //!                [--artifact ROLE=PATH]... [--artifact-version ROLE=VERSION]...
 //!                [--timeout-secs N] [--memory-mib N] [--cpus N] [--accel tcg|kvm]
+//!                [--cpu MODEL]
+//!                [--no-acpi]
 //!                [--pins FILE] [--allow-unpinned] [--qemu PROGRAM]
 //!                [--display none|std-vga] [--screenshot-on SERIAL-LINE]
 //! fzkml-qemu validate RECORD...
@@ -16,6 +18,12 @@
 //!
 //! `run` exits 0 when the observed outcome equals `--expect` (default
 //! `pass`), 1 when it does not, and 2 on usage or I/O errors.
+//!
+//! `--cpu MODEL` is passed to QEMU's `-cpu` (default: the machine's default
+//! model). The record shows it in `command`.
+//!
+//! `--no-acpi` starts a machine without ACPI tables, for the loaders' error
+//! path. The record shows it in `command` too.
 //!
 //! `--display std-vga` adds a standard VGA device (default: no display
 //! device). `--screenshot-on LINE` takes one screenshot through QMP as soon
@@ -282,9 +290,10 @@ fn cmd_print_pins() -> Result<()> {
 }
 
 fn cmd_run(args: &[String]) -> Result<u8> {
-    let f = Flags::parse(args, &["allow-unpinned"])?;
+    let f = Flags::parse(args, &["allow-unpinned", "no-acpi"])?;
     f.reject_unknown(&[
         "name",
+        "no-acpi",
         "firmware",
         "efi-app",
         "disk",
@@ -296,6 +305,7 @@ fn cmd_run(args: &[String]) -> Result<u8> {
         "timeout-secs",
         "memory-mib",
         "cpus",
+        "cpu",
         "accel",
         "pins",
         "allow-unpinned",
@@ -360,7 +370,11 @@ fn cmd_run(args: &[String]) -> Result<u8> {
     let mut qemu_args: Vec<String> = vec![
         "-nodefaults".into(),
         "-machine".into(),
-        "q35".into(),
+        if f.switch("no-acpi") {
+            "q35,acpi=off".into()
+        } else {
+            "q35".into()
+        },
         "-accel".into(),
         accel.clone(),
         "-m".into(),
@@ -381,6 +395,9 @@ fn cmd_run(args: &[String]) -> Result<u8> {
         "-device".into(),
         DEBUG_EXIT_DEVICE.into(),
     ];
+    if let Some(cpu) = f.one("cpu")? {
+        qemu_args.extend(["-cpu".into(), cpu.into()]);
+    }
     let mut devices = vec![
         DEBUG_EXIT_DEVICE.to_string(),
         "isa-debugcon,iobase=0x402".into(),

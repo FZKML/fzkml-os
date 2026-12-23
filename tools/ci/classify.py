@@ -143,6 +143,10 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     # tests run in os-build.
     ("tools/ci/bootinfo_diff.py", ("build", "kernel")),
     ("tools/ci/test_bootinfo_diff.py", ("build",)),
+    # Damaged images for the loaders' negative tests (KOS-104, KOS-106): run
+    # by os-qemu; its tests run in os-build.
+    ("tools/ci/damage_image.py", ("build", "qemu")),
+    ("tools/ci/test_damage_image.py", ("build",)),
     # Shared by the lane workflows: failure diagnostics (os-build, os-image,
     # os-qemu, os-kernel) and the pinned QEMU install (os-qemu, os-kernel).
     ("tools/ci/ci-diag.sh", ("build", "qemu", "image", "kernel")),
