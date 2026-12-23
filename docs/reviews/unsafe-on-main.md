@@ -1,0 +1,100 @@
+# Review package: unsafe kernel code already on `main`
+
+For the maintainer. It covers issues
+[#20](https://github.com/FZKML/fzkml-os/issues/20),
+[#25](https://github.com/FZKML/fzkml-os/issues/25),
+[#34](https://github.com/FZKML/fzkml-os/issues/34),
+[#35](https://github.com/FZKML/fzkml-os/issues/35),
+[#36](https://github.com/FZKML/fzkml-os/issues/36) and
+[#39](https://github.com/FZKML/fzkml-os/issues/39) at `main` commit `44a322f`.
+
+**Status: nothing here is signed or approved.** An AI session (S02) prepared
+it. That session's reading is not the review the issues ask for. The issues
+stay open until the maintainer's signature is recorded.
+
+## What to decide
+
+1. **List a signing key.** `governance/allowed_signers` has none, so no unsafe
+   change can pass. The first key goes in when the owner merges the pull
+   request that adds it (see the comment in that file).
+2. **Accept or refuse safe functions with a condition on their callers**
+   (finding 1).
+3. **Sign the sites below**, or say what must change first. This needs
+   [#181](https://github.com/FZKML/fzkml-os/pull/181), which itself needs a
+   sign-off.
+
+With #181 merged and a key listed:
+
+```bash
+tools/ci/unsafe-signoff.sh main
+```
+
+shows what is unsigned. This shows the sites of one issue in full and asks
+before it signs, here for #39:
+
+```bash
+tools/ci/unsafe-signoff.sh main crates/fzkml-sync
+```
+
+## The sites
+
+`unsafe-inventory.txt` has 185 entries. An `asm!` inside an `unsafe` block
+counts as two.
+
+| Issue | Paths | Entries | What to look for |
+|---|---|---|---|
+| #20 | `kernel/src/main.rs`, `arch.rs`, `serial.rs`, `kernel/build.rs` | 13 | `_start` against ADR 0003; BootInfo is read before it is validated, at most 64 KiB; which ports the callers use |
+| #25 | `kernel/src/fb.rs` | 4 | the `static mut` tables are used once; every write to the screen is clipped |
+| #34 | `kernel/src/frames.rs`, `crates/fzkml-memory` | 3 | the allocator's own storage is never handed out |
+| #35 | `kernel/src/cpu.rs`, `exceptions.rs` | 19 | descriptors and the `lgdt`/`retfq`/`ltr` order; which vectors push an error code (8, 10–14, 17, 21, 29, 30); 22 words keep the stack aligned; the stack of double fault, NMI and machine check |
+| #36 | `kernel/src/vm.rs`, `stack.rs`, `devmap.rs` | 13 | everything in use is mapped in the new tables before `CR3` is loaded; the TLB is flushed before a table is freed; the PAT change |
+| #39 | `crates/fzkml-sync` | 17 | the bounds on `Send` and `Sync`; acquire and release order; the lock is free before interrupts are on again |
+| Not in this package's issues | `heap.rs`, `apic.rs`, `clock.rs`, `irq.rs`, `diag.rs`, `platform.rs`, `ktest.rs`, `boot/`, `tests/stubs/` | 116 | covered by the same command, one path at a time |
+
+S02 read the six issues' files, and of the last row `heap.rs`, `irq.rs`,
+`clock.rs`, `diag.rs` and `platform.rs`. It did not read `boot/`,
+`tests/stubs/`, `apic.rs` beyond `wrmsr`, or the unsafe code of `ktest.rs`.
+
+## Findings
+
+None of these is a memory error that S02 could trigger.
+
+| # | Finding | State |
+|---|---|---|
+| 1 | Some functions are safe to call, but their `SAFETY` comment relies on what callers pass: `arch::outb` and `inb`, `apic::wrmsr`, `clock::hpet_read` and `hpet_write`, `diag::read_u64`, `stack::run_on`, and `read` and `write` of `KernelTables` (`vm.rs`) and `KernelPages` (`heap.rs`). A new caller can break them without an entry in the inventory changing. The policy does not forbid it | **Decision needed:** accept it for these, or have them made `unsafe fn` |
+| 2 | `irq::enable`, `disable` and `wait` say `nomem`, so the compiler may move memory accesses across them. `fzkml-sync` avoids that on purpose | Fixed in [#183](https://github.com/FZKML/fzkml-os/pull/183) |
+| 3 | `SAFETY` comments are out of date: `load_idt` says vectors 32 to 255 are not present, `outb` and `inb` leave out the PIT, `halt` says there is no IDT | Fixed in #183 |
+| 4 | `stack::alloc` keeps the frames it already mapped when memory runs out half-way | Fixed in #183 |
+| 5 | The kernel went on booting when no-execute or write-protect was off | Fixed on the branch of this file |
+| 6 | UMIP, which ADR 0006 requires, is not turned on | Fixed in [#170](https://github.com/FZKML/fzkml-os/pull/170) |
+| 7 | An `IrqSpinLock` still counts as held when its release turns interrupts on. Harmless on `main`, which has no scheduler. With one, an interrupt that waited could not switch threads | Fixed in #183, with a test |
+
+## Evidence for the acceptance tests
+
+Host and emulator only, no hardware.
+
+[`os-kernel`](https://github.com/FZKML/fzkml-os/actions/runs/51461571494/job/159028623929),
+[`os-qemu`](https://github.com/FZKML/fzkml-os/actions/runs/51461571494/job/159028623868) and
+[`os-build`](https://github.com/FZKML/fzkml-os/actions/runs/51461571494/job/159028623519)
+passed on `44a322f`.
+
+| Issue | Shown by |
+|---|---|
+| #20 | `os-qemu`: the banner run passes, the forced panic fails with its message. Build identity as printed: accepted by the maintainer on 2026-12-23 |
+| #25 | `os-qemu`: the banner with and without a display, and the screenshot |
+| #34 | `os-kernel`: property tests of `fzkml-memory`; `frames.exhaustion` on both boot paths |
+| #35 | `cpu.breakpoint-returns`, `cpu.stack-overflow-double-fault`, `cpu.write-read-only-faults` |
+| #36 | `vm.map-unmap-round-trip`, `vm.guard-page-faults`, `vm.write-text-faults`, `vm.exec-data-faults` |
+| #39 | `os-build`: the Loom models; `os-kernel`: `sync.lock-held-across-switch` |
+
+S02 also ran the in-kernel suite on 2026-12-23, on `44a322f` with the fix for
+finding 5, under OVMF and SeaBIOS: 22 of 22 passed with the usual CPU, and 22
+of 22 with a CPU that has SMEP and SMAP, both reported on. CI on `main` does
+not cover that second CPU; #170 adds it.
+
+## When to sign
+
+The kernel pull requests #183 to #187 and #190 to #193 change or remove 10 of
+these 185 entries: three functions of `irq.rs`, `frames::alloc_zeroed`,
+`kprintln!` and one test. The other 175 stay as they are, so signing them now
+is not wasted. The new code in those pull requests needs its own sign-offs.
