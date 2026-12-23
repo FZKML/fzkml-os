@@ -253,6 +253,22 @@ commit = "cf430e030ddbb5b0abf93d22962f4752f3646cd9"
 version = "v7.0.2"
 admitted = "KOS-010 (#11)"
 
+# The cargo-deny binary only (os-deps); never the advisory database. The
+# restore and save sub-actions are one repository at one commit. Tag and
+# SHA came from the release page (v6.1.0, 2026-06-26, runs on node24); a
+# reviewer confirms the SHA on GitHub before approving.
+[[action]]
+name = "actions/cache/restore"
+commit = "55cc8345863c7cc4c66a329aec7e433d2d1c52a9"
+version = "v6.1.0"
+admitted = "KOS-009 (#10)"
+
+[[action]]
+name = "actions/cache/save"
+commit = "55cc8345863c7cc4c66a329aec7e433d2d1c52a9"
+version = "v6.1.0"
+admitted = "KOS-009 (#10)"
+
 # ---------------------------------------------------------------------------
 # Tools CI installs. tools/ci/os-deps.sh reads the version from here.
 # ---------------------------------------------------------------------------
