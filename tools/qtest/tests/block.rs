@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use fzkml_qtest::{Driver, Machine};
+use fzkml_virtio::Platform;
 use fzkml_virtio::block::{Block, BlockError, DATA, DEVICE_IDS};
 use fzkml_virtio::transport::VENDOR;
 
@@ -64,7 +65,7 @@ fn raw(path: &Path) -> String {
 
 fn start(d: &mut Driver) -> Block {
     let layout = d.virtio().unwrap();
-    Block::start(d, layout).unwrap()
+    Block::start(d, layout, None).unwrap()
 }
 
 #[test]
@@ -303,4 +304,71 @@ fn a_device_whose_bus_mastering_goes_off_is_given_up() {
     fzkml_pci::quiesce(&mut d.machine, &d.function).unwrap();
     assert_eq!(disk.write(&mut d, 0, &[1; 512]), Err(BlockError::Gone));
     assert!(image.bytes() == before);
+}
+
+#[test]
+#[ignore = "needs QEMU"]
+fn every_request_interrupts_and_a_polled_device_does_not() {
+    let image = Image::new("interrupts");
+    let mut d = driver(&raw(&image.0), "disable-legacy=on");
+    d.interrupts(1);
+    let layout = d.virtio().unwrap();
+    let mut disk = Block::start(&mut d, layout, Some(0)).unwrap();
+    for i in 0..50u64 {
+        disk.write(&mut d, i, &pattern(i, 512)).unwrap();
+        // The answer can be seen before the interrupt was waited for.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while d.woken == 0 && !d.fired(0) {
+            assert!(std::time::Instant::now() < deadline, "no interrupt");
+        }
+        d.woken = 0;
+    }
+    disk.flush(&mut d).unwrap();
+    disk.stop(&mut d).unwrap();
+    d.fired(0);
+    d.woken = 0;
+
+    let mut disk = Block::start(&mut d, layout, None).unwrap();
+    for i in 0..50 {
+        disk.write(&mut d, i, &pattern(i, 512)).unwrap();
+    }
+    disk.flush(&mut d).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert!(d.woken == 0 && !d.fired(0));
+    for i in 0..50 {
+        assert_eq!(image.bytes()[i * 512..][..512], pattern(i as u64, 512));
+    }
+}
+
+#[test]
+#[ignore = "needs QEMU"]
+fn a_driver_that_died_is_replaced_after_a_function_reset() {
+    // ADR 0009, "Crash and restart": the driver is gone with a read in
+    // flight, the function is reset, its buffer is cleared, and a new driver
+    // starts on it.
+    let image = Image::new("crashed");
+    let (mut d, mut disk) = slow(&image);
+    d.patience = 3;
+    let mut out = [0; 512];
+    assert_eq!(disk.read(&mut d, 2, &mut out), Err(BlockError::Gone));
+
+    let function = d.function;
+    fzkml_pci::reset(&mut d.machine, &function, &mut |ms| {
+        std::thread::sleep(std::time::Duration::from_millis(ms.into()));
+    })
+    .unwrap();
+    assert!(!fzkml_pci::bus_master(&mut d.machine, function.at));
+    let cleared = vec![0x3C; DATA + 1024];
+    d.dma_write(0, &cleared);
+    // Longer than the read would have taken.
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    let mut now = vec![0; cleared.len()];
+    d.dma_read(0, &mut now);
+    assert!(now == cleared, "the old request still reached the buffer");
+
+    fzkml_pci::allow_bus_master(&mut d.machine, function.at).unwrap();
+    d.patience = 5000;
+    let mut disk = start(&mut d);
+    disk.read(&mut d, 2, &mut out).unwrap();
+    assert!(out[..] == image.bytes()[1024..1536]);
 }

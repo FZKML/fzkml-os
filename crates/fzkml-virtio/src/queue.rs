@@ -8,8 +8,7 @@ use crate::Platform;
 
 const NEXT: u16 = 1;
 const WRITABLE: u16 = 2;
-/// Asks the device not to interrupt. The driver polls until the kernel can
-/// give it an interrupt (KOS-402).
+/// Asks the device not to interrupt, for a driver that polls.
 const NO_INTERRUPT: u16 = 1;
 const FREE: u16 = u16::MAX;
 
@@ -59,14 +58,17 @@ impl<const N: usize> Queue<N> {
     const VALID: () = assert!(N.is_power_of_two() && N <= 1024);
 
     /// Clear the queue's memory. `base` is a multiple of 16. The device must
-    /// be reset, or not know this queue yet.
-    pub fn new(p: &mut dyn Platform, base: usize) -> Self {
+    /// be reset, or not know this queue yet. `interrupts` says whether the
+    /// device may interrupt when it finishes a request.
+    pub fn new(p: &mut dyn Platform, base: usize, interrupts: bool) -> Self {
         const { Self::VALID }
         assert!(base.is_multiple_of(16) && base + Self::BYTES <= p.dma_len());
         for i in (0..Self::BYTES).step_by(16) {
             p.dma_write(base + i, &[0; 16]);
         }
-        p.dma_write(base + Self::AVAILABLE, &NO_INTERRUPT.to_le_bytes());
+        if !interrupts {
+            p.dma_write(base + Self::AVAILABLE, &NO_INTERRUPT.to_le_bytes());
+        }
         Self {
             base,
             owner: [FREE; N],

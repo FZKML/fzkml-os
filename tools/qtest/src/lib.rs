@@ -15,7 +15,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-use fzkml_pci::{Address, Bar, ConfigSpace, Function, Ports, Space, Window, bars, enumerate};
+use fzkml_pci::{Address, Bar, ConfigSpace, Function, Msix, Ports, Space, Window, bars, enumerate};
 use fzkml_virtio::{Platform, transport::Layout};
 use serde_json::{Value, json};
 
@@ -368,6 +368,14 @@ impl Drop for Machine {
     }
 }
 
+/// Where vector `v`'s message lands: the last page of memory.
+fn mailbox(v: u16) -> u64 {
+    MEMORY - 4096 + 4 * u64::from(v)
+}
+
+/// The data of vector 0's message.
+const MESSAGE: u32 = 0x4B4F_5300;
+
 /// One device of a [`Machine`] with a DMA buffer, as a driver process will
 /// have it.
 #[derive(Debug)]
@@ -383,6 +391,10 @@ pub struct Driver {
     pub unplug_during_wait: Option<(u32, &'static str)>,
     /// The last attempt that [`Platform::wait`] was called with.
     pub last_wait: u32,
+    /// Interrupts that ended a wait.
+    pub woken: u32,
+    /// How many vectors have a mailbox; see [`Driver::interrupts`].
+    vectors: u16,
 }
 
 impl Driver {
@@ -408,6 +420,46 @@ impl Driver {
             patience: 5000,
             unplug_during_wait: None,
             last_wait: 0,
+            woken: 0,
+            vectors: 0,
+        }
+    }
+
+    /// Switch the device to MSI-X with `vectors` vectors. A message is a
+    /// write to memory, so each vector here gets a word of ordinary memory
+    /// in place of an interrupt controller: QEMU's device writes there what
+    /// it would send. [`Platform::wait`] then ends when one arrives.
+    pub fn interrupts(&mut self, vectors: u16) {
+        let at = self.function.at;
+        let msix = fzkml_pci::interrupts(&mut self.machine, &self.function)
+            .expect("QEMU's capabilities are valid")
+            .msix
+            .expect("the device has MSI-X");
+        assert!(vectors <= msix.vectors);
+        let (table, _) = msix.table(&self.bars).expect("the table is in a BAR");
+        for v in 0..vectors {
+            let message = mailbox(v) | u64::from(MESSAGE + u32::from(v)) << 32;
+            for (i, word) in Msix::entry(message).into_iter().enumerate() {
+                self.machine
+                    .store(table + 16 * u64::from(v) + 4 * i as u64, 4, word.into());
+            }
+            self.machine.store(mailbox(v), 4, 0);
+        }
+        msix.enable(&mut self.machine, at, true)
+            .expect("MSI-X switches on");
+        self.vectors = vectors;
+    }
+
+    /// Whether vector `v` has fired since this was last asked.
+    pub fn fired(&mut self, v: u16) -> bool {
+        assert!(v < self.vectors);
+        match self.machine.load(mailbox(v), 4) as u32 {
+            0 => false,
+            data => {
+                assert_eq!(data, MESSAGE + u32::from(v), "its own message");
+                self.machine.store(mailbox(v), 4, 0);
+                true
+            }
         }
     }
 
@@ -499,6 +551,9 @@ impl Platform for Driver {
     fn wait(&mut self, attempt: u32) -> bool {
         std::thread::sleep(Duration::from_millis(1));
         self.last_wait = attempt;
+        for v in 0..self.vectors {
+            self.woken += u32::from(self.fired(v));
+        }
         if let Some((at, id)) = self.unplug_during_wait
             && at == attempt
         {

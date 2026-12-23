@@ -24,6 +24,7 @@ const STATUS: u32 = 20;
 const GENERATION: u32 = 21;
 const QUEUE_SELECT: u32 = 22;
 const QUEUE_SIZE: u32 = 24;
+const QUEUE_VECTOR: u32 = 26;
 const QUEUE_ENABLE: u32 = 28;
 const QUEUE_NOTIFY_OFF: u32 = 30;
 const QUEUE_ADDRESSES: u32 = 32;
@@ -35,6 +36,10 @@ const DRIVER_OK: u32 = 4;
 const FEATURES_OK: u32 = 8;
 const NEEDS_RESET: u32 = 64;
 const FAILED: u32 = 128;
+
+/// What a device answers for a vector it has no room for, and what tells it
+/// not to interrupt.
+const NO_VECTOR: u16 = 0xFFFF;
 
 /// The device follows VirtIO 1.0 or later.
 const VERSION_1: u64 = 1 << 32;
@@ -129,7 +134,9 @@ impl Layout {
     }
 
     /// Reset the device, and wait until it says that it has. After this it
-    /// no longer touches the DMA buffer.
+    /// no longer touches the DMA buffer, and it can be started again: this is
+    /// how a driver recovers a device it gave up. On an error the buffer is
+    /// still the device's, and must not be used for anything else.
     pub fn reset(&self, p: &mut dyn Platform) -> Result<(), Error> {
         self.set(p, STATUS, 1, 0);
         let mut attempt = 0;
@@ -140,6 +147,11 @@ impl Layout {
             attempt += 1;
         }
         Ok(())
+    }
+
+    /// Tell a device whose start failed to reset, without waiting for it.
+    pub(crate) fn abandon(&self, p: &mut dyn Platform) {
+        self.set(p, STATUS, 1, 0);
     }
 
     /// Reset the device and agree on features: those in `wanted` that it
@@ -170,12 +182,14 @@ impl Layout {
         Ok(agreed)
     }
 
-    /// Hand queue `index` to the device. Returns where to announce buffers.
+    /// Hand queue `index` to the device, which answers with interrupt
+    /// `vector` if there is one. Returns where to announce buffers.
     pub(crate) fn enable<const N: usize>(
         &self,
         p: &mut dyn Platform,
         index: u16,
         queue: &Queue<N>,
+        vector: Option<u16>,
     ) -> Result<Doorbell, Error> {
         if u32::from(index) >= self.get(p, NUM_QUEUES, 2) {
             return Err(Error::Queue);
@@ -191,6 +205,7 @@ impl Layout {
             self.set(p, register, 4, address as u32);
             self.set(p, register + 4, 4, (address >> 32) as u32);
         }
+        self.vector(p, QUEUE_VECTOR, vector)?;
         let place = u64::from(self.get(p, QUEUE_NOTIFY_OFF, 2)) * u64::from(self.notify_multiplier);
         if place + 2 > u64::from(self.notify.length) || !place.is_multiple_of(2) {
             return Err(Error::Structure);
@@ -201,6 +216,17 @@ impl Layout {
             offset: u64::from(self.notify.offset) + place,
             queue: index,
         })
+    }
+
+    /// Set one vector register. The device shows there whether it took it.
+    fn vector(&self, p: &mut dyn Platform, register: u32, v: Option<u16>) -> Result<(), Error> {
+        self.set(p, register, 2, v.unwrap_or(NO_VECTOR).into());
+        match v {
+            Some(v) if v == NO_VECTOR || self.get(p, register, 2) != v.into() => {
+                Err(Error::Interrupt)
+            }
+            _ => Ok(()),
+        }
     }
 
     /// Everything is set up: the device may start.

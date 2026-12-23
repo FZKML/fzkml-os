@@ -79,7 +79,23 @@ pub struct Block {
 impl Block {
     /// Bring the device up. Bus mastering must be on already. The platform's
     /// whole DMA buffer is used: [`DATA`] bytes, then data.
-    pub fn start(p: &mut dyn Platform, layout: Layout) -> Result<Self, Error> {
+    ///
+    /// With a `vector`, an entry of the MSI-X table that is already set up,
+    /// the device interrupts after each request and [`Platform::wait`] may
+    /// wait for that. Without one it is polled.
+    ///
+    /// This also restarts a device that was given up. After an error the
+    /// device has been told to reset; only [`Layout::reset`] says whether it
+    /// did, and so whether the DMA buffer is free.
+    pub fn start(p: &mut dyn Platform, layout: Layout, vector: Option<u16>) -> Result<Self, Error> {
+        let started = Self::bring_up(p, layout, vector);
+        if started.is_err() {
+            layout.abandon(p);
+        }
+        started
+    }
+
+    fn bring_up(p: &mut dyn Platform, layout: Layout, vector: Option<u16>) -> Result<Self, Error> {
         let agreed = layout.negotiate(p, FEATURES)?;
         let has = |feature| agreed & feature != 0;
         let info = info(p, &layout, agreed)?;
@@ -87,8 +103,8 @@ impl Block {
             // Nothing could ever be made durable.
             return Err(Error::Configuration);
         }
-        let queue = Requests::new(p, 0);
-        let doorbell = layout.enable(p, 0, &queue)?;
+        let queue = Requests::new(p, 0, vector.is_some());
+        let doorbell = layout.enable(p, 0, &queue, vector)?;
         layout.start(p)?;
         Ok(Self {
             layout,

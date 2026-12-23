@@ -57,6 +57,11 @@ pub struct Model {
     pub requests: u32,
     /// Every access to a register or wait, to bound the work.
     pub steps: u32,
+    /// Interrupts the device raised.
+    pub interrupts: u32,
+    /// Entries in its MSI-X table.
+    pub vectors: u16,
+    vector: u16,
     dma: [u8; DMA],
     seen: u8,
     gone: Option<u32>,
@@ -92,6 +97,9 @@ impl Default for Model {
             lie: None,
             requests: 0,
             steps: 0,
+            interrupts: 0,
+            vectors: 1,
+            vector: 0xFFFF,
             dma: [0xA5; DMA],
             seen: 0,
             gone: None,
@@ -212,6 +220,9 @@ impl Model {
             self.dma[o + 4..o + 8].copy_from_slice(&written.to_le_bytes());
             let o = self.at(used + 2, 2);
             self.dma[o..o + 2].copy_from_slice(&index.to_le_bytes());
+            if self.word(available) & 1 == 0 && self.vector != 0xFFFF {
+                self.interrupts += 1;
+            }
         }
     }
 }
@@ -246,6 +257,7 @@ impl Platform for Model {
             0x14 => self.status,
             0x15 => 0,
             0x18 => self.size,
+            0x1A => self.vector.into(),
             0x1C => self.enabled.into(),
             0x1E => 0,
             CONFIG.. if bytes == 1 && offset < CONFIG + 60 => {
@@ -283,6 +295,7 @@ impl Platform for Model {
                 self.status = 0;
                 self.enabled = false;
                 (self.used, self.taken, self.accepted) = (0, 0, 0);
+                (self.size, self.vector) = (256, 0xFFFF);
             }
             0x14 => {
                 self.status = value;
@@ -292,6 +305,14 @@ impl Platform for Model {
             }
             0x16 => assert_eq!(value, 0),
             0x18 => self.size = value,
+            0x1A => {
+                assert!(!self.enabled, "a vector is set before the queue");
+                self.vector = if value < self.vectors.into() {
+                    value as u16
+                } else {
+                    0xFFFF
+                };
+            }
             0x1C => {
                 assert_eq!((value, self.size), (1, QUEUE_ENTRIES as u32));
                 self.enabled = true;
@@ -447,6 +468,7 @@ pub fn run(data: &[u8]) {
             1 => Some(Lie::Register {
                 // One of the registers the driver reads.
                 offset: match h[2] % 8 {
+                    _ if h[2] == 0xFA => 0x1A,
                     0 => 0x04,
                     1 => 0x12,
                     2 => 0x14,
@@ -486,7 +508,9 @@ pub fn run(data: &[u8]) {
     let _ = find(&changes);
 
     let layout = m.layout().expect("the model's own layout is valid");
-    let Ok(mut disk) = Block::start(&mut m, layout) else {
+    let vector = (h[3] & 0x80 != 0).then_some(0);
+    let Ok(mut disk) = Block::start(&mut m, layout, vector) else {
+        assert!(m.gone.is_some() || m.status == 0, "it was told to reset");
         return;
     };
     let info = disk.info();
@@ -524,6 +548,19 @@ pub fn run(data: &[u8]) {
             // Only the request that failed may have reached it.
             assert_eq!(m.requests, sent + 1);
         }
+    }
+    assert!(vector.is_some() || m.interrupts == 0);
+
+    // A device that was given up may be reset and started again. What a new
+    // driver reads then is on the disk, whatever went on before.
+    if gone && layout.reset(&mut m).is_ok() {
+        m.steps = 0;
+        if let Ok(mut disk) = Block::start(&mut m, layout, vector)
+            && disk.read(&mut m, 0, &mut buffer[..512]).is_ok()
+        {
+            assert!(buffer[..512] == m.disk[..512]);
+        }
+        assert!(m.steps < 256);
     }
 }
 

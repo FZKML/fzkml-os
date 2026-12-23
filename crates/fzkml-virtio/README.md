@@ -22,12 +22,20 @@ descriptors, event indexes, packed queues and `ACCESS_PLATFORM`.
   with a volatile cache and no flush request is refused.
 - Every wait is bounded. A device that is removed, too slow or breaks the
   protocol gives `Gone`, and is not used again until it is reset.
+- **A device that was given up can be started again.** `Layout::reset`, or
+  `fzkml_pci::reset` if the driver is gone, frees the DMA buffer when it
+  succeeds, and only then. A failed start also tells the device to reset.
+- With an MSI-X vector, the device interrupts after each request, and
+  `Platform::wait` may wait for that. Without one it is polled. A device that
+  does not take the vector is refused.
 - `read` changes the caller's buffer only on success.
 
 **What it does not do**
 
 - It is a library. No FZKML process runs it yet: that needs KOS-402.
-- It polls. Interrupts need the kernel's MSI objects (KOS-402).
+- It has no interrupt from the kernel. In the tests, a message lands in
+  ordinary memory; delivery to a process needs the kernel's MSI objects
+  (KOS-402).
 - It isolates nothing. The checks protect the driver from a faulty device, not
   the machine: without an IOMMU, the device can reach all of memory.
 - It does not implement the `fzkml-hal` block trait, which does not exist yet.
