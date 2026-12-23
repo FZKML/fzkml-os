@@ -28,6 +28,10 @@ class Rules(unittest.TestCase):
     def test_hardware_docs_select_the_matrix(self):
         self.assertEqual(on(classify.classify(["docs/hardware/test-matrix.md"])), {"test-matrix"})
 
+    def test_abi_adrs_select_the_build(self):
+        for adr in ("0007-capabilities.md", "0008-process-and-ipc-abi.md"):
+            self.assertEqual(on(classify.classify([f"docs/adr/{adr}"])), {"build"})
+
     def test_kernel_change(self):
         self.assertEqual(
             on(classify.classify(["kernel/src/vm.rs"])),
