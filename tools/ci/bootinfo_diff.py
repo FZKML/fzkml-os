@@ -34,8 +34,9 @@ Two bounds keep "expected" from hiding a wrong map. Both use the tolerance:
 The bounds still let a range of the wrong kind through if it is smaller than
 the tolerance. --bios-e820 closes that for the BIOS path: it takes SeaBIOS's
 debug log, which lists the E820 map the firmware built, and compares page by
-page with no tolerance. Every page the kernel owns must be RAM there, and
-every whole page of RAM there must be the kernel's.
+page with no tolerance. Every page the kernel owns must be RAM there, every
+whole page of RAM there must be the kernel's, and everything else must have
+the kind ADR 0003 gives its E820 type.
 
 --uefi-raw does the same for the UEFI path. OVMF logs no memory map, but the
 loader's qemu-test build prints the bytes of each descriptor GetMemoryMap
@@ -416,15 +417,54 @@ def outside(ranges: list[tuple[int, int]], cover: list[tuple[int, int]]) -> list
     return out
 
 
+# ADR 0003, "Translation rules". Any other type: Reserved.
+E820_KINDS = {E820_RAM: "Usable", 3: "AcpiReclaimable", 4: "AcpiNvs", 5: "BadMemory"}
+# Where ranges overlap after rounding, the first of these wins.
+STRICTEST_FIRST = ("BadMemory", "Reserved", "AcpiNvs", "AcpiReclaimable", "Usable")
+
+
+def translate_e820(e820: list[tuple[int, int, int]]) -> list[tuple[int, int, str]]:
+    """The canonical map ADR 0003 gives for `e820`, before the loader takes
+    memory for itself. Written from the ADR, not from the loader."""
+    ranges = []
+    for start, end, t in e820:
+        kind = E820_KINDS.get(t, "Reserved")
+        if kind == "Usable":
+            start, end = -(-start // PAGE) * PAGE, end // PAGE * PAGE
+        else:
+            start, end = start // PAGE * PAGE, -(-end // PAGE) * PAGE
+        if start < end:
+            ranges.append((start, end, kind))
+    cuts = sorted({p for s, e, _ in ranges for p in (s, e)})
+    out: list[tuple[int, int, str]] = []
+    for start, end in zip(cuts, cuts[1:]):
+        here = {kind for s, e, kind in ranges if s <= start and end <= e}
+        if not here:
+            continue
+        kind = next(k for k in STRICTEST_FIRST if k in here)
+        if out and out[-1][1:] == (start, kind):
+            out[-1] = (out[-1][0], end, kind)
+        else:
+            out.append((start, end, kind))
+    return out
+
+
 def check_e820(bios: Dump, e820: list[tuple[int, int, int]], r: Report) -> None:
-    owned = [(s, e) for s, e, kind in bios.map if kind in FREE | LOADED]
-    ram = [(-(-s // PAGE) * PAGE, e // PAGE * PAGE) for s, e, t in e820 if t == E820_RAM]
-    ram = [(s, e) for s, e in ram if s < e]
-    for s, e in outside(owned, ram):
-        r.defect(f"BIOS map gives the kernel {s:#x}-{e:#x}, which is not RAM in the firmware's E820 map")
-    for s, e in outside(ram, owned):
-        r.defect(f"BIOS map keeps {s:#x}-{e:#x} from the kernel, which is RAM in the firmware's E820 map")
-    r.notes.append(f"BIOS map checked against the firmware's E820 map: {sum(e - s for s, e in ram) // 1024} KiB of RAM")
+    """Every range must have the kind ADR 0003 gives the firmware's entry.
+    RAM may be any kind the kernel or the loader owns."""
+    want_map = translate_e820(e820)
+    owned = FREE | LOADED
+    for s, e, want, kind in overlay(Dump([], {}, want_map), bios):
+        if kind == want or (want == "Usable" and kind in owned):
+            continue
+        if kind in owned:
+            r.defect(f"BIOS map gives the kernel {s:#x}-{e:#x}, which is not RAM in the firmware's E820 map")
+        elif want == "Usable":
+            r.defect(f"BIOS map keeps {s:#x}-{e:#x} from the kernel, which is RAM in the firmware's E820 map")
+        else:
+            r.defect(f"BIOS map has {s:#x}-{e:#x} as {kind}; the firmware's E820 map means {want}")
+    ram = sum(e - s for s, e, kind in want_map if kind == "Usable")
+    r.notes.append(f"BIOS map checked against the firmware's {len(e820)} E820 entries: {kib(ram)} of RAM")
 
 
 # ADR 0003, "Memory kinds and ownership at handoff". Any other type: Reserved.

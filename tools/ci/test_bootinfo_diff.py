@@ -312,6 +312,53 @@ class FirmwareMap(unittest.TestCase):
         self.assertEqual(len(found), 1)
 
 
+class E820Kinds(unittest.TestCase):
+    """Firmware memory must have exactly the kind ADR 0003 gives its type."""
+
+    # RAM, then ACPI tables, ACPI NVS, a faulty page, an unknown type, RAM.
+    LOG = [(0, 16 * M, 1), (16 * M, 17 * M, 3), (17 * M, 18 * M, 4), (18 * M, 18 * M + 4 * K, 5),
+           (18 * M + 4 * K, 19 * M, 12), (19 * M, 32 * M, 1), (0xFFFC_0000, 1 << 32, 2)]
+    MAP = [(0, 16 * M, "Usable"), (16 * M, 17 * M, "AcpiReclaimable"), (17 * M, 18 * M, "AcpiNvs"),
+           (18 * M, 18 * M + 4 * K, "BadMemory"), (18 * M + 4 * K, 19 * M, "Reserved"),
+           (19 * M, 32 * M, "Usable"), (0xFFFC_0000, 1 << 32, "Reserved")]
+
+    def defects(self, map_: list, e820: list | None = None) -> list[str]:
+        r = bd.Report()
+        bd.check_e820(bd.Dump([], {}, map_), e820 or self.LOG, r)
+        return r.defects
+
+    def test_every_type_has_its_kind(self):
+        self.assertEqual(self.defects(self.MAP), [])
+
+    def test_every_other_kind_is_a_defect(self):
+        """Each firmware range with each wrong kind, and left out."""
+        for i, (start, end, want) in enumerate(self.MAP):
+            for kind in sorted(bd.KINDS - {want}) + [None]:
+                if want == "Usable" and kind in bd.FREE | bd.LOADED:
+                    continue
+                changed = self.MAP[:i] + ([(start, end, kind)] if kind else []) + self.MAP[i + 1:]
+                with self.subTest(want=want, kind=kind):
+                    self.assertEqual(len(self.defects(changed)), 1)
+
+    def test_memory_the_firmware_did_not_report(self):
+        extra = self.MAP[:6] + [(64 * M, 65 * M, "Reserved")] + self.MAP[6:]
+        self.assertEqual(len(self.defects(extra)), 1)
+
+    def test_the_stricter_kind_wins_an_overlap(self):
+        e820 = [(0, 8 * M, 1), (4 * M, 5 * M, 2), (4 * M, 6 * M, 3)]
+        good = [(0, 4 * M, "Usable"), (4 * M, 5 * M, "Reserved"), (5 * M, 6 * M, "AcpiReclaimable"),
+                (6 * M, 8 * M, "Usable")]
+        self.assertEqual(self.defects(good, e820), [])
+        self.assertEqual(len(self.defects([(0, 8 * M, "Usable")], e820)), 2)
+
+    def test_partial_pages(self):
+        """RAM shrinks to whole pages; everything else grows to them."""
+        e820 = [(0x200, 0x9FC00, 1), (0x9FC00, 0xA0000, 2), (0x10_0800, 0x10_1800, 1), (0x20_0800, 0x20_0900, 4)]
+        good = [(0x1000, 0x9F000, "Usable"), (0x9F000, 0xA0000, "Reserved"), (0x20_0000, 0x20_1000, "AcpiNvs")]
+        self.assertEqual(self.defects(good, e820), [])
+        self.assertEqual(len(self.defects([(0, 0x9F000, "Usable"), *good[1:]], e820)), 1)
+
+
 def raw_uefi_log(change: dict | None = None) -> str:
     """The descriptors behind uefi()'s map, 48 bytes each as OVMF makes them."""
     types = {"Usable": 7, "LoaderReclaimable": 4, "FirmwareRuntime": 6, "AcpiReclaimable": 9,
