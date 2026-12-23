@@ -3,7 +3,7 @@
 //! There is no scheduler yet (KOS-209). These tests stand in for it: they
 //! call `assert_no_locks_held` where the scheduler will, immediately before
 //! a context switch, and check that it fires while a guard is alive. The
-//! in-kernel negative test is added with the scheduler in KOS-209.
+//! same check runs in the kernel as `ktest.sync.lock-held-across-switch`.
 #![cfg(all(debug_assertions, not(loom)))]
 
 use fzkml_sync::{
