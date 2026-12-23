@@ -78,14 +78,20 @@ impl core::fmt::Write for Serial {
 }
 
 /// Print a line to COM1 and, once it is on, the framebuffer console
-/// (KOS-108). Never allocates; formatting errors are ignored.
+/// (KOS-108). Never allocates; formatting errors are ignored. The format is a
+/// literal and each argument an expression: the unsafe audit refuses `tt`
+/// fragments (docs/UNSAFE-POLICY.md), so named arguments (`x = 1`) are not
+/// taken; capture the variable in the string instead (`{x}`).
 #[macro_export]
 macro_rules! kprintln {
-    ($($arg:tt)*) => {{
+    () => {
+        $crate::kprintln!("")
+    };
+    ($fmt:literal $(, $arg:expr)* $(,)?) => {{
         use core::fmt::Write as _;
-        let _ = writeln!($crate::serial::Serial, $($arg)*);
+        let _ = writeln!($crate::serial::Serial, $fmt $(, $arg)*);
         if $crate::fb::active() {
-            let _ = writeln!($crate::fb::Console, $($arg)*);
+            let _ = writeln!($crate::fb::Console, $fmt $(, $arg)*);
         }
     }};
 }
