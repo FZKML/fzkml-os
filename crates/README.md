@@ -16,6 +16,8 @@ Shared libraries. Most are `no_std`; each says whether it needs `alloc`.
 | [`fzkml-sched`](fzkml-sched) | KOS-209 | yes | no | no |
 | [`fzkml-syscall`](fzkml-syscall) | KOS-304 | yes | no | no |
 | [`fzkml-cap`](fzkml-cap) | KOS-305 | yes | no | no |
+| [`fzkml-entropy`](fzkml-entropy) | KOS-311 | yes | no | no |
+| [`fzkml-klog`](fzkml-klog) | KOS-309 | yes | no | no |
 | [`fzkml-ipc`](fzkml-ipc) | KOS-306 | yes | no | no |
 | [`fzkml-maps`](fzkml-maps) | KOS-307 | yes | no | no |
 | [`fzkml-runtime`](fzkml-runtime) | KOS-309 | yes | no | yes (allow-listed) |

@@ -8,8 +8,8 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use fzkml_abi::{
-    ABI_VERSION, CapEntry, Error, ObjectType, Right, START_FLAG_INIT, START_MAGIC, StartInfoHeader,
-    Syscall, slot,
+    ABI_VERSION, CapEntry, EntropyState, Error, ObjectType, Right, START_FLAG_ENTROPY_TEST,
+    START_FLAG_INIT, START_MAGIC, StartInfoHeader, Syscall, slot,
 };
 use fzkml_boot_info::{BootInfo, MemoryKind};
 use fzkml_cap::{KERNEL, NewProcess, PAGE};
@@ -258,7 +258,10 @@ fn start_info(cmdline: &str) -> Vec<u8> {
         magic: START_MAGIC,
         abi_version: ABI_VERSION,
         total_size: (args_off + cmdline.len()) as u32,
-        flags: START_FLAG_INIT,
+        flags: match crate::entropy::state() {
+            EntropyState::TestDeterministic => START_FLAG_INIT | START_FLAG_ENTROPY_TEST,
+            _ => START_FLAG_INIT,
+        },
         table_slots: SLOTS,
         ipc_buffer_virt: IPC_BUFFER,
         stack_virt: STACK,

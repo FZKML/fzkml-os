@@ -1,6 +1,10 @@
 //! What `init` writes to the log: one line for each thing that happens to a
 //! service. A line is `FZKML-INIT`, the event, and `key=value` pairs, all
 //! separated by single spaces. The keys of an event and their order are fixed.
+//!
+//! On the console the kernel puts `user: ` before it, as before all that
+//! programs log. It does not say which program: any service that was given the
+//! log can write such lines too.
 
 use core::fmt;
 

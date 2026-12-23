@@ -1,6 +1,6 @@
 //! `witness` (KOS-310): sees `crash` come three times, which is what the test
 //! manifest allows it, and not a fourth time. All the while `echo` has to
-//! answer. It exits with 0x310 if so, else with the number of what failed.
+//! answer. It exits with 0 if so, else with the number of what failed.
 #![no_std]
 #![no_main]
 
@@ -48,7 +48,7 @@ fn main(mut cx: Context) -> u64 {
             return 41;
         }
     }
-    0x310
+    0
 }
 
 /// Whether `echo` sends the number of this call back.

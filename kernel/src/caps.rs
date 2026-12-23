@@ -20,9 +20,13 @@ use alloc::boxed::Box;
 use alloc::sync::Arc;
 use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
-use fzkml_abi::{Error, IDENTIFY_ORIGINAL, ObjectType, ProcessState, ReportLabel, Right, Syscall};
+use fzkml_abi::{
+    Error, IDENTIFY_ORIGINAL, MAX_LOG_READ, MAX_LOG_RECORD, ObjectType, ProcessState, ReportLabel,
+    Right, Syscall,
+};
 use fzkml_cap::{Caps, KERNEL, NewProcess, ObjId, Refine, Watcher};
 use fzkml_ipc::{Ipc, QueueId, ReportId};
+use fzkml_klog::PastEnd;
 use fzkml_maps::{Maps, Pages, RECORD_COST, SpaceId};
 use fzkml_memory::PAGE_SIZE;
 use fzkml_paging::Flags;
@@ -32,7 +36,7 @@ use crate::ipc::{self, Waker};
 use crate::process::{End, Process, Thread, UserEntry};
 use crate::region::Region;
 use crate::vm::{self, UserSpace};
-use crate::{frames, kprintln, sched};
+use crate::{frames, kprintln, sched, serial, usercopy};
 
 /// The kernel's side of an object.
 #[derive(Debug)]
@@ -418,11 +422,27 @@ pub(crate) fn call_as(me: ObjId, call: Syscall, a: &[u64; 6]) -> Result<[u64; 4]
         }
         Syscall::LogWrite => {
             need(ObjectType::KernelLog, Right::Write)?;
-            unusable
+            let mut buf = [0; MAX_LOG_RECORD];
+            let record = usize::try_from(a[2])
+                .ok()
+                .and_then(|len| buf.get_mut(..len))
+                .ok_or(Error::InvalidArgument)?;
+            usercopy::from_user(record, a[1]).map_err(|_| Error::InvalidAddress)?;
+            serial::log_write(record);
+            Ok([0; 4])
         }
         Syscall::LogRead => {
             need(ObjectType::KernelLog, Right::Read)?;
-            unusable
+            let mut buf = [0; MAX_LOG_READ];
+            let len = usize::try_from(a[2]).map_err(|_| Error::InvalidArgument)?;
+            let out = &mut buf[..len.min(MAX_LOG_READ)];
+            let (n, next) =
+                serial::log_read(a[3], out).map_err(|PastEnd| Error::InvalidArgument)?;
+            if sched::with_process(|p| p.space().can_write(a[1], len)) != Some(true) {
+                return Err(Error::InvalidAddress);
+            }
+            usercopy::to_user(a[1], &out[..n]).map_err(|_| Error::InvalidAddress)?;
+            Ok([n as u64, next, 0, 0])
         }
         Syscall::ThreadYield
         | Syscall::ProcExit

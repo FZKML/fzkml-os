@@ -356,6 +356,7 @@ fn check(adr7: &str, adr8: &str) -> Check {
             "a0 log slot; a1 buffer address; a2 length, at most {} |",
             fzkml_abi::MAX_LOG_RECORD
         ),
+        format!("at most {} bytes in\n  one call", fzkml_abi::MAX_LOG_READ),
         format!(
             "a0 buffer address; a1 length, at most {} |",
             fzkml_abi::MAX_ENTROPY

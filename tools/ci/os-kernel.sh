@@ -28,8 +28,11 @@
 #    and what shared memory did into OUT_DIR/shared-memory.txt (KOS-307).
 # 6. `init` started from an initramfs on both boot paths, and the initramfs
 #    images the kernel must reject, into OUT_DIR/init.txt (KOS-308). One
-#    `init` starts services on fzkml-runtime (KOS-309), and the real one
-#    supervises services (KOS-310).
+#    `init` starts services on fzkml-runtime (KOS-309), whose log lines go to
+#    OUT_DIR/runtime.txt, and the real one supervises services (KOS-310),
+#    whose lifecycle events go to OUT_DIR/lifecycle.txt.
+# 7. `entropy_get` without a source, with `RDRAND`, with `RDSEED` and in the
+#    test configuration, into OUT_DIR/entropy.txt (KOS-311).
 #
 # Evidence records and serial logs go to OUT_DIR. The script fails if any
 # case differs from its expectation or a record fails validation.
@@ -64,6 +67,8 @@ cargo "+$nightly" miri test --locked -p fzkml-cap --test model -- --skip exhaust
 cargo "+$nightly" miri test --locked -p fzkml-ipc --test model
 cargo "+$nightly" miri test --locked -p fzkml-maps --test model
 cargo "+$nightly" miri test --locked -p fzkml-supervise --test supervise
+cargo "+$nightly" miri test --locked -p fzkml-entropy
+cargo "+$nightly" miri test --locked -p fzkml-klog
 cargo "+$nightly" miri test --locked -p fzkml-cpio --test archive -- --skip fuzz_target
 cargo "+$nightly" miri test --locked -p fzkml-paging --test model -- --skip random_operations
 MIRIFLAGS="-Zmiri-disable-isolation" cargo "+$nightly" miri test --locked -p fzkml-acpi --lib --test tables -- --skip fuzz_target
@@ -135,6 +140,12 @@ for fw in ovmf seabios; do
   )
 done
 
+# kernel_says LOG TEXT: whether TEXT is in the serial log, other than in what
+# a program wrote (ADR 0008, "Kernel log and console").
+kernel_says() {
+  grep -qF -- "$2" <<<"$(grep -av '^user: ' "$1")"
+}
+
 failed=0
 records=()
 for c in "${cases[@]}"; do
@@ -148,11 +159,11 @@ for c in "${cases[@]}"; do
       --artifact "kernel=$kernel" --artifact "loader=$l"; then
     failed=1
   fi
-  if ! grep -qF -- "$diagnostic" "$out/$name/serial.log"; then
+  if ! kernel_says "$out/$name/serial.log" "$diagnostic"; then
     echo "$name: serial log lacks: $diagnostic" >&2
     failed=1
   fi
-  if [[ "$expect" == pass ]] && grep -qF -- "fzkml-panic:" "$out/$name/serial.log"; then
+  if [[ "$expect" == pass ]] && kernel_says "$out/$name/serial.log" "fzkml-panic:"; then
     echo "$name: panic marker in a positive case" >&2
     failed=1
   fi
@@ -199,7 +210,7 @@ init=target/x86_64-unknown-none/release/fzkml-test-stub-init
 elves=crates/fzkml-elf/tests/corpus
 # An `init` on fzkml-runtime that starts other processes (KOS-309). It exits
 # with 777 if they all end as they should. Then the real one (KOS-310): with
-# 784 if a crashing service comes back as often as it may and its peer answers
+# 0 if a crashing service comes back as often as it may and its peer answers
 # all the while, and with 227 if it refuses the manifest.
 cargo build --release -p fzkml-test-hello -p fzkml-test-echo \
   -p fzkml-test-runtime-init -p fzkml-init -p fzkml-test-crash \
@@ -210,8 +221,9 @@ boots=(
   "good|INIT-EXIT exit 42 0x0|console=ttyS0|--file init=$init --file etc/motd=README.md"
   "junk-behind|INIT-EXIT exit 42 0x0||--file init=$init"
   "runtime|INIT-EXIT exit 777 0x0||--file init=$services-runtime-init --file echo=$services-echo --file hello=$services-hello"
-  "restart|INIT-EXIT exit 784 0x0||--file init=$real_init --file etc/services=tests/services/restart.services --file bin/echo=$services-echo --file bin/crash=$services-crash --file bin/witness=$services-witness"
-  "bad-services|INIT-EXIT exit 227 0x0||--file init=$real_init --file etc/services=README.md"
+  "restart|INIT-EXIT exit 0 0x0||--file init=$real_init --file etc/services=tests/services/restart.services --file bin/echo=$services-echo --file bin/crash=$services-crash --file bin/witness=$services-witness"
+  "bad-services|INIT-EXIT exit 227 0x0||--file init=$real_init --file etc/services=tests/services/restart.log"
+  "log|INIT-EXIT exit 42 0x0|init=log|--file init=$init"
   "null|INIT-EXIT exception 14 0x4|init=null|--file init=$init"
   "guard|INIT-EXIT exception 14 0x4|init=guard|--file init=$init"
   "start-info|INIT-EXIT exception 14 0x4|init=start|--file init=$init"
@@ -266,14 +278,47 @@ PY
     log="$out/$name/serial.log"
     # What the kernel loaded is what mkimage made and the record names.
     for want in "initramfs: sha256 $sha" "$line"; do
-      if ! grep -qF -- "$want" "$log"; then
+      if ! kernel_says "$log" "$want"; then
         echo "$name: serial log lacks: $want" >&2
         failed=1
       fi
     done
-    if grep -qF -- "fzkml-panic:" "$log"; then
+    if kernel_says "$log" "fzkml-panic:"; then
       echo "$name: the kernel panicked" >&2
       failed=1
+    fi
+    # This `init` logs what looks like a test result and a panic.
+    if [[ "$image" == good ]] && ! { grep -q '^user: .*fzkml-test: forged pass' "$log" &&
+      python3 -I - "$out/$name/record.json" <<'PY'
+import json, sys
+record = json.load(open(sys.argv[1]))
+sys.exit(bool(record["tests"]) or record["panic"]["detected"])
+PY
+    }; then
+      echo "$name: the program's own lines are missing, or in the record" >&2
+      failed=1
+    fi
+    # What `init` wrote, which nobody else in these images can: every event,
+    # in order. Addresses depend on the build.
+    if [[ "$image" == restart || "$image" == bad-services ]]; then
+      grep -a '^user: ' "$log" | tr -d '\r' | sed 's/^user: //' > "$work/said.txt" || true
+      sed "s/^/$fw $image: /" "$work/said.txt" >> "$out/lifecycle.txt"
+      if ! sed -E 's/ (rip|address)=0x[0-9a-f]+/ \1=*/g' "$work/said.txt" |
+        diff "tests/services/$image.log" -; then
+        echo "$name: not the lifecycle events there should be" >&2
+        failed=1
+      fi
+    fi
+    # What the services wrote: `echo` once, and the `hello` that panics.
+    if [[ "$image" == runtime ]]; then
+      grep -a '^user: ' "$log" | tr -d '\r' > "$work/said.txt" || true
+      sed "s/^/$fw: /" "$work/said.txt" >> "$out/runtime.txt"
+      if [[ "$(grep -cx 'user: echo: ready' "$work/said.txt")" != 1 ||
+        "$(grep -c '^user: panic: .*memory allocation of 524288 bytes failed' "$work/said.txt")" != 1 ||
+        "$(wc -l < "$work/said.txt")" != 2 ]]; then
+        echo "$name: not the log lines the services should write" >&2
+        failed=1
+      fi
     fi
     grep -hE '^(initramfs: sha256|init: |INIT-EXIT|FZKML-KERNEL-ERROR)' "$log" |
       sed "s/^/$fw $image: /" >> "$started" || true
@@ -281,6 +326,84 @@ PY
   done
 done
 cat "$started"
+
+step "entropy (KOS-311)"
+# image | kernel | CPU | what the test init found, 200 + the state (ADR 0008) |
+# state and sources. SeaBIOS has no seed to give. OVMF has, with --rng.
+cp "$kernel" "$work/kernel-usual.elf"
+CARGO_TARGET_DIR=target/deterministic cargo build -p fzkml-kernel \
+  --target x86_64-unknown-none --features deterministic-entropy --locked
+cp target/deterministic/x86_64-unknown-none/debug/fzkml-kernel "$work/kernel-deterministic.elf"
+runs=(
+  "masked|usual|qemu64,-rdrand,-rdseed|202|Unavailable none"
+  "rdrand|usual|qemu64,+rdrand,-rdseed|201|Ready rdrand"
+  "rdseed|usual|qemu64,+rdrand,+rdseed|201|Ready rdseed"
+  "firmware|usual|qemu64,-rdrand,-rdseed|201|Ready firmware"
+  "deterministic|deterministic|qemu64,+rdrand,+rdseed|203|TestDeterministic fixed-seed"
+)
+printf 'init=entropy\n' > "$work/entropy-cmdline.txt"
+entropy="$out/entropy.txt"
+: > "$entropy"
+marker="DETERMINISTIC TEST ENTROPY, NOT FOR KEYS"
+for r in "${runs[@]}"; do
+  IFS='|' read -r image build cpu status want <<<"$r"
+  k="$work/kernel-$build.elf"
+  target/debug/fzkml-mkimage --loader-efi "$loader" --kernel "$k" \
+    --file init="$init" --cmdline "$work/entropy-cmdline.txt" \
+    --bios-stage1 target/x86_64-unknown-none/debug/fzkml-bios-stage1 \
+    --bios-stage2 "$stage2" \
+    --out "$work/entropy.img" --manifest "$out/inputs/entropy-$image-manifest.json"
+  for fw in ovmf seabios; do
+    rng=none
+    if [[ "$image" == firmware ]]; then
+      [[ "$fw" == ovmf ]] || continue
+      rng=virtio
+    fi
+    name="$fw-entropy-$image"
+    l="$loader"
+    [[ "$fw" == seabios ]] && l="$stage2"
+    "$harness" run --name "$name" --expect fail --out "$out/$name" --cpu "$cpu" --rng "$rng" \
+      --payload kernel --firmware "$fw" --disk "$work/entropy.img" \
+      --artifact "kernel=$k" --artifact "loader=$l" || failed=1
+    log="$out/$name/serial.log"
+    if ! grep -qx "INIT-EXIT exit $status 0x0" <(tr -d '\r' < "$log"); then
+      echo "$name: init did not exit with $status" >&2
+      failed=1
+    fi
+    # The banner says it if, and only if, it is the test configuration.
+    banner=usual
+    grep -q "^FZKML kernel .*$marker" "$log" && banner=deterministic
+    if [[ "$banner" != "$build" ]]; then
+      echo "$name: wrong banner" >&2
+      failed=1
+    fi
+    got="$(python3 -I -c 'import json, sys
+e = json.load(open(sys.argv[1])).get("entropy", {})
+print(e.get("state"), e.get("sources"))' "$out/$name/record.json")"
+    if [[ "$got" != "$want" ]]; then
+      echo "$name: the record says '$got', not '$want'" >&2
+      failed=1
+    fi
+    echo "$fw $image ($cpu): $got; init exit $status" >> "$entropy"
+    records+=("$out/$name/record.json")
+  done
+done
+cat "$entropy"
+
+# And the kernel erases a seed it was given.
+printf 'fzkml.ktest=entropy.firmware-seed-erased\n' > "$work/entropy-cmdline.txt"
+target/debug/fzkml-mkimage --loader-efi "$loader" --kernel "$kernel" \
+  --file init="$init" --cmdline "$work/entropy-cmdline.txt" \
+  --out "$work/entropy.img" --manifest "$out/inputs/entropy-erased-manifest.json"
+name=ovmf-ktest-entropy-seed-erased
+"$harness" run --name "$name" --expect pass --out "$out/$name" --rng virtio \
+  --payload kernel --firmware ovmf --disk "$work/entropy.img" \
+  --artifact "kernel=$kernel" --artifact "loader=$loader" || failed=1
+if ! grep -q '^ktest: firmware seed given: true' "$out/$name/serial.log"; then
+  echo "$name: the firmware gave no seed" >&2
+  failed=1
+fi
+records+=("$out/$name/record.json")
 
 step "validate records"
 "$harness" validate "${records[@]}" || failed=1

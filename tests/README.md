@@ -235,12 +235,13 @@ an initramfs. The kernel starts `init`, which loads the others from there with
 - each end arrives as an EXIT report with the right badge and status;
 - `echo` runs until `init` destroys it.
 
-Any other status is the number of the check that failed. The panic message is lost:
-the children get no `KernelLog`, whose calls the kernel does not have yet.
+Any other status is the number of the check that failed. The script also compares
+what the services wrote to the kernel's log: that `echo` is ready, once, and the
+panic message of the second `hello`.
 
 The crate's host tests cover the heap's bookkeeping against a model, StartInfo in
-both directions, and messages. The `runtime` lines of `init.txt` are the evidence
-artifact.
+both directions, and messages. The `runtime` lines of `init.txt`, and
+`runtime.txt`, are the evidence artifact.
 
 ## `init` and its services (KOS-310)
 
@@ -252,8 +253,12 @@ restart budget, and the log lines.
 acceptance test. `crash` overflows its stack on every run. `witness` sees it come
 three times, once and two restarts, and not again in the half second after; between
 all that `echo`, which is never started again, has to answer each call. `init` ends
-with `witness`'s status, 784. With `README.md` for a manifest it starts nothing and
-ends with 227.
+with `witness`'s status, 0. With a file that is no manifest it starts nothing and ends
+with 227.
+
+The script also compares what `init` logged, every event in order, with
+`services/restart.log` and `services/bad-services.log`. In these images nobody else can
+write to the log. `lifecycle.txt` is the evidence artifact.
 
 ## Symbolising a kernel backtrace (KOS-210)
 
