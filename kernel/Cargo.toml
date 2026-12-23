@@ -15,6 +15,7 @@ qemu-test = []
 
 [dependencies]
 fzkml-acpi = { path = "../crates/fzkml-acpi" }
+fzkml-allocator = { path = "../crates/fzkml-allocator" }
 fzkml-boot-info = { path = "../crates/fzkml-boot-info" }
 fzkml-memory = { path = "../crates/fzkml-memory" }
 fzkml-paging = { path = "../crates/fzkml-paging" }

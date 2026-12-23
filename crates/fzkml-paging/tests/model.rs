@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use fzkml_paging::{
-    AddressSpace, Cache, Error, Flags, Mapping, PageSize, TableMemory, bits, slot_base,
+    AddressSpace, Cache, Error, Flags, Flush, Mapping, PageSize, TableMemory, bits, slot_base,
 };
 
 /// Tables as boxed arrays, at made-up physical addresses, with an optional
@@ -361,4 +361,70 @@ fn random_operations_match_the_model() {
     let mut seen = 0;
     space.for_each_leaf(&mem, &mut |m| seen += m.size.bytes() / K);
     assert_eq!(seen, model.len() as u64);
+}
+
+/// Whatever is mapped, unmapping and detaching every page leaves the PML4
+/// and the slot's PDPT, and no table is detached while it is in use.
+#[test]
+fn detaching_empty_tables_leaves_only_the_pdpt() {
+    let mut mem = HostMemory::new();
+    let space = AddressSpace::new(&mut mem).unwrap();
+    let pdpt = space.ensure_slot(&mut mem, 448).unwrap();
+    let base = slot_base(448);
+    // Two pages of one table, one in the next, and one under another PD.
+    let pages = [0, 0x1000, 1 << 21, 1 << 30].map(|o| base + o);
+    for (i, v) in pages.into_iter().enumerate() {
+        space
+            .map(
+                &mut mem,
+                v,
+                i as u64 * 0x1000,
+                PageSize::Size4K,
+                Flags::READ,
+            )
+            .unwrap();
+    }
+    assert_eq!(mem.tables.len(), 2 + 2 + 3);
+    for (i, want) in [0, 1, 2, 2].into_iter().enumerate() {
+        let _ = space.unmap(&mut mem, pages[i], PageSize::Size4K).unwrap();
+        let d = space.detach_empty(&mut mem, pages[i]);
+        assert_eq!(d.flush, Flush(pages[i]));
+        let gone: Vec<u64> = d.tables.into_iter().flatten().collect();
+        assert_eq!(gone.len(), want, "page {i}");
+        for t in gone {
+            mem.tables.remove(&t).unwrap();
+        }
+        for v in &pages[i + 1..] {
+            assert!(space.translate(&mem, *v).is_some());
+        }
+    }
+    assert_eq!(mem.tables.len(), 2);
+    assert!(mem.tables.contains_key(&pdpt));
+    // Nothing left to detach, and a hole or a bad address is harmless.
+    for v in [pages[0], slot_base(456), 1 << 47] {
+        assert_eq!(space.detach_empty(&mut mem, v).tables, [None; 2]);
+    }
+    // A large page is not a table.
+    space
+        .map(&mut mem, base, 0, PageSize::Size1G, Flags::READ)
+        .unwrap();
+    assert_eq!(space.detach_empty(&mut mem, base).tables, [None; 2]);
+}
+
+/// A map that runs out of memory for the page table has made the page
+/// directory already; detaching takes it back.
+#[test]
+fn detaching_undoes_a_map_that_ran_out() {
+    let mut mem = HostMemory::new();
+    let space = AddressSpace::new(&mut mem).unwrap();
+    space.ensure_slot(&mut mem, 448).unwrap();
+    mem.limit = Some(3);
+    let v = slot_base(448);
+    assert_eq!(
+        space.map(&mut mem, v, 0, PageSize::Size4K, Flags::READ),
+        Err(Error::OutOfMemory)
+    );
+    assert_eq!(mem.tables.len(), 3);
+    let d = space.detach_empty(&mut mem, v);
+    assert!(d.tables[0].is_none() && d.tables[1].is_some());
 }
