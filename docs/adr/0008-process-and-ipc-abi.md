@@ -663,7 +663,8 @@ validates it on entry.
 | `0x38` | 4 | `args_off` | `u32` | Offset of the argument bytes |
 | `0x3C` | 4 | `args_len` | `u32` | Their length, ≤ 4096 |
 
-**Capability entry (32 bytes)**, one for every non-empty slot at start:
+**Capability entry (32 bytes)**, one for every non-empty slot at start, in
+ascending order of the slots:
 
 | Offset | Size | Field | Type | Meaning |
 |---|---|---|---|---|
