@@ -85,17 +85,18 @@ stage2=target/x86_64-unknown-none/debug/fzkml-bios-stage2
 kernel_sha256="$(sha256sum "$disk_dir/kernel-qemu-test.elf" | cut -d' ' -f1)"
 # An ELF that fzkml-elf rejects (code 18, W^X); mkimage only checks the magic.
 bad_elf=crates/fzkml-elf/tests/corpus/bad-18-rwx.elf
-# image name | kernel | command line
+# image name | kernel | command line | initramfs (or empty)
 images=(
-  "loader-banner|$disk_dir/kernel-qemu-test.elf|fzkml.test=banner"
-  "loader-framebuffer|$disk_dir/kernel-qemu-test.elf|fzkml.test=framebuffer"
-  "loader-invalid-elf|$bad_elf|"
+  "loader-banner|$disk_dir/kernel-qemu-test.elf|fzkml.test=banner|$disk_dir/initrd.img"
+  "loader-framebuffer|$disk_dir/kernel-qemu-test.elf|fzkml.test=framebuffer|$disk_dir/initrd.img"
+  "loader-invalid-elf|$bad_elf||$disk_dir/initrd.img"
+  "loader-no-initramfs|$disk_dir/kernel-qemu-test.elf|fzkml.test=banner|"
 )
 for i in "${images[@]}"; do
-  IFS='|' read -r image kernel cmdline <<<"$i"
+  IFS='|' read -r image kernel cmdline initrd <<<"$i"
   printf '%s\n' "$cmdline" > "$disk_dir/$image-cmdline.txt"
   target/debug/fzkml-mkimage --loader-efi "$loader" --kernel "$kernel" \
-    --initrd "$disk_dir/initrd.img" --cmdline "$disk_dir/$image-cmdline.txt" \
+    ${initrd:+--initrd "$initrd"} --cmdline "$disk_dir/$image-cmdline.txt" \
     --bios-stage1 "$stage1" --bios-stage2 "$stage2" \
     --out "$disk_dir/$image.img" --manifest "$out/inputs/$image-manifest.json"
 done
@@ -139,10 +140,14 @@ cases=(
   "ovmf-uefi-loader-invalid-elf|fail|FZKML-LOADER-ERROR invalid-elf|$(ld loader-invalid-elf "$bad_elf")"
   # The firmware's own ESP holds only the loader: no \FZKML\KERNEL.ELF.
   "ovmf-uefi-loader-missing-kernel|fail|FZKML-LOADER-ERROR missing-kernel|--payload kernel --firmware ovmf --efi-app $loader"
+  # No INITRD.IMG is not a loader error (KOS-104): the loader must enter the
+  # kernel with FLAG_INITRAMFS clear, and the kernel reports it.
+  "ovmf-uefi-loader-no-initramfs|fail|FZKML-KERNEL-ERROR no-initramfs|$(ld loader-no-initramfs)"
   "seabios-bios-loader-banner|pass|kernel-sha256 $kernel_sha256|$(bd loader-banner)"
   "seabios-bios-loader-invalid-elf|fail|FZKML-LOADER-ERROR invalid-elf|$(bd loader-invalid-elf "$bad_elf")"
   "seabios-bios-loader-stale-boot-map|fail|FZKML-LOADER-ERROR stale-boot-map|$(bd loader-stale)"
   "seabios-bios-loader-missing-kernel|fail|FZKML-LOADER-ERROR missing-kernel|$(bd loader-no-kernel)"
+  "seabios-bios-loader-no-initramfs|fail|FZKML-KERNEL-ERROR no-initramfs|$(bd loader-no-initramfs)"
   "seabios-boot-sector-pass|pass|fzkml-test: boot-sector-serial pass|--payload test-stub --firmware seabios --disk $out/inputs/bios-pass.img"
   "seabios-boot-sector-fail|fail||--payload test-stub --firmware seabios --disk $out/inputs/bios-fail.img"
   "seabios-boot-sector-timeout|timeout||--payload test-stub --firmware seabios --disk $out/inputs/bios-hang.img --timeout-secs 10"

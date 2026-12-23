@@ -12,7 +12,9 @@
 #    identical.
 # 3. Cut the kernel's bytes out of the image at the LBA and length the
 #    manifest gives, and out again at the LBA and length the boot map gives,
-#    using dd. Both must hash to the standalone kernel ELF's SHA-256.
+#    using dd. Both must hash to the standalone kernel ELF's SHA-256. The
+#    initramfs is cut out and checked the same way, and the manifest's
+#    SHA-256 of every input must be that input's.
 # 4. Check the BIOS stages in the image: stage 1 in the MBR code area with
 #    the stage-2 LBA patched in, stage 2 at that LBA.
 #
@@ -40,6 +42,9 @@ loader=target/x86_64-unknown-uefi/release/fzkml-boot-uefi.efi
 stage1=target/x86_64-unknown-none/release/fzkml-bios-stage1
 stage2=target/x86_64-unknown-none/release/fzkml-bios-stage2
 printf 'console=ttyS0' > "$work/cmdline.txt"
+# Until the initramfs format exists (KOS-308) any bytes do; two sectors and
+# a bit, so that a wrong length or a missed last sector changes the hash.
+python3 -I -c 'import sys; sys.stdout.buffer.write(bytes(i * 7 % 251 for i in range(1100)))' > "$work/initrd.img"
 
 for side in a b; do
   step "image $side"
@@ -47,10 +52,11 @@ for side in a b; do
   cp "$kernel" "$work/$side/kernel.elf"
   cp "$loader" "$work/$side/loader.efi"
   cp "$work/cmdline.txt" "$work/$side/cmdline.txt"
+  cp "$work/initrd.img" "$work/$side/initrd.img"
   cp "$stage1" "$work/$side/stage1.bin"
   cp "$stage2" "$work/$side/stage2.bin"
   (cd "$work/$side" && "$mkimage" --loader-efi loader.efi --kernel kernel.elf \
-      --cmdline cmdline.txt --bios-stage1 stage1.bin --bios-stage2 stage2.bin \
+      --initrd initrd.img --cmdline cmdline.txt --bios-stage1 stage1.bin --bios-stage2 stage2.bin \
       --out disk.img --manifest manifest.json)
   cp "$work/$side/manifest.json" "$out/manifest-$side.json"
 done
@@ -100,6 +106,32 @@ PY
   truncate -s "$map_bytes" "$work/kernel-from-map"
   check "kernel at boot-map LBA $map_lba hashes to the standalone ELF" "$(sha "$work/kernel-from-map")" "$kernel_sha"
   check "boot-map kernel SHA-256" "$map_sha" "$kernel_sha"
+
+  # The initramfs, from the manifest's file entry and boot-map record 1.
+  initrd_sha="$(sha "$work/initrd.img")"
+  while read -r from lba bytes recorded; do
+    dd if="$work/a/disk.img" of="$work/initrd-from-image" bs=512 skip="$lba" count=$(((bytes + 511) / 512)) status=none
+    truncate -s "$bytes" "$work/initrd-from-image"
+    check "initramfs at $from LBA $lba hashes to the input" "$(sha "$work/initrd-from-image")" "$initrd_sha"
+    check "$from initramfs SHA-256" "$recorded" "$initrd_sha"
+  done < <(python3 -I - "$out/manifest-a.json" "$work/a/disk.img" <<'PY'
+import json, struct, sys
+f = next(f for f in json.load(open(sys.argv[1]))["files"] if f["path"] == "\\FZKML\\INITRD.IMG")
+print("manifest", f["first_lba"], f["bytes"], f["sha256"])
+with open(sys.argv[2], "rb") as d:
+    d.seek(2048 * 512)
+    m = d.read(512)
+lba, n = struct.unpack_from("<QQ", m, 64)
+print("boot-map", lba, n, m[80:112].hex())
+PY
+)
+
+  # The manifest's digest of each input.
+  for i in "kernel $kernel" "loader_efi $loader" "bios_stage1 $stage1" "bios_stage2 $stage2" \
+      "initrd $work/initrd.img" "cmdline $work/cmdline.txt"; do
+    read -r key path <<<"$i"
+    check "manifest $key SHA-256" "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["inputs"][sys.argv[2]]["sha256"])' "$out/manifest-a.json" "$key")" "$(sha "$path")"
+  done
 
   # BIOS stages: stage 1 with bytes 8..16 (the stage-2 LBA) masked, and
   # stage 2 at that LBA for the boot map's sector count.
