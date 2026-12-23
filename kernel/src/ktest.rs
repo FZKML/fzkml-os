@@ -482,6 +482,12 @@ pub(crate) static TESTS: &[Test] = &[
         run: shm_shared_and_revoked,
     },
     Test {
+        name: "shm.service-owns-the-buffer",
+        expect: Expect::Pass,
+        suite: true,
+        run: shm_service_owns_the_buffer,
+    },
+    Test {
         name: "shm.calls-from-ring3",
         expect: Expect::Pass,
         suite: true,
@@ -3863,6 +3869,116 @@ fn reader_flag(p: &Peer) -> Result<frames::SharedPage, &'static str> {
     )?;
     // SAFETY: a frame of the process, which `p` keeps.
     Ok(unsafe { frames::SharedPage::new(p.data) })
+}
+
+/// A region of `owner`'s own, in its slot 4, mapped by it, and a copy of it in
+/// slot 4 of another process. Returns its frame. `slot` and `to` are the
+/// kernel's slots with the two processes.
+fn shm_lend(slot: u32, owner: &Peer, to: u32) -> Result<u64, &'static str> {
+    use fzkml_abi::Syscall;
+    caps::with(|c| {
+        c.grant(slot, (owner.id, 3), Right::Create.bit())?;
+        c.grant(to, (owner.id, 5), Right::Control.bit())
+    })
+    .map_err(|_| "process not granted")?;
+    let call = |call, a: [u64; 6]| {
+        caps::call_as(owner.id, call, &a).map_err(|e| {
+            kprintln!("ktest: {call:?}: {e:?}");
+            "refused"
+        })
+    };
+    call(Syscall::ObjCreate, [3, 6, 4, 1, 0, 0])?;
+    let access = u64::from(R | W);
+    call(Syscall::AsMap, [2, 4, USER_SHARED, 0, 1, access])?;
+    call(Syscall::CapCopy, [4, 5, 4, access, 0, 0])?;
+    let m = owner.process.space().translate(USER_SHARED);
+    Ok(m.ok_or("not mapped")?.phys)
+}
+
+/// How ADR 0008 has a service take a large message: the service owns the
+/// buffer, and takes it back from the client before it reads. Then what the
+/// rule is for: with a buffer of the client's, the client's end is a fault in
+/// the service.
+fn shm_service_owns_the_buffer(info: &BootInfo<'_>) -> Result<(), &'static str> {
+    use fzkml_abi::Syscall;
+    const SERVICE: u32 = TEST_SLOT;
+    const CLIENT: u32 = TEST_SLOT + 2;
+    let result = scheduled(|| {
+        let failed = |_| "refused";
+        // `shm_peer` wants a region to grant; nothing here uses it.
+        caps::create_kernel_region(TEST_SLOT + 4, 1).map_err(failed)?;
+        let map = |p: &Peer| {
+            let a = [2, 4, USER_SHARED, 0, 1, u64::from(R | W)];
+            caps::call_as(p.id, Syscall::AsMap, &a).map_err(|_| "not mapped")
+        };
+
+        let (service, client) = (shm_peer(SERVICE, R)?, shm_peer(CLIENT, R)?);
+        let used = |p: &Peer| caps::with(|c| c.quota(p.id)).map(|(_, used)| used);
+        let before = (used(&service), used(&client));
+        let frame = shm_lend(SERVICE, &service, CLIENT)?;
+        let lent = (used(&service), used(&client));
+        map(&client)?;
+        kprintln!(
+            "fzkml-shm: quota used by service and client: {before:?}, lent {lent:?}, mapped {:?}",
+            used(&client)
+        );
+        // The client pays only for its own page tables, once it maps it.
+        check(
+            lent.1 == before.1 && lent.0 >= before.0.map(|b| b + PAGE_SIZE),
+            "the service does not pay for its buffer",
+        )?;
+        // The client writes for ever; the service must get a stable view.
+        let writer = start_program(&client.process, 31)?;
+        sched::sleep_ns(50 * MS);
+        check(read_frame(info, frame, 0) > 0, "the client did not write")?;
+        caps::call_as(service.id, Syscall::CapRevoke, &[4, 0, 0, 0, 0, 0]).map_err(failed)?;
+        let taken = read_frame(info, frame, 0);
+        let end = client.faulted()?;
+        kprintln!("fzkml-shm: service's buffer: taken back at {taken}, then the client: {end:x?}");
+        check(end == [14, 6, USER_SHARED], "wrong fault for the client")?;
+        check(
+            map(&client).is_err() && !client.maps(USER_SHARED),
+            "the client can map it again",
+        )?;
+        // The service reads what it took, also when the client is gone.
+        let reader = start_program(&service.process, 32)?;
+        client.process.kill();
+        sched::sleep_ns(50 * MS);
+        check(
+            service.process.state() == fzkml_abi::ProcessState::Running,
+            "the client's end reached the service",
+        )?;
+        check(
+            read_frame(info, service.data, 0) == taken && read_frame(info, frame, 0) == taken,
+            "changed after it was taken back",
+        )?;
+        service.process.kill();
+        for t in [writer, reader] {
+            sched::join(t).map_err(|_| "join refused")?;
+        }
+        clear_test_slots();
+
+        // The other way round, which the ADR forbids to services.
+        caps::create_kernel_region(TEST_SLOT + 4, 1).map_err(failed)?;
+        let (service, client) = (shm_peer(SERVICE, R)?, shm_peer(CLIENT, R)?);
+        shm_lend(CLIENT, &client, SERVICE)?;
+        map(&service)?;
+        let reader = start_program(&service.process, 32)?;
+        sched::sleep_ns(20 * MS);
+        check(
+            service.process.state() == fzkml_abi::ProcessState::Running,
+            "the service ended early",
+        )?;
+        client.process.kill();
+        let end = service.faulted()?;
+        kprintln!("fzkml-shm: client's buffer: the client ends, then the service: {end:x?}");
+        check(end == [14, 4, USER_SHARED], "wrong fault for the service")?;
+        service.process.kill();
+        sched::join(reader).map_err(|_| "join refused")?;
+        Ok(())
+    });
+    clear_test_slots();
+    result
 }
 
 /// `obj_create`, `as_map` and `as_unmap` from ring 3, with what each refuses.
