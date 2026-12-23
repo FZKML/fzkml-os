@@ -1,7 +1,8 @@
 # ADR 0004: UEFI and BIOS boot strategy
 
-Status: proposed (KOS-007, [#8](https://github.com/FZKML/fzkml-os/issues/8)).
-Decision owner: maintainer. Approval: pending.
+Status: accepted (KOS-007, [#8](https://github.com/FZKML/fzkml-os/issues/8)).
+Decision owner: maintainer. Approval: given by the maintainer merging the pull
+request that set this line.
 
 Review: maintainer approval. No independent reviewer has been appointed
 ([ADR 0001](0001-scope-and-independence.md), U1).

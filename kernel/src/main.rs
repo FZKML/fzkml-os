@@ -11,16 +11,16 @@
 //! kernel ends the run through `isa-debug-exit`, and the command line
 //! selects a test:
 //!
-//! - `fzkml.test=banner`: print the memory map (`memmap:` lines, for
-//!   comparing the boot paths), then `fzkml-test: kernel-banner pass`, and
-//!   exit 0x10;
+//! - `fzkml.test=banner`: print `fzkml-test: kernel-banner pass` and exit
+//!   0x10;
 //! - `fzkml.test=framebuffer`: require the framebuffer console, announce
 //!   `fzkml-fb: banner on screen`, wait 3 s for the harness's screenshot,
 //!   then print `fzkml-test: kernel-framebuffer pass` and exit 0x10;
 //! - `fzkml.test=panic`: panic on purpose, which prints `fzkml-panic: ...`
 //!   and exits 0x11;
 //! - `fzkml.test=ktest` and `fzkml.ktest=<name>`: the in-kernel tests
-//!   (KOS-202, see `ktest`).
+//!   (KOS-202, see `ktest`). `boot-info.dump` prints the BootInfo the two
+//!   boot paths are compared by (KOS-110).
 
 #![no_std]
 #![no_main]
@@ -199,16 +199,6 @@ extern "sysv64" fn kernel_main(boot_info: u64) -> ! {
         arch::exit_qemu(EXIT_PASS);
     }
     if cfg!(feature = "qemu-test") && cmdline.split(' ').any(|w| w == "fzkml.test=banner") {
-        // The BootInfo dump the two boot paths are compared by (KOS-106):
-        // the memory map as the kernel validated it.
-        for e in info.memory_map() {
-            let start = e.phys_start.get();
-            let end = start + e.length.get();
-            match e.memory_kind() {
-                Some(kind) => kprintln!("memmap: {start:#014x}-{end:#014x} {kind:?}"),
-                None => kprintln!("memmap: {start:#014x}-{end:#014x} kind {}", e.kind.get()),
-            }
-        }
         kprintln!("fzkml-test: kernel-banner pass");
         arch::exit_qemu(EXIT_PASS);
     }
