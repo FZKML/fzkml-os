@@ -2224,6 +2224,18 @@ mod user_programs {
         "    call rax",
         "    mov [rdi], rax",
         "    ud2",
+        ".org fzkml_user_start + 34 * 128", // 34: read the shared page, unmap it, read it again
+        "    mov rbx, rdi",
+        "    mov rax, [0x800000]",
+        "    mov edi, 2",
+        "    mov esi, 0x800000",
+        "    mov edx, 1",
+        "    mov eax, 33",
+        "    syscall",
+        "    inc rax",
+        "    mov [rbx], rax",
+        "    mov rax, [0x800000]",
+        "    ud2",
         "fzkml_user_end:",
         ".popsection",
     );
@@ -3923,7 +3935,33 @@ fn shm_partial_unmap(info: &BootInfo<'_>) -> Result<(), &'static str> {
             "wrong charge at the end",
         )?;
 
-        // Pages that are not a region's belong to the address space.
+        // Through a window, page 0 is the first in the window.
+        let window = fzkml_cap::Refine::Window(5, 2);
+        caps::with(|c| c.copy(KERNEL, region, 0, TEST_SLOT + 5, R, window)).map_err(failed)?;
+        caps::with(|c| c.grant(TEST_SLOT + 5, (p.id, 8), R)).map_err(failed)?;
+        let a = [2, 8, A + PAGE_SIZE, 1, 1, u64::from(R)];
+        caps::call_as(p.id, fzkml_abi::Syscall::AsMap, &a).map_err(failed)?;
+        let m = p.process.space().translate(A + PAGE_SIZE);
+        check(
+            m.zip(frames[6]).is_some_and(|(a, b)| a.phys == b.phys),
+            "the wrong frame through a window",
+        )?;
+
+        // A thread that unmaps what it has just used cannot use it any more.
+        let t = start_program(&p.process, 34)?;
+        let r = p.faulted()?;
+        sched::join(t).map_err(|_| "join refused")?;
+        check(read_frame(info, p.data, 0) == 1, "as_unmap failed")?;
+        check(r == [14, 4, A], "used after it was unmapped")?;
+
+        // Pages that are not a region's belong to the address space, and are
+        // no IPC buffer.
+        let own = q.process.space();
+        check(own.can_write(USER_DATA, 4096), "no data page")?;
+        check(
+            own.shared_page(USER_DATA).is_none(),
+            "an IPC buffer of its own",
+        )?;
         let t = start_program(&q.process, 33)?;
         q.faulted()?;
         sched::join(t).map_err(|_| "join refused")?;

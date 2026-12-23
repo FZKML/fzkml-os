@@ -212,7 +212,7 @@ In the kernel:
 |---|---|
 | `shm.shared-and-revoked` | A writer and two readers share a page; a reader's write faults, alone; after a revocation the others fault too, and nothing more is written |
 | `shm.calls-from-ring3` | 32 calls: creating, mapping and unmapping, with what each refuses |
-| `shm.partial-unmap` | A hole in a mapping, its charges, and that the rest goes with the capability after that was moved |
+| `shm.partial-unmap` | A hole in a mapping, its charges, and that the rest goes with the capability after that was moved; a window; a thread that unmaps what it uses |
 | `shm.memory-comes-back` | Regions of 1 to 1,500 pages, destroyed while mapped, leave no frame behind and nothing in the frames |
 | `shm.ipc-buffer-revoked` | A thread whose IPC buffer is unmapped while it waits gets `InvalidAddress`, and its partner goes on waiting |
 

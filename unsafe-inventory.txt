@@ -150,7 +150,7 @@ fzkml-kernel	kernel/src/ktest.rs	shm_memory_comes_back	unsafe-block	13277ec81240
 fzkml-kernel	kernel/src/ktest.rs	shm_memory_comes_back	unsafe-block	136ce2e3c4fb
 fzkml-kernel	kernel/src/ktest.rs	stamp_block	unsafe-block	8615ede85b2c
 fzkml-kernel	kernel/src/ktest.rs	user_code	unsafe-block	364896eb65df
-fzkml-kernel	kernel/src/ktest.rs	user_programs	global_asm	b406dffb98e4
+fzkml-kernel	kernel/src/ktest.rs	user_programs	global_asm	2384f9627748
 fzkml-kernel	kernel/src/ktest.rs	vm_exec_data_faults	unsafe-block	3f4ee0b6692a
 fzkml-kernel	kernel/src/ktest.rs	vm_guard_page_faults	unsafe-block	131572c2106d
 fzkml-kernel	kernel/src/ktest.rs	vm_map_unmap_round_trip	unsafe-block	e774bae3880a
