@@ -1,0 +1,56 @@
+[2J[01;01H[=3h[2J[01;01H[2J[01;01H[=3h[2J[01;01HBdsDxe: loading Boot0001 "UEFI QEMU HARDDISK QM00001 " from PciRoot(0x0)/Pci(0x1F,0x2)/Sata(0x0,0xFFFF,0x0)
+BdsDxe: starting Boot0001 "UEFI QEMU HARDDISK QM00001 " from PciRoot(0x0)/Pci(0x1F,0x2)/Sata(0x0,0xFFFF,0x0)
+
+fzkml-boot-uefi 0.0.0
+kernel-sha256 8c2e920ec53708047a8a7b6fb4e3ac6fa1b6095f5968154fe886735f3d0c86d1
+loader: kernel 0xdc88000+0x70000 entry 0xffffffff80000000, 38 map entries; entering kernel
+
+FZKML kernel 0.0.0 (source b495643719a3)
+framebuffer: none; serial only
+bootinfo: v1 from uefi, 1328 bytes
+loader: fzkml-boot-uefi 0.0.0
+firmware: Ubuntu distribution of EDK II rev 0x10000
+memory: 38 map entries, 205888 KiB usable
+kernel: phys 0xdc88000 virt 0xffffffff80000000 size 0x70000
+cpu: nx on wp on smep off smap off umip off
+fzkml-diag: build-id c8eb9b0edd9c5650a5069560c4011dd4bd148aab source b495643719a3
+cmdline: "fzkml.ktest=diag.nested-fault-backtrace"
+frames: span 0x0-0x10000000, bitmap 28 KiB at 0xfe70000, 9 regions, 0 KiB above 64 TiB ignored
+frames total=51305 (200 MiB) free=51305 (200 MiB) largest=4096 KiB
+initramfs: phys 0xe75a000 size 0x15
+vm: kernel tables at 0xe75b000: 143 table pages, physmap 251 MiB, 0 x 1 GiB + 122 x 2 MiB + 2123 x 4 KiB pages; pat wb/wc/uc
+vm: running on guarded stack 0xffffe40000070000-0xffffe40000080000; ist stacks guarded
+acpi: rsdp revision 2 at 0xf77e014, xsdt at 0xf77d0e8 with 5 tables
+acpi: madt at 0xf778000: 1 processors, local apic 0xfee00000, 8259 pair present
+acpi: io-apic 0 at 0xfec00000, gsi base 0
+acpi: irq 0 -> gsi 2 ActiveHigh Edge
+acpi: irq 5 -> gsi 5 ActiveHigh Level
+acpi: irq 9 -> gsi 9 ActiveHigh Level
+acpi: irq 10 -> gsi 10 ActiveHigh Level
+acpi: irq 11 -> gsi 11 ActiveHigh Level
+acpi: hpet 0 at 0xfed00000
+apic: xapic id 0 version 0x14; 1 io-apic(s), 24 pins masked; 8259s masked
+clock: source hpet, calibrated against hpet over 50 ms
+clock: hpet 100000000 Hz, tsc 2317803002 Hz (invariant no), lapic timer 63036796 Hz at divide 16
+devmap: 3 pages mapped
+ktest: run diag.nested-fault-backtrace alone, expecting Fault(14)
+fzkml-exception: vector 14 (page fault) error 0x3
+  rip 0xffffffff80023e8b cs 0x8 rflags 0x82 rsp 0xffffe4000007f4f0 ss 0x10
+  cr2 0xffffffff8004fb70 (faulting address)
+  rax 0x0000000000000001 rbx 0x0000000000000000 rcx 0x0000000000000007 rdx 0x3333333333333333
+  rsi 0x0000000000000008 rdi 0x0000000000000003 rbp 0xffffe4000007f520 r8  0x0000000000000000
+  r9  0x0000000000000002 r10 0xffffe4000007f550 r11 0x0000000000000000 r12 0x0000000000000000
+  r13 0x000000000e98c000 r14 0x0000000000000000 r15 0x000000000feaf9e0
+fzkml-diag: build-id c8eb9b0edd9c5650a5069560c4011dd4bd148aab source b495643719a3
+fzkml-diag: thread boot
+fzkml-backtrace: #0 0xffffffff80023e8b
+fzkml-backtrace: #1 0xffffffff80024b10
+fzkml-backtrace: #2 0xffffffff80023ed0
+fzkml-backtrace: #3 0xffffffff80026b26
+fzkml-backtrace: #4 0xffffffff80027b91
+fzkml-backtrace: #5 0xffffffff80024c1a
+fzkml-backtrace: #6 0xffffffff8001b6ef
+fzkml-backtrace: #7 0xffffffff80004fca
+fzkml-diag: backtrace ends (end of chain), 8 frames
+ktest: diag.nested-fault-backtrace raised vector 14 as expected
+fzkml-test: ktest.diag.nested-fault-backtrace pass

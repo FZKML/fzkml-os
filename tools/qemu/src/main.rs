@@ -6,6 +6,7 @@
 //!                --out DIR [--payload test-stub|kernel] [--expect OUTCOME]
 //!                [--artifact ROLE=PATH]... [--artifact-version ROLE=VERSION]...
 //!                [--timeout-secs N] [--memory-mib N] [--cpus N] [--accel tcg|kvm]
+//!                [--cpu MODEL]
 //!                [--pins FILE] [--allow-unpinned] [--qemu PROGRAM]
 //!                [--display none|std-vga] [--screenshot-on SERIAL-LINE]
 //! fzkml-qemu validate RECORD...
@@ -16,6 +17,9 @@
 //!
 //! `run` exits 0 when the observed outcome equals `--expect` (default
 //! `pass`), 1 when it does not, and 2 on usage or I/O errors.
+//!
+//! `--cpu MODEL` is passed to QEMU's `-cpu` (default: the machine's default
+//! model). The record shows it in `command`.
 //!
 //! `--display std-vga` adds a standard VGA device (default: no display
 //! device). `--screenshot-on LINE` takes one screenshot through QMP as soon
@@ -296,6 +300,7 @@ fn cmd_run(args: &[String]) -> Result<u8> {
         "timeout-secs",
         "memory-mib",
         "cpus",
+        "cpu",
         "accel",
         "pins",
         "allow-unpinned",
@@ -381,6 +386,9 @@ fn cmd_run(args: &[String]) -> Result<u8> {
         "-device".into(),
         DEBUG_EXIT_DEVICE.into(),
     ];
+    if let Some(cpu) = f.one("cpu")? {
+        qemu_args.extend(["-cpu".into(), cpu.into()]);
+    }
     let mut devices = vec![
         DEBUG_EXIT_DEVICE.to_string(),
         "isa-debugcon,iobase=0x402".into(),

@@ -1,0 +1,79 @@
+[2J[01;01H[=3h[2J[01;01H[2J[01;01H[=3h[2J[01;01HBdsDxe: loading Boot0001 "UEFI QEMU HARDDISK QM00001 " from PciRoot(0x0)/Pci(0x1F,0x2)/Sata(0x0,0xFFFF,0x0)
+BdsDxe: starting Boot0001 "UEFI QEMU HARDDISK QM00001 " from PciRoot(0x0)/Pci(0x1F,0x2)/Sata(0x0,0xFFFF,0x0)
+
+fzkml-boot-uefi 0.0.0
+kernel-sha256 8c2e920ec53708047a8a7b6fb4e3ac6fa1b6095f5968154fe886735f3d0c86d1
+loader: kernel 0xdc88000+0x70000 entry 0xffffffff80000000, 38 map entries; entering kernel
+
+FZKML kernel 0.0.0 (source b495643719a3)
+framebuffer: none; serial only
+bootinfo: v1 from uefi, 1304 bytes
+loader: fzkml-boot-uefi 0.0.0
+firmware: Ubuntu distribution of EDK II rev 0x10000
+memory: 38 map entries, 205888 KiB usable
+kernel: phys 0xdc88000 virt 0xffffffff80000000 size 0x70000
+cpu: nx on wp on smep off smap off umip off
+fzkml-diag: build-id c8eb9b0edd9c5650a5069560c4011dd4bd148aab source b495643719a3
+cmdline: "fzkml.test=ktest"
+frames: span 0x0-0x10000000, bitmap 28 KiB at 0xfe70000, 9 regions, 0 KiB above 64 TiB ignored
+frames total=51305 (200 MiB) free=51305 (200 MiB) largest=4096 KiB
+initramfs: phys 0xe75a000 size 0x15
+vm: kernel tables at 0xe75b000: 143 table pages, physmap 251 MiB, 0 x 1 GiB + 122 x 2 MiB + 2123 x 4 KiB pages; pat wb/wc/uc
+vm: running on guarded stack 0xffffe40000070000-0xffffe40000080000; ist stacks guarded
+acpi: rsdp revision 2 at 0xf77e014, xsdt at 0xf77d0e8 with 5 tables
+acpi: madt at 0xf778000: 1 processors, local apic 0xfee00000, 8259 pair present
+acpi: io-apic 0 at 0xfec00000, gsi base 0
+acpi: irq 0 -> gsi 2 ActiveHigh Edge
+acpi: irq 5 -> gsi 5 ActiveHigh Level
+acpi: irq 9 -> gsi 9 ActiveHigh Level
+acpi: irq 10 -> gsi 10 ActiveHigh Level
+acpi: irq 11 -> gsi 11 ActiveHigh Level
+acpi: hpet 0 at 0xfed00000
+apic: xapic id 0 version 0x14; 1 io-apic(s), 24 pins masked; 8259s masked
+clock: source hpet, calibrated against hpet over 50 ms
+clock: hpet 100000000 Hz, tsc 2309930499 Hz (invariant no), lapic timer 62835120 Hz at divide 16
+devmap: 3 pages mapped
+ktest: run boot-info.map-sorted
+fzkml-test: ktest.boot-info.map-sorted pass
+ktest: run boot-info.reservations-in-map
+fzkml-test: ktest.boot-info.reservations-in-map pass
+ktest: run boot-info.cmdline-selects-ktest
+fzkml-test: ktest.boot-info.cmdline-selects-ktest pass
+ktest: run arch.pit-wait
+fzkml-test: ktest.arch.pit-wait pass
+ktest: run cpu.breakpoint-returns
+cpu: breakpoint at 0xffffffff80025e36
+fzkml-test: ktest.cpu.breakpoint-returns pass
+ktest: run cpu.protection-features
+ktest: cr4 protection bits: cpuid 0x0, enabled 0x0
+fzkml-test: ktest.cpu.protection-features pass
+ktest: run vm.map-unmap-round-trip
+ktest: round trip at 0xffffe00000070000 via frame 0xfe3b000; free frames 51130 -> 51130
+fzkml-test: ktest.vm.map-unmap-round-trip pass
+ktest: run vm.wx-walk
+ktest: 2276 leaves; 0 writable+executable; 0 executable outside text
+fzkml-test: ktest.vm.wx-walk pass
+ktest: run devmap.reuses-pages
+fzkml-test: ktest.devmap.reuses-pages pass
+ktest: run apic.serial-irq
+ktest: com1 irq 4 -> gsi 4 -> vector 0x34: 1 interrupt(s)
+fzkml-test: ktest.apic.serial-irq pass
+ktest: run clock.calibrated
+ktest: pit says 49999916 ns, clock says 50163340 ns
+fzkml-test: ktest.clock.calibrated pass
+ktest: run clock.monotonic
+ktest: 1000000 reads over 1592728050 ns; 0 backwards, source 0 backwards
+fzkml-test: ktest.clock.monotonic pass
+ktest: run timer.tick-rate
+fzkml-timer: requested 100 Hz (initial count 628351 at 62835120 Hz), 100 ticks in 1005425320 ns, measured 99.46 Hz, tolerance 10 %
+fzkml-test: ktest.timer.tick-rate pass
+ktest: run frames.exhaustion
+ktest: frames before: frames total=51305 (200 MiB) free=51130 (199 MiB) largest=4096 KiB
+ktest: frames exhausted after 51128: frames total=51305 (200 MiB) free=0 (0 MiB) largest=0 KiB
+ktest: frames after: frames total=51305 (200 MiB) free=51130 (199 MiB) largest=4096 KiB
+fzkml-test: ktest.frames.exhaustion pass
+ktest: run frames.below-4g
+fzkml-test: ktest.frames.below-4g pass
+ktest: run frames.bad-free-refused
+fzkml-test: ktest.frames.bad-free-refused pass
+ktest: 16 passed, 0 failed

@@ -1,0 +1,176 @@
+{
+  "artifacts": [
+    {
+      "bytes": 139460608,
+      "path": "target/g1/build/suite.img",
+      "role": "disk-image",
+      "sha256": "c1944d0f408ecd788c935520a8b13c292d2ce9d179968f6d99de37afbf76027c",
+      "version": null
+    },
+    {
+      "bytes": 2689512,
+      "path": "target/g1/build/fzkml-kernel",
+      "role": "kernel",
+      "sha256": "8c2e920ec53708047a8a7b6fb4e3ac6fa1b6095f5968154fe886735f3d0c86d1",
+      "version": null
+    },
+    {
+      "bytes": 230304,
+      "path": "target/g1/build/fzkml-bios-stage2",
+      "role": "loader",
+      "sha256": "01e24b1823c8c0534f070ad2ca0451f36a7c05bc6b17a0ebb4bcc5bd1092ea58",
+      "version": null
+    }
+  ],
+  "command": [
+    "qemu-system-x86_64",
+    "-nodefaults",
+    "-machine",
+    "q35",
+    "-accel",
+    "tcg",
+    "-m",
+    "256M",
+    "-smp",
+    "1",
+    "-display",
+    "none",
+    "-monitor",
+    "none",
+    "-no-reboot",
+    "-serial",
+    "file:/home/user/fzkml-os/target/g1/g1-seabios-suite/serial.log",
+    "-debugcon",
+    "file:/home/user/fzkml-os/target/g1/g1-seabios-suite/firmware.log",
+    "-global",
+    "isa-debugcon.iobase=0x402",
+    "-device",
+    "isa-debug-exit,iobase=0xf4,iosize=0x04",
+    "-drive",
+    "format=raw,if=ide,snapshot=on,file=/home/user/fzkml-os/target/g1/build/suite.img",
+    "-bios",
+    "/usr/share/seabios/bios-256k.bin"
+  ],
+  "created_utc": "2026-12-22T21:01:10Z",
+  "environment": {
+    "harness": "fzkml-qemu",
+    "harness_version": "0.1.0",
+    "host_os": "Ubuntu 24.04.5 LTS",
+    "runner_image": null
+  },
+  "exit": {
+    "debug_exit_value": 16,
+    "duration_ms": 6774,
+    "process_exit_code": 33,
+    "timed_out": false
+  },
+  "expected_outcome": "pass",
+  "firmware": {
+    "files": [
+      {
+        "path": "/usr/share/seabios/bios-256k.bin",
+        "role": "bios",
+        "sha256": "1a9ea4f17bcfb27bda5728e2c21d9fa074cf7947b9b4910bb28213a735c96735"
+      }
+    ],
+    "name": "seabios",
+    "pinned": true,
+    "version": "1.16.3-2"
+  },
+  "machine": {
+    "accel": "tcg",
+    "cpus": 1,
+    "devices": [
+      "isa-debug-exit,iobase=0xf4,iosize=0x04",
+      "isa-debugcon,iobase=0x402",
+      "com1",
+      "ahci:raw-disk"
+    ],
+    "emulator": "qemu",
+    "emulator_version": "QEMU emulator version 8.2.2 (Debian 1:8.2.2+ds-0ubuntu1.20)",
+    "machine_type": "q35",
+    "memory_mib": 256
+  },
+  "name": "g1-seabios-suite",
+  "outcome": "pass",
+  "panic": {
+    "detected": false,
+    "message": null
+  },
+  "payload": "kernel",
+  "record_kind": "emulator",
+  "schema_version": "1.1.0",
+  "serial": {
+    "bytes": 3830,
+    "path": "serial.log",
+    "sha256": "bdbc1d8f3d57b303c3dbe6c7e405d04334491974653e33c6ab3f6878475d7980"
+  },
+  "source_revision": "b495643719a344c6a95322a50e97f67610bf1e5e",
+  "source_tree_clean": true,
+  "tests": [
+    {
+      "name": "ktest.boot-info.map-sorted",
+      "outcome": "pass"
+    },
+    {
+      "name": "ktest.boot-info.reservations-in-map",
+      "outcome": "pass"
+    },
+    {
+      "name": "ktest.boot-info.cmdline-selects-ktest",
+      "outcome": "pass"
+    },
+    {
+      "name": "ktest.arch.pit-wait",
+      "outcome": "pass"
+    },
+    {
+      "name": "ktest.cpu.breakpoint-returns",
+      "outcome": "pass"
+    },
+    {
+      "name": "ktest.cpu.protection-features",
+      "outcome": "pass"
+    },
+    {
+      "name": "ktest.vm.map-unmap-round-trip",
+      "outcome": "pass"
+    },
+    {
+      "name": "ktest.vm.wx-walk",
+      "outcome": "pass"
+    },
+    {
+      "name": "ktest.devmap.reuses-pages",
+      "outcome": "pass"
+    },
+    {
+      "name": "ktest.apic.serial-irq",
+      "outcome": "pass"
+    },
+    {
+      "name": "ktest.clock.calibrated",
+      "outcome": "pass"
+    },
+    {
+      "name": "ktest.clock.monotonic",
+      "outcome": "pass"
+    },
+    {
+      "name": "ktest.timer.tick-rate",
+      "outcome": "pass"
+    },
+    {
+      "name": "ktest.frames.exhaustion",
+      "outcome": "pass"
+    },
+    {
+      "name": "ktest.frames.below-4g",
+      "outcome": "pass"
+    },
+    {
+      "name": "ktest.frames.bad-free-refused",
+      "outcome": "pass"
+    }
+  ]
+}

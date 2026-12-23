@@ -24,8 +24,14 @@ and add a row to `TESTS`:
 
 `tools/ci/os-kernel.sh` (workflow `os-kernel`) runs the host tests, Miri,
 and the suite under OVMF and SeaBIOS from one image with both loaders.
-`selftest.fail` fails on purpose in a boot of its own, which shows that a
-failing test turns the run red and is named in the log.
+`selftest.fail` fails on purpose in a boot of its own and is named in the
+log. The script then boots it once more expecting a pass, and checks that the
+harness exits 1: that is how a failing test turns the workflow red.
+
+QEMU's default CPU has no SMEP, SMAP or UMIP, so the script also runs the
+suite with `-cpu qemu64,+smep,+smap,+umip` on both boot paths
+(`*-ktest-protection`) and requires the boot line to show all three on
+(KOS-204, ADR 0006).
 
 ## Timer and clock tests (KOS-206)
 
