@@ -57,11 +57,6 @@ unsafe extern "sysv64" fn copy(dst: *mut u8, src: *const u8, len: u64) -> u64 {
     )
 }
 
-/// Keeps `copy` in a kernel that does not call it, as one without the tests
-/// does not yet: the page-fault handler refers to its labels all the same.
-#[used]
-static KEEP: unsafe extern "sysv64" fn(*mut u8, *const u8, u64) -> u64 = copy;
-
 // SAFETY: labels in `copy`, above; only their addresses are taken.
 #[allow(unsafe_code)]
 unsafe extern "C" {
@@ -73,7 +68,11 @@ unsafe extern "C" {
 /// instruction that may touch user memory, where to go on. RCX holds how much
 /// was left.
 pub(crate) fn resume_at(rip: u64) -> Option<u64> {
-    (rip == &raw const fzkml_usercopy_access as u64)
+    // The address of `copy` is taken so that a kernel that does not call it, as
+    // one without the tests does not yet, still has it, and with it the labels.
+    // `#[used]` would mark the kernel as a file for GNU/Linux.
+    let start = copy as *const () as u64;
+    (start <= rip && rip == &raw const fzkml_usercopy_access as u64)
         .then_some(&raw const fzkml_usercopy_done as u64)
 }
 
