@@ -43,7 +43,20 @@
 # signing each PR of a stack also covers the stack's combined change. It
 # counts only whole: a PR that keeps part of what you signed needs signing.
 #
-# Usage: unsafe-signoff.sh PR [BASE_BRANCH]
+# Unsafe code that merged before any key was listed has no sign-off. To
+# review it later, run the same command with `main` in place of PR:
+#
+#   unsafe-signoff.sh main            which unsafe sites on main are signed;
+#                                     read-only, needs no key
+#   unsafe-signoff.sh main PATH...    show and sign the unsigned sites of
+#                                     these files or directories
+#
+# It shows and checks the code as above, and signs the tag
+# unsafe-later/DIGEST/LOGIN with a message of its own. The unsafe-review
+# gate reads only unsafe-review/ tags, so a later review never approves any
+# PR: a site that main drops and a PR brings back needs a sign-off again.
+#
+# Usage: unsafe-signoff.sh PR [BASE_BRANCH] | main [PATH...]
 # Needs git 2.38+, OpenSSH 8.2+, Python 3.11+, and Rust through rustup (the
 # toolchain main pins is installed on first use; the audit is built once per
 # version of its source and kept under .git/unsafe-signoff); runs under
@@ -62,11 +75,20 @@ set -euo pipefail
 
 die() { echo "unsafe-signoff: $*" >&2; exit "${code:-1}"; }
 
-[[ $# -ge 1 && $# -le 2 && "$1" =~ ^[0-9]+$ ]] || {
-  echo "usage: unsafe-signoff.sh PR [BASE_BRANCH]" >&2
-  exit 2
-}
-pr="$1"
+plain_re='^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$'
+usage() { echo "usage: unsafe-signoff.sh PR [BASE_BRANCH] | main [PATH...]" >&2; exit 2; }
+# mode: pr, report (what is signed on main) or later (sign sites on main).
+if [[ "${1:-}" == main ]]; then
+  shift
+  mode=report ns=unsafe-later pr="" of="main"
+  for path in "$@"; do
+    [[ "${path%/}" =~ $plain_re ]] || usage
+    mode=later
+  done
+else
+  [[ $# -ge 1 && $# -le 2 && "$1" =~ ^[0-9]+$ ]] || usage
+  mode=pr ns=unsafe-review pr="$1" of="the merge result"
+fi
 
 # merge-tree --write-tree is git 2.38; tomllib is Python 3.11.
 git_version="$(git version | sed -E 's/^git version ([0-9]+)\.([0-9]+).*/\1 \2/')"
@@ -101,6 +123,7 @@ fi
 [[ "$REPO" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] ||
   code=2 die "cannot tell the repository from '$REPO'; set REPO=owner/name"
 
+if [[ "$mode" == pr ]]; then
 gh_base=""
 if $have_gh && out="$(gh api "repos/$REPO/pulls/$pr" --jq .base.ref 2>/dev/null)" &&
   [[ "$out" =~ ^[A-Za-z0-9._/-]+$ ]]; then
@@ -118,8 +141,17 @@ fi
 git fetch --quiet --no-tags origin \
   "+refs/heads/main:refs/unsafe-signoff/main" \
   "+refs/pull/$pr/head:refs/unsafe-signoff/head"
-trusted="$(git rev-parse --verify 'refs/unsafe-signoff/main^{commit}')"
 head="$(git rev-parse --verify 'refs/unsafe-signoff/head^{commit}')"
+else
+  # The sign-off tags as origin has them, apart from any local ones.
+  git for-each-ref --format='delete %(refname)' refs/unsafe-signoff/tags/ | git update-ref --stdin
+  git fetch --quiet --no-tags origin \
+    "+refs/heads/main:refs/unsafe-signoff/main" \
+    "+refs/tags/unsafe-review/*:refs/unsafe-signoff/tags/unsafe-review/*" \
+    "+refs/tags/unsafe-later/*:refs/unsafe-signoff/tags/unsafe-later/*"
+  head="$(git rev-parse --verify 'refs/unsafe-signoff/main^{commit}')"
+fi
+trusted="$(git rev-parse --verify 'refs/unsafe-signoff/main^{commit}')"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -138,7 +170,9 @@ cols="$({ stty size </dev/tty; } 2>/dev/null | awk '{print $2}' || :)"
 [[ "$cols" =~ ^[0-9]{1,4}$ && "$cols" -gt 0 ]] || cols=40
 show() { change sanitize "$((cols - ${1:-0}))"; }
 git show "$trusted:$signers_path" >"$work/allowed_signers" 2>/dev/null || : >"$work/allowed_signers"
-grep -qvE '^[[:space:]]*(#|$)' "$work/allowed_signers" ||
+keys_listed=true
+grep -qvE '^[[:space:]]*(#|$)' "$work/allowed_signers" || keys_listed=false
+$keys_listed || [[ "$mode" == report ]] ||
   die "$signers_path on main lists no key; the gate cannot count a sign-off yet"
 # A key line is exactly LOGIN namespaces="git" KEYTYPE BASE64: options or a
 # comment could make one key read as another.
@@ -149,6 +183,7 @@ while IFS= read -r line; do
     die "$signers_path on main has a line that is not 'LOGIN namespaces=\"git\" KEYTYPE BASE64'"
 done <"$work/allowed_signers"
 
+if [[ "$mode" != report ]]; then
 # Your login: the principal allowed_signers on main gives your signing key.
 signing_key="$(git config user.signingkey || true)"
 [[ -n "$signing_key" ]] || die "set your key first: git config --global user.signingkey ~/.ssh/id_ed25519.pub"
@@ -171,6 +206,7 @@ login="$(k="$key_type $key_b64" awk '
 [[ -n "$login" ]] || die "your signing key is not in $signers_path on main"
 [[ "$login" =~ ^[a-z0-9]([a-z0-9-]{0,38})$ ]] ||
   die "$signers_path on main names your key '$login'; it must be one GitHub login"
+fi
 
 # Git without your global or system configuration for everything that reads
 # the PR, and without any work tree, so no .gitattributes, diff driver or
@@ -180,6 +216,7 @@ pure_git() {
     git --work-tree="$work/empty" "$@"
 }
 
+if [[ "$mode" == pr ]]; then
 mt_code=0
 # What you sign is the PR's change against main, the only branch the
 # check judges, never against BASE_BRANCH: for a stacked PR anyone who can
@@ -194,13 +231,16 @@ elif (( mt_code != 0 )); then
   code=2 die "git merge-tree failed (status $mt_code)"
 fi
 merged="${mt_out%%$'\n'*}"
+else
+  merged="$(git rev-parse --verify "$trusted^{tree}")"
+fi
 
 # The merge result as the gate sees it: no symbolic links or submodules.
 special="$(pure_git ls-tree -r --full-tree "$merged" |
   awk -F'\t' '/^(120000|160000) / { if (n++ < 5) printf "%s ", $2 }' |
   LC_ALL=C tr -cd '[:print:]')"
 [[ -z "$special" ]] ||
-  die "the merge result has a symbolic link or submodule ($special); the check refuses it, so nothing to sign"
+  die "$of has a symbolic link or submodule ($special); the check refuses it, so nothing to sign"
 
 # The inventory digests are what you sign, and you cannot check a digest
 # against code by eye. So the audit from main (never the PR's) checks that
@@ -239,7 +279,7 @@ ex_code=0
 change extract "$merged" "$work/tree" 2>"$work/extract.err" || ex_code=$?
 if (( ex_code != 0 )); then
   show <"$work/extract.err" >&2
-  die "cannot write out the merge result as the check does (status $ex_code); nothing signed"
+  die "cannot write out $of as the check does (status $ex_code); nothing signed"
 fi
 printf '#!/bin/sh\nexec "$@"\n' >"$work/passthrough"
 chmod +x "$work/passthrough"
@@ -255,18 +295,20 @@ audit_out="$(run_audit check 2>&1)" || audit_code=$?
 if (( audit_code != 0 )); then
   tail -30 <<<"$audit_out" | show >&2
   if (( audit_code == 1 )); then
-    die "the unsafe audit from main fails on the merge result: the committed inventory does not match the code, or the policy is violated; nothing signed"
+    die "the unsafe audit from main fails on $of: the committed inventory does not match the code, or the policy is violated; nothing signed"
   fi
-  code=2 die "the unsafe audit from main could not run on the merge result (status $audit_code); nothing signed"
+  code=2 die "the unsafe audit from main could not run on $of (status $audit_code); nothing signed"
 fi
 # Where each site is and which files its digest covers, from the same audit.
 sites_code=0
 run_audit sites >"$work/sites" 2>"$work/sites.err" || sites_code=$?
 if (( sites_code != 0 )); then
   show <"$work/sites.err" >&2
-  code=2 die "the unsafe audit from main cannot list the sites of the merge result (status $sites_code); nothing signed"
+  code=2 die "the unsafe audit from main cannot list the sites of $of (status $sites_code); nothing signed"
 fi
 
+added_title="Added sites in full, from the merge result"
+if [[ "$mode" == pr ]]; then
 ch_code=0
 change "$trusted" "$merged" entries >"$work/entries" 2>"$work/entries.err" || ch_code=$?
 if (( ch_code != 0 )); then
@@ -277,10 +319,100 @@ if [[ ! -s "$work/entries" ]]; then
   echo "Merging PR #$pr into main changes no unsafe site, allow-list entry, key, toolchain, cargo config line or file of the check itself; nothing to sign."
   exit 0
 fi
+else
+added_title="Sites in full, as they are on main"
+# Which sites on main a listed key signed, as SOURCE<TAB>SIGNER<TAB>SITE.
+# SITE is the line the inventory has, a repeated line with its #N. A tag is
+# checked as the unsafe-review gate checks one: an annotated tag of its own
+# name, a message naming this repository and the digest of its entries, and
+# an SSH signature by a key main lists for the login in the name.
+lower() { LC_ALL=C tr '[:upper:]' '[:lower:]'; }
+repo_lc="$(lower <<<"$REPO")"
+: >"$work/signed"
+if $keys_listed; then
+  while IFS= read -r ref; do
+    [[ -n "$ref" ]] || continue
+    name="${ref#refs/unsafe-signoff/tags/}"
+    [[ "$name" =~ ^(unsafe-review|unsafe-later)/([0-9a-f]{64})/([a-z0-9][a-z0-9-]{0,38})$ ]] || continue
+    kind="${BASH_REMATCH[1]}" tag_digest="${BASH_REMATCH[2]}" tag_login="${BASH_REMATCH[3]}"
+    [[ "$(git cat-file -t "$ref")" == tag ]] || continue
+    [[ "$(git cat-file tag "$ref" | sed -n '/^$/q; s/^tag //p')" == "$name" ]] || continue
+    verb=approve
+    [[ "$kind" == unsafe-review ]] || verb=reviewed
+    subject="$(git for-each-ref --format='%(contents:subject)' "$ref" | lower)"
+    [[ "$subject" == "$kind: $verb $repo_lc $tag_digest" ]] || continue
+    [[ "$(git for-each-ref --format='%(contents:signature)' "$ref" | head -1)" == "-----BEGIN SSH SIGNATURE-----" ]] || continue
+    { git for-each-ref --format='%(contents:body)' "$ref" | grep -v '^$' || true; } >"$work/body"
+    [[ -s "$work/body" && "$(change digest-file "$work/body")" == "$tag_digest" ]] || continue
+    # A later review names sites as they were on main at the tagged commit.
+    [[ "$kind" == unsafe-review ]] ||
+      git merge-base --is-ancestor "$ref^{commit}" "$trusted" 2>/dev/null || continue
+    verified="$(git -c gpg.format=ssh -c gpg.ssh.program=ssh-keygen \
+      -c gpg.ssh.allowedSignersFile="$work/allowed_signers" -c gpg.program=false \
+      -c gpg.ssh.revocationFile= verify-tag --raw "$ref" 2>&1)" || continue
+    grep -q "^Good \"git\" signature for $tag_login with " <<<"$verified" || continue
+    k="$kind" l="$tag_login" awk -F'\t' '$1 == "+" && $2 == "unsafe-inventory.txt" {
+      sub(/^[^\t]*\t[^\t]*\t/, ""); print ENVIRON["k"] "\t" ENVIRON["l"] "\t" $0 }' \
+      "$work/body" >>"$work/signed"
+  done < <(git for-each-ref --format='%(refname)' refs/unsafe-signoff/tags/)
+fi
+st_code=0
+change state "$trusted" >"$work/state" 2>"$work/state.err" || st_code=$?
+if (( st_code != 0 )); then
+  show <"$work/state.err" >&2
+  die "cannot read main's inventory (status $st_code); nothing signed"
+fi
+# Every site on main as STATUS<TAB>SITE, STATUS being who signed it and how.
+awk -F'\t' '
+  FILENAME == ARGV[1] { how = ($1 == "unsafe-later") ? "later review" : "PR sign-off"
+    who = $2; sub(/^[^\t]*\t[^\t]*\t/, "")
+    if (!($0 in by)) by[$0] = how " by @" who
+    next }
+  $1 == "unsafe-inventory.txt" { sub(/^[^\t]*\t/, "")
+    print (($0 in by) ? by[$0] : "unsigned") "\t" $0 }' \
+  "$work/signed" "$work/state" >"$work/status"
+n_all="$(wc -l <"$work/status" | tr -d ' ')"
+n_open="$(awk -F'\t' '$1 == "unsigned"' "$work/status" | wc -l | tr -d ' ')"
+if [[ "$mode" == report ]]; then
+  echo "Unsafe sites on main (${trusted:0:12}) in $REPO: $((n_all - n_open)) of $n_all signed"
+  $keys_listed || echo "$signers_path on main lists no key, so nothing can count as signed yet."
+  echo
+  echo "== By file: signed / all =="
+  awk -F'\t' '{ all[$3]++; if ($1 != "unsigned") ok[$3]++ }
+    END { for (f in all) printf "%4d / %-4d %s\n", ok[f], all[f], f }' "$work/status" |
+    LC_ALL=C sort -k4 | show
+  echo
+  echo "== Every site: status, crate, file, item, kind, digest =="
+  show <"$work/status"
+  echo
+  echo "\"PR sign-off\": the site was in a pull request's signed unsafe change."
+  echo "\"later review\": the maintainer signed it after it had merged. That is not a"
+  echo "second-person or independent review, and does not say it was signed when it merged."
+  exit 0
+fi
+: >"$work/entries"
+for path in "$@"; do
+  path="${path%/}"
+  p="$path" awk -F'\t' '$3 == ENVIRON["p"] || index($3, ENVIRON["p"] "/") == 1 {
+    found = 1; if ($1 == "unsigned") { sub(/^[^\t]*\t/, ""); print "+\tunsafe-inventory.txt\t" $0 } }
+    END { exit !found }' "$work/status" >>"$work/entries" ||
+    die "main's inventory has no unsafe site in $path; nothing signed"
+done
+LC_ALL=C sort -u -o "$work/entries" "$work/entries"
+if [[ ! -s "$work/entries" ]]; then
+  echo "Every unsafe site on main in $* is signed already; nothing to sign."
+  exit 0
+fi
+fi
 digest="$(change digest-file "$work/entries")"
-tag="unsafe-review/$digest/$login"
+tag="$ns/$digest/$login"
 
+if [[ "$mode" == later ]]; then
+  echo "Later review of unsafe code already on main (${trusted:0:12}) in $REPO, signing as $login"
+  echo "This does not approve any pull request, and does not say the code was signed when it merged."
+else
 echo "PR #$pr (head ${head:0:12}, into $base_ref on GitHub) against main (${trusted:0:12}) in $REPO, signing as $login"
+fi
 echo
 echo "== Entries to sign (what the sign-off covers) =="
 show <"$work/entries"
@@ -297,12 +429,11 @@ bad_entry="$(awk -F'\t' '!($1 ~ /^[-+]$/ && NF >= 3 && $2 ~ /^[A-Za-z0-9._-]+(\/
 # lines and every file it includes, from the merge result. A digest names
 # content, not a commit, so a sign-off holds wherever that content appears;
 # what you see here must not depend on BASE_BRANCH.
-plain_re='^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$'
 awk -F'\t' '$1 == "+" && $2 == "unsafe-inventory.txt" {
   print $3 "\t" $4 "\t" $5 "\t" $6 "\t" $7 }' "$work/entries" | LC_ALL=C sort -u >"$work/added"
 : >"$work/includes"
 if [[ -s "$work/added" ]]; then
-  echo "== Added sites in full, from the merge result (every line prefixed with '| ') =="
+  echo "== $added_title (every line prefixed with '| ') =="
   while IFS= read -r entry; do
     e="$entry" awk -F'\t' 'NF >= 7 && $1 "\t" $2 "\t" $3 "\t" $4 "\t" $5 == ENVIRON["e"]' \
       "$work/sites" >"$work/where"
@@ -475,17 +606,21 @@ if [[ "${UNSAFE_SIGNOFF_YES:-}" != 1 ]]; then
 fi
 
 {
-  echo "unsafe-review: approve $REPO $digest"
+  if [[ "$mode" == later ]]; then
+    echo "unsafe-later: reviewed $REPO $digest"
+  else
+    echo "unsafe-review: approve $REPO $digest"
+  fi
   echo
   cat "$work/entries"
 } >"$work/message"
 
-# A ref named unsafe-review or unsafe-review/DIGEST, or one below your
-# tag's name, would stop git from creating your tag (a ref cannot be both a
+# A ref named unsafe-review or unsafe-review/DIGEST (for a later review,
+# unsafe-later), or one below your tag's name, would stop git from creating your tag (a ref cannot be both a
 # name and a directory). None of them can be a valid sign-off: a fetch can
 # bring them in, so remove local copies first.
 blocks_tag() { # blocks_tag REF: whether REF stands where the tag must go
-  [[ "$1" == refs/tags/unsafe-review || "$1" == "refs/tags/unsafe-review/$digest" ||
+  [[ "$1" == "refs/tags/$ns" || "$1" == "refs/tags/$ns/$digest" ||
      "$1" == "refs/tags/$tag/"* ]]
 }
 # On a case-insensitive file system (macOS) UNSAFE-REVIEW, or unsafe-review
@@ -499,7 +634,7 @@ want, below = "refs/tags/" + os.environ["TAG"], "refs/tags/" + os.environ["TAG"]
 for raw in sys.stdin.buffer.read().split(b"\0"):
     r = raw.decode("utf-8", "surrogateescape").strip("\n")
     f = u.normalize("NFKC", u.normalize("NFKC", r).casefold())
-    if f in ("refs/tags/unsafe-review", want.rsplit("/", 1)[0]) or f.startswith(below):
+    if f in (want.rsplit("/", 2)[0], want.rsplit("/", 1)[0]) or f.startswith(below):
         sys.stdout.buffer.write(r.encode("utf-8", "surrogateescape") + b"\0")'
 while IFS= read -r -d '' ref; do
   git update-ref -d "$ref"
@@ -529,10 +664,14 @@ while IFS= read -r ref; do
     die "cannot remove a ref on origin that blocks your tag's name"
   }
   printf "Removed %s from origin: it blocked your tag's name.\n" "$ref" | show
-done < <(git ls-remote --refs origin refs/tags/unsafe-review "refs/tags/unsafe-review/$digest" \
+done < <(git ls-remote --refs origin "refs/tags/$ns" "refs/tags/$ns/$digest" \
   "refs/tags/$tag/*" | cut -f2)
 git push --quiet --force origin "refs/tags/$tag"
 echo "Signed and pushed $tag."
+if [[ "$mode" == later ]]; then
+  echo "Unsafe sites on main still unsigned: $((n_open - n_entries)) of $n_all."
+  exit 0
+fi
 
 # pull_request_target has no tag event. Removing and re-adding the label
 # starts a fresh trusted run with the current base's gate; later pushes find

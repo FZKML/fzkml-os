@@ -1773,6 +1773,141 @@ PY
   else bad "signoff command: a key line with a quoted option is refused:"$'\n'"$out"; fi
   unset UNSAFE_SIGNOFF_AUDIT UNSAFE_SIGNOFF_CARGO UNSAFE_SIGNOFF_RUSTC
 
+  # ---- later review of unsafe code already on main ----
+  export UNSAFE_SIGNOFF_AUDIT="$work/bin/fake-audit" UNSAFE_SIGNOFF_CARGO=/bin/true UNSAFE_SIGNOFF_RUSTC=/bin/true
+  # later ARGS: main's copy of the command in its main mode, as the
+  # maintainer runs it. Sets out and code.
+  later() {
+    code=0
+    out="$(HOME="$work/hostile" PATH="$work/bin:$PATH" FAKE="$work/fake" REPO=o/r \
+      COLUMNS=200 UNSAFE_SIGNOFF_YES=1 bash "$work/signoff-main.sh" main "$@" 2>&1)" || code=$?
+  }
+  later_is() { # later_is NAME CODE TEXT...
+    local name="$1" want="$2" t
+    shift 2
+    for t in "$@"; do
+      grep -qF -- "$t" <<<"$out" || { bad "later review: $name: no '$t' in:"$'\n'"$out"; return; }
+    done
+    if [[ "$code" == "$want" ]]; then pass "later review: $name"
+    else bad "later review: $name (status $code):"$'\n'"$out"; fi
+  }
+  later_tags() { git ls-remote --tags --refs origin 'unsafe-later/*' | wc -l; }
+  use_key() { sed -i "s#signingkey = .*#signingkey = $work/keys/$1#" "$work/hostile/.gitconfig"; }
+  site() { printf 'k\t%s\t%s\tunsafe-block\t%012d' "$1" "$2" "$3"; }
+  # main_with SIGNERS_TEXT: three sites in two directories, all on main.
+  main_with() {
+    fresh
+    policy 1 '[]'
+    [[ -z "$1" ]] || commit governance/allowed_signers "$1" signers
+    mkdir -p tools/ci a b && cp "$change" tools/ci/unsafe-review-change.py
+    printf 'fn f() { unsafe { one() } }\n' >a/x.rs
+    printf 'fn g() { unsafe { two() } }\n' >b/y.rs
+    git add tools/ci a b
+    commit unsafe-inventory.txt "$(site a/x.rs f 1; echo; site a/x.rs f2 2; echo; site b/y.rs g 3)" sites
+    git push -q origin HEAD:main
+    git tag -l | xargs -r git tag -d >/dev/null
+  }
+  use_key maint
+  main_with ""
+  later
+  later_is "the report needs no key and counts nothing without one" 0 \
+    "0 of 3 signed" "lists no key" "   0 / 2    a/x.rs"
+  later a
+  later_is "signing needs a listed key" 1 "lists no key"
+
+  main_with "$(signer_line author maint)"
+  later
+  later_is "nothing is signed at first" 0 "0 of 3 signed"
+  use_key other
+  later a
+  later_is "an unlisted key is refused" 1 "your signing key is not in governance/allowed_signers on main"
+  use_key maint
+  later c
+  later_is "a path without sites is refused" 1 "no unsafe site in c"
+  later "a/../b x"
+  later_is "a path that is not plain is refused" 2 "usage:"
+  later a/x
+  later_is "a path is a whole file or directory name, not a prefix" 1 "no unsafe site in a/x"
+  if [[ "$(later_tags)" == 0 ]]; then pass "later review: refusals push nothing"
+  else bad "later review: refusals push nothing"; fi
+  later a/
+  later_is "signs one directory, showing its code and no other's" 0 \
+    "fn f() { unsafe { one() } }" "Signed and pushed unsafe-later/" "still unsigned: 1 of 3" \
+    "does not approve any pull request"
+  if ! grep -qF "two()" <<<"$out"; then pass "later review: code outside the path is not signed"
+  else bad "later review: code outside the path is not signed:"$'\n'"$out"; fi
+  later
+  later_is "the report tells signed from unsigned" 0 "2 of 3 signed" \
+    "later review by @author<TAB>k<TAB>a/x.rs<TAB>f<TAB>" "unsigned<TAB>k<TAB>b/y.rs<TAB>g<TAB>"
+  later a
+  later_is "signed sites are not signed again" 0 "nothing to sign"
+  later_ref="$(git ls-remote --tags --refs origin 'unsafe-later/*' | cut -f2)"
+
+  # It approves nothing in the gate. main drops a signed site; a PR brings
+  # exactly that site back.
+  signed_inv="$(cat unsafe-inventory.txt)"
+  commit unsafe-inventory.txt "$(site a/x.rs f2 2; echo; site b/y.rs g 3)" drop
+  git push -q origin HEAD:main
+  git checkout -q -b pr && commit unsafe-inventory.txt "$signed_inv" back
+  publish '["unsafe-review"]' >/dev/null
+  run_gate "later review: does not approve a PR that brings a signed site back" 1 "| Signed sign-off | none"
+  # Nor when the same signed tag object is pushed under a sign-off's name.
+  git fetch -q origin "+$later_ref:refs/later-copy"
+  git push -q origin "refs/later-copy:refs/tags/unsafe-review/${later_ref#refs/tags/unsafe-later/}"
+  run_gate "later review: nor renamed to a sign-off" 1 "| Signed sign-off | none"
+  # Nor does a later review signed for exactly the PR's entries.
+  entries_of >"$work/e"
+  d="$(sha256sum <"$work/e" | cut -d' ' -f1)"
+  { echo "unsafe-later: reviewed o/r $d"; echo; cat "$work/e"; } >"$work/msg"
+  for n in "unsafe-later/$d/author" "unsafe-review/$d/author"; do
+    git -c gpg.format=ssh -c user.signingkey="$work/keys/maint" tag -s -f --cleanup=verbatim \
+      -F "$work/msg" "$n" HEAD >/dev/null && git push -q -f origin "refs/tags/$n"
+  done
+  run_gate "later review: nor when its entries are exactly the PR's" 1 "| Signed sign-off | none"
+
+  # What the report does not count: sites added, copied or changed since,
+  # and tags by another key, for another repository or off main.
+  main_with "$(signer_line author maint)"
+  later a
+  commit unsafe-inventory.txt "$(site a/x.rs f 1; echo; site a/x.rs f 1; echo; site a/x.rs f2 9; echo; site b/y.rs g 3)" more
+  git push -q origin HEAD:main
+  later
+  later_is "a second copy and a changed site are unsigned" 0 "1 of 4 signed" "<TAB>#2"
+  # later_tag KEY REPO COMMIT: a hand-made later review of b/y.rs.
+  later_tag() {
+    printf '+\tunsafe-inventory.txt\t%s\n' "$(site b/y.rs g 3)" >"$work/e"
+    d="$(sha256sum <"$work/e" | cut -d' ' -f1)"
+    { echo "unsafe-later: reviewed $2 $d"; echo; cat "$work/e"; } >"$work/msg"
+    git -c gpg.format=ssh -c user.signingkey="$work/keys/$1" tag -s -f --cleanup=verbatim \
+      -F "$work/msg" "unsafe-later/$d/author" "$3" >/dev/null
+    git push -q -f origin "refs/tags/unsafe-later/$d/author"
+    later
+  }
+  later_tag other o/r HEAD
+  later_is "a tag by an unlisted key does not count" 0 "1 of 4 signed"
+  later_tag maint x/y HEAD
+  later_is "a tag for another repository does not count" 0 "1 of 4 signed"
+  side="$(git commit-tree -m side "HEAD^{tree}")"
+  later_tag maint o/r "$side"
+  later_is "a tag on a commit that is not on main does not count" 0 "1 of 4 signed"
+  later_tag maint o/r HEAD
+  later_is "the same tag, right in every part, counts" 0 "2 of 4 signed"
+  # A PR's sign-off is reported too, as what it is.
+  printf '+\tunsafe-inventory.txt\t%s\n' "$(site a/x.rs f2 9)" >"$work/e"
+  sign maint "$work/e" >/dev/null
+  later
+  later_is "a site signed in a PR is reported as that" 0 "3 of 4 signed" "PR sign-off by @author"
+
+  # The inventory must be the code's, as for a PR.
+  before="$(later_tags)"
+  touch AUDIT-BROKEN && git add AUDIT-BROKEN && git commit -q -m broken && git push -q origin HEAD:main
+  later a
+  later_is "nothing is signed or reported when the audit cannot run" 2 "nothing signed"
+  if [[ "$(later_tags)" == "$before" ]]; then pass "later review: and no tag is pushed"
+  else bad "later review: and no tag is pushed"; fi
+
+  unset UNSAFE_SIGNOFF_AUDIT UNSAFE_SIGNOFF_CARGO UNSAFE_SIGNOFF_RUSTC
+
   # Bootstrap: signers only in the PR, none on the base.
   fresh
   git checkout -q -b pr && commit governance/allowed_signers "$(signer_line author maint)" signers
