@@ -29,8 +29,8 @@ Host-side tools.
   selected called lane that is missing, failed, cancelled or skipped, and
   names every selected planned lane as a gap. `bootinfo_diff.py` compares
   the BootInfo of the two boot paths and fails on a difference ADR 0003 does
-  not expect (KOS-110). It also checks the BIOS memory map against the E820
-  map SeaBIOS logs.
+  not expect (KOS-110). It also checks each path's memory map, with no
+  tolerance, against the map the firmware reported.
 - `fixtures/`: `boot_info_vectors.py` writes and checks the BootInfo v1
   golden fixtures in `crates/fzkml-boot-info/tests/vectors/` (KOS-101), by
   hand from ADR 0003's offsets. `elf_corpus.py` does the same for the

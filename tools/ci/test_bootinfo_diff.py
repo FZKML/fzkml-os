@@ -312,5 +312,59 @@ class FirmwareMap(unittest.TestCase):
         self.assertEqual(len(found), 1)
 
 
+def raw_uefi_log(change: dict | None = None) -> str:
+    """The descriptors behind uefi()'s map, 48 bytes each as OVMF makes them."""
+    types = {"Usable": 7, "LoaderReclaimable": 4, "FirmwareRuntime": 6, "AcpiReclaimable": 9,
+             "AcpiNvs": 10, "Reserved": 0}
+    rows = []
+    for s, e, kind in uefi()[1]:
+        t = (change or {}).get(s, types.get(kind, 2))
+        rows.append(b"".join([t.to_bytes(4, "little"), bytes(4), s.to_bytes(8, "little"), bytes(8),
+                              ((e - s) // (4 * K)).to_bytes(8, "little"), bytes(16)]).hex())
+    return "\r\n".join(["uefi-map: begin", *(f"uefi-map: {r}" for r in rows), f"uefi-map: end {len(rows)}", ""])
+
+
+class RawUefiMap(unittest.TestCase):
+    """The UEFI map against the descriptors the loader was given."""
+
+    def defects(self, map_: list, change: dict | None = None) -> list[str]:
+        r = bd.Report()
+        bd.check_uefi_map(bd.parse(text((uefi()[0], map_))), bd.parse_uefi_map(raw_uefi_log(change)), r)
+        return r.defects
+
+    def test_the_real_map_agrees(self):
+        self.assertEqual(self.defects(uefi()[1]), [])
+
+    def test_firmware_memory_given_to_the_kernel(self):
+        found = self.defects(replace(uefi()[1], 58 * M, (58 * M, 60 * M, "Usable")))
+        self.assertEqual(len(found), 1)
+        self.assertIn("as Usable; the firmware's type 6 means FirmwareRuntime", found[0])
+
+    def test_one_page_of_ram_lost(self):
+        end = 16 * M
+        for kind in ("Reserved", None):
+            page = [(end - 4 * K, end, kind)] if kind else []
+            with self.subTest(kind):
+                self.assertEqual(len(self.defects(
+                    replace(uefi()[1], 1 * M, (1 * M, end - 4 * K, "Usable"), *page))), 1)
+
+    def test_memory_the_firmware_did_not_report(self):
+        found = self.defects(uefi()[1] + [(0xF000_0000, 0xF000_1000, "Reserved")])
+        self.assertEqual(len(found), 1)
+
+    def test_loader_allocation_must_be_loader_data(self):
+        self.assertEqual(len(self.defects(uefi()[1], {32 * M: 7})), 1)
+
+    def test_unknown_type_is_reserved(self):
+        self.assertEqual(self.defects(uefi()[1], {0xE000_0000: 14}), [])
+        self.assertEqual(len(self.defects(uefi()[1], {1 * M: 14})), 1)
+
+    def test_bad_raw_map_is_an_error(self):
+        good = raw_uefi_log()
+        for log in ("", good + good, good.replace("uefi-map: end", "x"), good.replace("0" * 32, "0", 1)):
+            with self.subTest(log[-40:]), self.assertRaises(bd.BadDump):
+                bd.parse_uefi_map(log)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -178,11 +178,11 @@ cat "$out/dual-boot.log"
 step "BootInfo on both paths (KOS-110)"
 # The suite's boot-info.dump test printed what each loader handed over. Every
 # difference must be one ADR 0003 expects, and free memory must agree within
-# the tolerance. The BIOS map must also match, page by page, the E820 map in
-# SeaBIOS's log. OUT_DIR/bootinfo keeps both dumps and the report. Emulator
-# evidence only.
+# the tolerance. Each map must also match, page by page, what its firmware
+# reported: SeaBIOS's E820 log, and the raw UEFI map the loader prints.
+# OUT_DIR/bootinfo keeps both dumps and the report. Emulator evidence only.
 python3 -I tools/ci/bootinfo_diff.py --out "$out/bootinfo" \
-  --bios-e820 "$out/seabios-ktest-suite/firmware.log" \
+  --bios-e820 "$out/seabios-ktest-suite/firmware.log" --uefi-raw \
   "$out/ovmf-ktest-suite/serial.log" "$out/seabios-ktest-suite/serial.log" || failed=1
 
 step "measured timer rate (KOS-206)"
