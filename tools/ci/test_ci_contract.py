@@ -9,6 +9,7 @@ import copy
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -31,6 +32,23 @@ def with_planned(*lanes: str) -> dict:
         contract[lane] = {"state": "planned", "workflow": classify.CONTRACT[lane]["workflow"],
                           "tracking": "test"}
     return contract
+
+
+def without(needs: dict, *lanes: str) -> dict:
+    """needs as a dispatcher that never had jobs for LANES would give it."""
+    return {job: value for job, value in needs.items() if job not in lanes}
+
+
+def drop_from_dispatcher(path: pathlib.Path, lane: str) -> None:
+    """Take LANE out of a copy of ci.yml: its output, its job and its need."""
+    text = path.read_text()
+    start = text.index(f"  {lane}:\n    needs: classify\n")
+    text = text[:start] + text[text.index("\n\n", start) + 2:]
+    needs = next(line for line in text.splitlines() if line.startswith("    needs: [classify, "))
+    text = text.replace(needs, needs.replace(f", {lane}", ""))
+    path.write_text(text.replace(f"      {lane}: ${{{{ steps.classify.outputs.{lane} }}}}\n", ""))
+
+
 BASE, HEAD = "a" * 40, "b" * 40
 
 
@@ -67,12 +85,14 @@ class Summary(unittest.TestCase):
 
     # -- passing -------------------------------------------------------------
 
-    def test_docs_only_passes_with_every_lane_skipped(self):
+    def test_docs_only_passes_with_every_other_lane_skipped(self):
         v = verdict_for(["docs/adr/0006-memory.md", "README.md"])
         s = judge(needs_for(v))
         self.assertTrue(s["ok"], s["failures"])
         self.assertEqual(s["gaps"], [])
-        self.assertTrue(all("skipped" in r[2] or "not needed" in r[2] for r in s["rows"]))
+        self.assertEqual({r[0] for r in s["rows"] if r[2] == "passed"}, {"deps", "unsafe"})
+        self.assertTrue(all("skipped" in r[2] for r in s["rows"]
+                            if r[0] not in ("deps", "unsafe")))
 
     def test_success_of_every_selected_called_lane(self):
         v = verdict_for(["fixtures/pilot-a1/x.json", "tools/matrix/test_matrix.py"])
@@ -81,7 +101,8 @@ class Summary(unittest.TestCase):
 
     def test_planned_lanes_are_named_gaps_not_silent(self):
         v = verdict_for(["kernel/src/vm.rs"])
-        s = judge(needs_for(v), contract=with_planned("image", "kernel", "unsafe"))
+        lanes = ("image", "kernel", "unsafe")
+        s = judge(without(needs_for(v), *lanes), contract=with_planned(*lanes))
         self.assertTrue(s["ok"], s["failures"])
         gaps = {g.split(" ")[0] for g in s["gaps"]}
         self.assertEqual(gaps, {"image", "kernel", "unsafe"})
@@ -143,8 +164,31 @@ class Summary(unittest.TestCase):
     def test_unexpected_job_in_needs(self):
         v = verdict_for(["docs/x.md"])
         needs = needs_for(v)
-        needs["unsafe"] = {"result": "success", "outputs": {}}
-        self.assertFails(judge(needs), "'unsafe' in needs is not a called lane")
+        needs["docs"] = {"result": "success", "outputs": {}}
+        self.assertFails(judge(needs), "'docs' in needs is not a called lane")
+
+    def test_no_lane_can_miss_the_gate(self):
+        # Every lane, os-kernel among them, on a pull request and on a push:
+        # any state but success fails, whatever the other lanes did.
+        pr = verdict_for(["Cargo.lock"])
+        push = classify.everything("push runs every lane")
+        push.update(mode="all", base=None, head=None)
+        for event, v, base, head in (("pull_request", pr, BASE, HEAD), ("push", push, None, None)):
+            self.assertTrue(judge(needs_for(v), event, base, head)["ok"])
+            for lane in classify.LANES:
+                for bad in ("failure", "cancelled", "skipped", "neutral", "timed_out",
+                            "action_required", "Success", "", None, True, ["success"]):
+                    with self.subTest(event=event, lane=lane, result=bad):
+                        self.assertFails(judge(needs_for(v, {lane: bad}), event, base, head),
+                                         f"{lane}: ")
+                for malformed in (None, "success", [], {}, {"outputs": {}}):
+                    with self.subTest(event=event, lane=lane, job=malformed):
+                        needs = needs_for(v)
+                        needs[lane] = malformed
+                        self.assertFails(judge(needs, event, base, head), f"{lane}: ")
+                with self.subTest(event=event, lane=lane, job="missing"):
+                    self.assertFails(judge(without(needs_for(v), lane), event, base, head),
+                                     f"{lane}: called lane has no job")
 
     # -- failing: the verdict ------------------------------------------------
 
@@ -233,12 +277,16 @@ class RealRun(unittest.TestCase):
         # four called lanes ran, all green.
         self.v = classify.everything("push runs every lane")
         self.v.update(mode="all", base=None, head=None)
-        self.needs = needs_for(self.v)
+        self.needs = without(needs_for(self.v), "deps", "unsafe", "fuzz", "image", "kernel",
+                             "repro")
+        self.then = with_planned("deps", "fuzz", "image", "kernel", "repro")
+        self.then["unsafe"] = {"state": "separate", "workflow": "os-unsafe.yml", "check": "audit"}
 
     def test_new_summary_names_the_unsafe_gap(self):
         # The contract main had then: os-unsafe planned.
-        s = judge(self.needs, event="push", base=None, head=None,
-                  contract=with_planned("unsafe"))
+        self.then["unsafe"] = with_planned("unsafe")["unsafe"]
+        s = judge(self.needs, event="push", base=None, head=None, contract=self.then)
+        self.assertTrue(s["ok"], s["failures"])
         self.assertIn("unsafe", {g.split(" ")[0] for g in s["gaps"]})
 
     def test_that_branch_cannot_hide_os_unsafe(self):
@@ -247,6 +295,7 @@ class RealRun(unittest.TestCase):
         # how that lane runs: as `planned` --check-contract refuses it...
         with tempfile.TemporaryDirectory() as tmp:
             shutil.copytree(ROOT / ".github", pathlib.Path(tmp, ".github"))
+            drop_from_dispatcher(pathlib.Path(tmp, ".github/workflows/ci.yml"), "unsafe")
             pathlib.Path(tmp, ".github/workflows/os-unsafe.yml").write_text(
                 "name: os-unsafe\non:\n  pull_request:\n  push:\n    branches: [main]\n"
                 "jobs:\n  audit:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: exit 1\n")
@@ -258,13 +307,13 @@ class RealRun(unittest.TestCase):
             contract["unsafe"] = {"state": "separate", "workflow": "os-unsafe.yml",
                                   "check": "audit"}
             self.assertEqual(classify.check_contract(tmp, contract), [])
-            s = judge(self.needs, event="push", base=None, head=None, contract=contract)
+            s = judge(self.needs, event="push", base=None, head=None, contract=self.then)
+            self.assertTrue(s["ok"], s["failures"])
             unsafe = [r for r in s["rows"] if r[0] == "unsafe"][0]
             self.assertIn("required separately as check `audit`", unsafe[2])
-        # ...and as `called` the old needs (no unsafe job) fails.
-        contract = copy.deepcopy(classify.CONTRACT)
-        contract["unsafe"] = {"state": "called", "workflow": "os-unsafe.yml"}
-        s = judge(self.needs, event="push", base=None, head=None, contract=contract)
+        # ...and as `called`, as it is now, the old needs (no unsafe job) fails.
+        self.then["unsafe"] = {"state": "called", "workflow": "os-unsafe.yml"}
+        s = judge(self.needs, event="push", base=None, head=None, contract=self.then)
         self.assertFalse(s["ok"])
         self.assertIn("unsafe: called lane has no job", s["failures"])
 
@@ -321,9 +370,37 @@ class Contract(unittest.TestCase):
         self.assertError("ci.yml: no job 'qemu'")
 
     def test_lane_dropped_from_summary_needs(self):
-        self.edit("ci.yml", "needs: [classify, build, qemu, test-matrix, fixtures]",
-                  "needs: [classify, build, qemu, test-matrix]")
-        self.assertError("ci-summary needs")
+        original = (self.wf / "ci.yml").read_text()
+        for lane in classify.LANES:
+            with self.subTest(lane):
+                needs = next(line for line in original.splitlines()
+                             if line.startswith("    needs: [classify, "))
+                self.assertIn(f", {lane}", needs)
+                (self.wf / "ci.yml").write_text(
+                    original.replace(needs, re.sub(rf", {lane}(?=[,\]])", "", needs)))
+                self.assertError("ci-summary needs")
+
+    def test_every_lane_is_judged_by_the_required_check(self):
+        # A `separate` lane does not gate a merge unless the repository also
+        # requires its own check, and main requires only ci-summary.
+        self.assertEqual({lane: e["state"] for lane, e in classify.CONTRACT.items()},
+                         dict.fromkeys(classify.LANES, "called"))
+
+    def test_conditional_job_in_a_called_workflow(self):
+        # GitHub reports a called workflow whose job was skipped as success.
+        self.edit("os-kernel.yml", "  os-kernel:\n    runs-on:",
+                  "  os-kernel:\n    if: github.event_name == 'push'\n    runs-on:")
+        self.assertError("kernel: os-kernel.yml job 'os-kernel' is conditional")
+
+    def test_every_allowed_skip_names_a_conditional_job(self):
+        for wf, name in classify.MAY_SKIP:
+            found = classify.jobs((ROOT / ".github/workflows" / wf).read_text())
+            self.assertIn("if", found.get(name, {}), f"{wf} {name}: stale MAY_SKIP entry")
+
+    def test_continue_on_error(self):
+        self.edit("os-kernel.yml", "    timeout-minutes: 30\n",
+                  "    timeout-minutes: 30\n    continue-on-error: true\n")
+        self.assertError("os-kernel.yml: continue-on-error would hide a failure")
 
     def test_misspelt_selection_output(self):
         self.edit("ci.yml", "if: needs.classify.outputs.qemu == 'true'",
@@ -340,9 +417,9 @@ class Contract(unittest.TestCase):
 
     def test_extra_job_in_dispatcher(self):
         self.edit("ci.yml", "  ci-summary:\n",
-                  "  fuzz:\n    needs: classify\n    uses: ./.github/workflows/os-fuzz.yml\n\n"
+                  "  docs:\n    needs: classify\n    uses: ./.github/workflows/os-docs.yml\n\n"
                   "  ci-summary:\n")
-        self.assertError("job 'fuzz' is not a called lane")
+        self.assertError("job 'docs' is not a called lane")
 
     def test_planned_lane_whose_workflow_exists(self):
         (self.wf / "os-kernel.yml").write_text("name: os-kernel\non:\n  workflow_call:\n")
@@ -367,6 +444,7 @@ class Contract(unittest.TestCase):
     def test_separate_lane_needs_a_pull_request_trigger_and_its_check(self):
         contract = copy.deepcopy(classify.CONTRACT)
         contract["deps"] = {"state": "separate", "workflow": "os-deps.yml", "check": "deps"}
+        drop_from_dispatcher(self.wf / "ci.yml", "deps")
         (self.wf / "os-deps.yml").unlink(missing_ok=True)
         self.assertError("deps: separate, but os-deps.yml does not exist", contract)
         (self.wf / "os-deps.yml").write_text(
@@ -475,14 +553,15 @@ class StackedAndRenamed(unittest.TestCase):
         child = self.commit("child: docs")
         v = self.verdict(parent, child)
         self.assertEqual((v["base"], v["head"], v["mode"]), (parent, child, "diff"))
-        self.assertEqual([lane for lane, on in v["lanes"].items() if on], [])
+        self.assertEqual([lane for lane, on in v["lanes"].items() if on], ["deps", "unsafe"])
         s = judge(needs_for(v), base=parent, head=child)
         self.assertTrue(s["ok"], s["failures"])
         # Retargeted to main, the same child carries its parent's kernel code.
         main = self.git("rev-parse", "main")
         v = self.verdict(main, child)
         self.assertTrue(v["lanes"]["build"] and v["lanes"]["kernel"])
-        s = judge(needs_for(v), base=main, head=child, contract=with_planned("kernel"))
+        s = judge(without(needs_for(v), "kernel"), base=main, head=child,
+                  contract=with_planned("kernel"))
         self.assertIn("kernel", {g.split(" ")[0] for g in s["gaps"]})
 
     def test_rename_out_of_a_lane_still_selects_it(self):
