@@ -76,6 +76,15 @@ separate), and not a legal check.
 trailer. Never add a sign-off for another person, and never sign off work
 you cannot certify.
 
+**Commits made with an AI agent.** An agent cannot certify the DCO, and a
+sign-off trailer in an agent's name certifies nothing. For a pull request
+prepared by the maintainer's agents, the maintainer certifies its commits
+under the DCO by merging it. The merge, made or enabled by the maintainer's
+own hand and never by an agent, is the record. So the maintainer reads the
+pull request's *Provenance and licensing* section before merging. This does
+not cover commits by other people, who sign off themselves, or commits merged
+before this rule.
+
 **Adding a sign-off afterwards.** For an unpublished latest commit:
 
 ```bash
@@ -103,17 +112,16 @@ python3 -I tools/governance/dco.py origin/main HEAD
 It starts failing when a maintainer sets the repository variable
 `DCO_ENFORCE` to `true`.
 
-**Why it waits.** Two things need a maintainer decision before that switch:
+**Why it waits.** Two things have to be settled before that switch:
 
 - **Earlier commits.** No commit in this repository so far carries a sign-off, because
   none was certified by a person. Enforcement applies from the PR where it is
   switched on.
-- **AI-assisted commits.** These carry a `Co-authored-by` trailer for the assistant, which can
-  give no DCO certification. Upstream's rule as written requires a sign-off
-  for every co-author identity. Either the human author's sign-off covers
-  such commits, with the trailer listed as an exception, or the trailer
-  changes form. This is the maintainer's call. The check implements
-  upstream's rule unchanged until then.
+- **AI-assisted commits.** The maintainer certifies these by merging (above).
+  The check runs before the merge and cannot see that, and it implements
+  upstream's rule, which asks for a sign-off from every author and co-author.
+  So it still reports such commits as missing sign-offs. With `DCO_ENFORCE`
+  on it would block them, unless the check is changed first.
 
 ## Security issues and conduct
 

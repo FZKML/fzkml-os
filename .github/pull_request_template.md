@@ -28,4 +28,4 @@ changes; or "None". Imported FZKML/fzkml material stays byte-exact at its pin. -
 
 ## Certification
 
-- [ ] Every commit author and co-author has read the [DCO](https://github.com/FZKML/fzkml-os/blob/main/DCO) and signed off (CONTRIBUTING.md).
+- [ ] Every commit author and co-author has read the [DCO](https://github.com/FZKML/fzkml-os/blob/main/DCO) and signed off, or the maintainer certifies agent-made commits by merging (CONTRIBUTING.md).
