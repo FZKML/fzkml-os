@@ -200,11 +200,29 @@ pub(crate) fn adopt(process: &Arc<Process>, slot: u32, new: NewProcess) -> Resul
 
 /// Make a region of `pages` for the kernel, which pays nothing, in `slot`.
 /// Returns its first frame.
+#[cfg(feature = "qemu-test")]
 pub(crate) fn create_kernel_region(slot: u32, pages: u64) -> Result<u64, Error> {
     let region = Region::new(pages).ok_or(Error::QuotaExceeded)?;
     let first = region.frame(0);
+    adopt_region(slot, pages, region).map(|()| first)
+}
+
+/// Put `region`, which the kernel pays nothing for, in `slot`.
+pub(crate) fn adopt_region(slot: u32, pages: u64, region: Box<Region>) -> Result<(), Error> {
     let kind = ObjectType::MemoryRegion;
-    with(|c| c.create_boot_object(kind, slot, pages, Payload::Region(region))).map(|_| first)
+    with(|c| c.create_boot_object(kind, slot, pages, Payload::Region(region))).map(|_| ())
+}
+
+/// Put `region` in `slot`, charged to the process whose original is in the
+/// kernel's slot `payer`.
+pub(crate) fn charge_region(
+    payer: u32,
+    slot: u32,
+    pages: u64,
+    region: Box<Region>,
+) -> Result<(), Error> {
+    let kind = ObjectType::MemoryRegion;
+    with(|c| c.create(KERNEL, payer, kind, slot, pages, Payload::Region(region))).map(|_| ())
 }
 
 /// Make an endpoint or a notification of the kernel's own, in `slot`.

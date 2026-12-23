@@ -7,7 +7,8 @@ Builds the one disk image both boot paths use (KOS-105,
 ```bash
 cargo run -p fzkml-mkimage -- \
   --loader-efi BOOTX64.EFI --kernel kernel.elf \
-  [--initrd initrd.img] [--cmdline cmdline.txt] [--esp-mib 128] \
+  [--initrd initrd.img | --file NAME=PATH ... [--initramfs-out FILE]] \
+  [--cmdline cmdline.txt] [--esp-mib 128] \
   [--bios-stage1 stage1.bin --bios-stage2 stage2.bin] \
   --out disk.img [--manifest manifest.json]
 ```
@@ -19,6 +20,12 @@ cargo run -p fzkml-mkimage -- \
 | 2048–4095 | Partition 1, BIOS boot: the boot map at 2048, then stage 2 at 2049 |
 | 8192– | Partition 2, ESP: FAT32, label `FZKML`, `\EFI\BOOT\BOOTX64.EFI`, `\FZKML\KERNEL.ELF`, `\FZKML\INITRD.IMG`, `\FZKML\CMDLINE.TXT` |
 | last 33 | Backup GPT |
+
+`--file` builds the initramfs: an uncompressed cpio archive ("newc") of the
+files given, under the names given, as [`fzkml-cpio`](../../crates/fzkml-cpio)
+reads it (KOS-308). The kernel starts the file named `init`. The manifest has
+the digest of the archive, which the kernel also prints, and of each file.
+`--initrd` takes a file as it is.
 
 **Deterministic.** Same inputs, same bytes:
 - the disk and partition GUIDs, the FAT volume ID and every timestamp

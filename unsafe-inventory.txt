@@ -121,6 +121,9 @@ fzkml-kernel	kernel/src/heap.rs	<impl GlobalAlloc for Global>::dealloc	unsafe-bl
 fzkml-kernel	kernel/src/heap.rs	<impl GlobalAlloc for Global>::dealloc	unsafe-fn	63bfb72de38e
 fzkml-kernel	kernel/src/heap.rs	free	unsafe-fn	f1ba2e6c0cbe
 fzkml-kernel	kernel/src/heap.rs	map_books	unsafe-block	7a030956b1c6
+fzkml-kernel	kernel/src/init.rs	initramfs	unsafe-block	342b167b944c
+fzkml-kernel	kernel/src/init.rs	initramfs	unsafe-block	3daa74a6dc1e
+fzkml-kernel	kernel/src/init.rs	start	unsafe-block	27b70fe57399
 fzkml-kernel	kernel/src/irq.rs	disable	asm	735b0978f5d0
 fzkml-kernel	kernel/src/irq.rs	disable	unsafe-block	6a86f6750a2d
 fzkml-kernel	kernel/src/irq.rs	enable	asm	ae20fd48725f
@@ -163,6 +166,8 @@ fzkml-kernel	kernel/src/main.rs	boot_info_bytes	unsafe-block	f55f9e7b3521
 fzkml-kernel	kernel/src/platform.rs	<impl PhysMemory for Firmware<'_>>::read	unsafe-block	0a359fd3bb01
 fzkml-kernel	kernel/src/process.rs	before_user	unsafe-block	e011f7b962b2
 fzkml-kernel	kernel/src/region.rs	<impl Drop for Region>::drop	unsafe-block	69cc43a64622
+fzkml-kernel	kernel/src/region.rs	<impl Region>::fixed	unsafe-fn	562f0d5b9204
+fzkml-kernel	kernel/src/region.rs	<impl Region>::with_contents	unsafe-block	456da7275614
 fzkml-kernel	kernel/src/sched.rs	entry_from	unsafe-block	42a7ae1512c2
 fzkml-kernel	kernel/src/sched.rs	prepare	unsafe-block	b7406dbf0e62
 fzkml-kernel	kernel/src/sched.rs	switch	unsafe-block	4724c5e6efc3
@@ -252,3 +257,15 @@ fzkml-test-stub-efi	tests/stubs/efi/src/main.rs	inb	asm	4ac62a5eeff2
 fzkml-test-stub-efi	tests/stubs/efi/src/main.rs	inb	unsafe-block	39ab1419bc3b
 fzkml-test-stub-efi	tests/stubs/efi/src/main.rs	outb	asm	ae7db18db4e1
 fzkml-test-stub-efi	tests/stubs/efi/src/main.rs	outb	unsafe-block	7ef258a9f4e0
+fzkml-test-stub-init	tests/stubs/init/build.rs	(build-script)	build-script	36b93337cbc8
+fzkml-test-stub-init	tests/stubs/init/src/main.rs	_start	naked_asm	5f98e4ade277
+fzkml-test-stub-init	tests/stubs/init/src/main.rs	_start	unsafe-attr:naked	70ab6107fea2
+fzkml-test-stub-init	tests/stubs/init/src/main.rs	_start	unsafe-attr:no_mangle	b0b506d41d30
+fzkml-test-stub-init	tests/stubs/init/src/main.rs	call	asm	2517b7926d8c
+fzkml-test-stub-init	tests/stubs/init/src/main.rs	call	unsafe-block	37de799dae62
+fzkml-test-stub-init	tests/stubs/init/src/main.rs	main	unsafe-block	3115d964e8db
+fzkml-test-stub-init	tests/stubs/init/src/main.rs	main	unsafe-block	59d356d652f4
+fzkml-test-stub-init	tests/stubs/init/src/main.rs	main	unsafe-block	7ea24dc9df19
+fzkml-test-stub-init	tests/stubs/init/src/main.rs	main	unsafe-block	b248645bced4
+fzkml-test-stub-init	tests/stubs/init/src/main.rs	overwrite	unsafe-block	dca30d3cdb83
+fzkml-test-stub-init	tests/stubs/init/src/main.rs	word	unsafe-block	240818ac5ffb

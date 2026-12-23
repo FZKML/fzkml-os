@@ -25,6 +25,8 @@ struct Block {
 pub(crate) struct Region {
     /// In order of `first`.
     blocks: Vec<Block>,
+    /// Instead: the first of its frames, all adjacent, which are not freed.
+    fixed: Option<u64>,
     /// For a list of those that are to be dropped.
     pub(crate) next: Option<Box<Region>>,
 }
@@ -35,6 +37,7 @@ impl Region {
     pub(crate) fn new(pages: u64) -> Option<Box<Region>> {
         let mut region = Box::new(Region {
             blocks: Vec::new(),
+            fixed: None,
             next: None,
         });
         let mut first = 0;
@@ -55,12 +58,42 @@ impl Region {
         Some(region)
     }
 
+    /// As many pages as `contents` needs, which they start with; zeros follow.
+    #[allow(unsafe_code)]
+    pub(crate) fn with_contents(pages: u64, contents: &[u8]) -> Option<Box<Region>> {
+        let region = Region::new(pages)?;
+        for (page, bytes) in contents.chunks(PAGE_SIZE as usize).enumerate() {
+            // SAFETY: a frame of the region, which is new: nothing maps it.
+            unsafe { frames::fill(region.frame(page as u64), bytes) };
+        }
+        Some(region)
+    }
+
+    /// The adjacent frames from `phys` on, which this never frees.
+    ///
+    /// # Safety
+    ///
+    /// They are RAM that the frame allocator does not have and that nothing
+    /// writes to any more, as many as the object's window says. A process may
+    /// see what is in them.
+    #[allow(unsafe_code)]
+    pub(crate) unsafe fn fixed(phys: u64) -> Box<Region> {
+        Box::new(Region {
+            blocks: Vec::new(),
+            fixed: Some(phys),
+            next: None,
+        })
+    }
+
     /// The frame of a page.
     ///
     /// # Panics
     ///
     /// If the region is smaller.
     pub(crate) fn frame(&self, page: u64) -> u64 {
+        if let Some(first) = self.fixed {
+            return first + page * PAGE_SIZE;
+        }
         let after = self.blocks.partition_point(|b| b.first <= page);
         let b = self.blocks[after - 1];
         assert!(page - b.first < 1 << b.order, "a page past the region");

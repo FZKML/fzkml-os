@@ -26,6 +26,8 @@
 #    and their capability calls into OUT_DIR/capabilities.txt (KOS-305),
 #    and IPC results and latencies into OUT_DIR/ipc-latency.txt (KOS-306),
 #    and what shared memory did into OUT_DIR/shared-memory.txt (KOS-307).
+# 6. `init` started from an initramfs on both boot paths, and the initramfs
+#    images the kernel must reject, into OUT_DIR/init.txt (KOS-308).
 #
 # Evidence records and serial logs go to OUT_DIR. The script fails if any
 # case differs from its expectation or a record fails validation.
@@ -59,6 +61,7 @@ cargo "+$nightly" miri test --locked -p fzkml-syscall --test dispatch -- --skip 
 cargo "+$nightly" miri test --locked -p fzkml-cap --test model -- --skip exhaustively
 cargo "+$nightly" miri test --locked -p fzkml-ipc --test model
 cargo "+$nightly" miri test --locked -p fzkml-maps --test model
+cargo "+$nightly" miri test --locked -p fzkml-cpio --test archive -- --skip fuzz_target
 cargo "+$nightly" miri test --locked -p fzkml-paging --test model -- --skip random_operations
 MIRIFLAGS="-Zmiri-disable-isolation" cargo "+$nightly" miri test --locked -p fzkml-acpi --lib --test tables -- --skip fuzz_target
 
@@ -184,6 +187,85 @@ for fw in ovmf seabios; do
   records+=("$out/$name/record.json")
 done
 cat "$ipc"
+
+step "init from the initramfs (KOS-308)"
+# image | line the serial log must contain | command line | mkimage arguments
+# The test init checks what ADR 0008 promises it and exits with 42.
+cargo build --release -p fzkml-test-stub-init --target x86_64-unknown-none --locked
+init=target/x86_64-unknown-none/release/fzkml-test-stub-init
+elves=crates/fzkml-elf/tests/corpus
+boots=(
+  "good|INIT-EXIT exit 42 0x0|console=ttyS0|--file init=$init --file etc/motd=README.md"
+  "junk-behind|INIT-EXIT exit 42 0x0||--file init=$init"
+  "null|INIT-EXIT exception 14 0x4|init=null|--file init=$init"
+  "guard|INIT-EXIT exception 14 0x4|init=guard|--file init=$init"
+  "start-info|INIT-EXIT exception 14 0x4|init=start|--file init=$init"
+  "text|INIT-EXIT exception 14 0x4|init=text|--file init=$init"
+  "wx|FZKML-KERNEL-ERROR init: ELF-REJECT 18 WritableAndExecutable||--file init=$elves/bad-18-process-rwx.elf"
+  "tls|FZKML-KERNEL-ERROR init: ELF-REJECT 21 ThreadLocalStorage||--file init=$elves/bad-21-tls.elf"
+  "kernel-half|FZKML-KERNEL-ERROR init: ELF-REJECT 15 SegmentOutsideWindow||--file init=$elves/valid-kernel.elf"
+  "not-elf|FZKML-KERNEL-ERROR init: ELF-REJECT 3 BadMagic||--file init=README.md"
+  "missing|FZKML-KERNEL-ERROR init: initramfs: it has no file init||--file other=$init"
+  "cut-off|FZKML-KERNEL-ERROR init: initramfs: Truncated||--initrd $work/cut-off.cpio"
+)
+started="$out/init.txt"
+: > "$started"
+for b in "${boots[@]}"; do
+  IFS='|' read -r image line cmdline args <<<"$b"
+  printf '%s\n' "$cmdline" > "$work/init-cmdline.txt"
+  read -ra args <<<"$args"
+  archive="$work/$image.cpio"
+  [[ "${args[0]}" == --file ]] && args+=(--initramfs-out "$archive")
+  target/debug/fzkml-mkimage --loader-efi "$loader" --kernel "$kernel" \
+    "${args[@]}" --cmdline "$work/init-cmdline.txt" \
+    --bios-stage1 target/x86_64-unknown-none/debug/fzkml-bios-stage1 \
+    --bios-stage2 "$stage2" \
+    --out "$work/init.img" --manifest "$out/inputs/init-$image-manifest.json"
+  # The BIOS loader reads whole sectors, so this reaches memory behind the
+  # archive. The kernel must clear it before `init` sees that page.
+  if [[ "$image" == junk-behind ]]; then
+    python3 -I - "$out/inputs/init-$image-manifest.json" "$work/init.img" <<'PY'
+import json, sys
+files = json.load(open(sys.argv[1]))["files"]
+f = next(f for f in files if f["path"].endswith("INITRD.IMG"))
+slack = -f["bytes"] % 512
+assert slack, "the archive ends with its sector"
+with open(sys.argv[2], "r+b") as disk:
+    disk.seek(f["first_lba"] * 512 + f["bytes"])
+    disk.write(b"J" * slack)
+PY
+  fi
+  # The last image is the first one's archive without its end.
+  [[ "$image" == good ]] && head -c 4096 "$archive" > "$work/cut-off.cpio"
+  sha="$(sha256sum "$archive" | cut -d' ' -f1)"
+  for fw in ovmf seabios; do
+    name="$fw-init-$image"
+    l="$loader"
+    [[ "$fw" == seabios ]] && l="$stage2"
+    # Without `init` there is nothing to do: every one of these ends the run
+    # with the failure value.
+    "$harness" run --name "$name" --expect fail --out "$out/$name" \
+      --payload kernel --firmware "$fw" --disk "$work/init.img" \
+      --artifact "kernel=$kernel" --artifact "loader=$l" \
+      --artifact "initramfs=$archive" || failed=1
+    log="$out/$name/serial.log"
+    # What the kernel loaded is what mkimage made and the record names.
+    for want in "initramfs: sha256 $sha" "$line"; do
+      if ! grep -qF -- "$want" "$log"; then
+        echo "$name: serial log lacks: $want" >&2
+        failed=1
+      fi
+    done
+    if grep -qF -- "fzkml-panic:" "$log"; then
+      echo "$name: the kernel panicked" >&2
+      failed=1
+    fi
+    grep -hE '^(initramfs: sha256|init: |INIT-EXIT|FZKML-KERNEL-ERROR)' "$log" |
+      sed "s/^/$fw $image: /" >> "$started" || true
+    records+=("$out/$name/record.json")
+  done
+done
+cat "$started"
 
 step "validate records"
 "$harness" validate "${records[@]}" || failed=1

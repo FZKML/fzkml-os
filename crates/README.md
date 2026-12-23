@@ -6,6 +6,7 @@ Shared libraries. Most are `no_std`; each says whether it needs `alloc`.
 |---|---|---|---|---|
 | [`fzkml-boot-info`](fzkml-boot-info) | KOS-101 | yes | no | no |
 | [`fzkml-elf`](fzkml-elf) | KOS-102 | yes | no | no |
+| [`fzkml-cpio`](fzkml-cpio) | KOS-308 | yes | no | no |
 | [`fzkml-memory`](fzkml-memory) | KOS-203 | yes | no | no |
 | [`fzkml-abi`](fzkml-abi) | KOS-302 | yes | no | no |
 | [`fzkml-sync`](fzkml-sync) | KOS-208 | yes | no | yes (allow-listed) |

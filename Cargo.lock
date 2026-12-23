@@ -226,6 +226,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "fzkml-cpio"
+version = "0.0.0"
+
+[[package]]
 name = "fzkml-deps-ledger"
 version = "0.1.0"
 dependencies = [
@@ -254,6 +258,8 @@ dependencies = [
  "fzkml-allocator",
  "fzkml-boot-info",
  "fzkml-cap",
+ "fzkml-cpio",
+ "fzkml-elf",
  "fzkml-ipc",
  "fzkml-maps",
  "fzkml-memory",
@@ -261,6 +267,8 @@ dependencies = [
  "fzkml-sched",
  "fzkml-sync",
  "fzkml-syscall",
+ "sha2",
+ "zerocopy",
 ]
 
 [[package]]
@@ -278,6 +286,7 @@ dependencies = [
 name = "fzkml-mkimage"
 version = "0.1.0"
 dependencies = [
+ "fzkml-cpio",
  "serde_json",
  "sha2",
 ]
@@ -334,6 +343,14 @@ dependencies = [
 [[package]]
 name = "fzkml-test-stub-efi"
 version = "0.0.0"
+
+[[package]]
+name = "fzkml-test-stub-init"
+version = "0.0.0"
+dependencies = [
+ "fzkml-abi",
+ "fzkml-cpio",
+]
 
 [[package]]
 name = "fzkml-unsafe-audit"

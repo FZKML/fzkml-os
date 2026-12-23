@@ -50,6 +50,13 @@ scope = "UEFI boot-services calls, firmware table reads, control registers, page
 admitted = "KOS-103"
 
 [[crate]]
+name = "fzkml-test-stub-init"
+path = "tests/stubs/init"
+owner = "Session B (kernel core)"
+scope = "Entry symbol, the syscall instruction and reads of its own memory, for the ring 3 program that checks how the kernel starts init. Test-only; never part of a release image."
+admitted = "KOS-308"
+
+[[crate]]
 name = "fzkml-boot-uefi"
 path = "boot/uefi"
 owner = "Session A (boot and platform)"
