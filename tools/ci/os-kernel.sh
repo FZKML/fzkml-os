@@ -47,6 +47,7 @@ MIRIFLAGS="-Zmiri-disable-isolation" cargo "+$nightly" miri test --locked \
 # The frame allocator's worked examples (KOS-203); its property tests run
 # natively in step 1.
 cargo "+$nightly" miri test --locked -p fzkml-memory --test examples
+cargo "+$nightly" miri test --locked -p fzkml-allocator --test heap -- --skip random_operations
 cargo "+$nightly" miri test --locked -p fzkml-paging --test model -- --skip random_operations
 MIRIFLAGS="-Zmiri-disable-isolation" cargo "+$nightly" miri test --locked -p fzkml-acpi --lib --test tables -- --skip fuzz_target
 
@@ -71,10 +72,14 @@ images=(
   "should-panic|fzkml.ktest=selftest.should-panic"
   "double-fault|fzkml.ktest=cpu.stack-overflow-double-fault"
   "read-only|fzkml.ktest=cpu.write-read-only-faults"
+  "lock-held|fzkml.ktest=sync.lock-held-across-switch"
   "backtrace|fzkml.ktest=diag.nested-fault-backtrace"
   "guard-page|fzkml.ktest=vm.guard-page-faults"
   "write-text|fzkml.ktest=vm.write-text-faults"
   "exec-data|fzkml.ktest=vm.exec-data-faults"
+  "heap-overrun|fzkml.ktest=heap.overrun-faults"
+  "heap-oom|fzkml.ktest=heap.box-out-of-memory-panics"
+  "heap-irq|fzkml.ktest=heap.alloc-in-handler-panics"
   "selftest-fail|fzkml.ktest=selftest.fail"
 )
 for i in "${images[@]}"; do
@@ -95,10 +100,14 @@ for fw in ovmf seabios; do
     "$fw-ktest-should-panic|pass|fzkml-test: ktest.selftest.should-panic pass|should-panic"
     "$fw-ktest-double-fault|pass|fzkml-test: ktest.cpu.stack-overflow-double-fault pass|double-fault"
     "$fw-ktest-read-only|pass|fzkml-test: ktest.cpu.write-read-only-faults pass|read-only"
+    "$fw-ktest-lock-held|pass|ktest: sync.lock-held-across-switch panicked as expected: 1 spinlock guard(s) held across a context switch|lock-held"
     "$fw-ktest-backtrace|pass|fzkml-test: ktest.diag.nested-fault-backtrace pass|backtrace"
     "$fw-ktest-guard-page|pass|fzkml-test: ktest.vm.guard-page-faults pass|guard-page"
     "$fw-ktest-write-text|pass|fzkml-test: ktest.vm.write-text-faults pass|write-text"
     "$fw-ktest-exec-data|pass|fzkml-test: ktest.vm.exec-data-faults pass|exec-data"
+    "$fw-ktest-heap-overrun|pass|fzkml-test: ktest.heap.overrun-faults pass|heap-overrun"
+    "$fw-ktest-heap-oom|pass|panicked as expected: memory allocation of|heap-oom"
+    "$fw-ktest-heap-irq|pass|panicked as expected: heap allocation in interrupt context (ADR 0006)|heap-irq"
     "$fw-ktest-selftest-fail|fail|fzkml-test: ktest.selftest.fail fail|selftest-fail"
   )
 done
