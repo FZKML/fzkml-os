@@ -63,7 +63,7 @@ fail a **must** criterion, and the choice goes back to the maintainer.
 
 | Field | Value | Source |
 |---|---|---|
-| Test owner (named person) | pending | owner |
+| Test owner (named person) | GitHub `guillaumelauzier`, as reported on 2026-12-23 | owner |
 | Location of the lab | pending | owner |
 | How others request a run | pending | owner |
 | Decision date | 2026-12-22 (board model only) | owner |
