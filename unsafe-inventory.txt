@@ -103,11 +103,13 @@ fzkml-kernel	kernel/src/fb.rs	map_window	unsafe-block	5619e135683a
 fzkml-kernel	kernel/src/frames.rs	<impl SharedPage>::new	unsafe-fn	97ab966f4f0c
 fzkml-kernel	kernel/src/frames.rs	<impl SharedPage>::read	unsafe-block	efb39577f755
 fzkml-kernel	kernel/src/frames.rs	<impl SharedPage>::write	unsafe-block	531c2f97f266
-fzkml-kernel	kernel/src/frames.rs	alloc_zeroed	unsafe-block	2e72b55511ea
+fzkml-kernel	kernel/src/frames.rs	alloc_block_zeroed	unsafe-block	3da861d14569
 fzkml-kernel	kernel/src/frames.rs	fill	unsafe-block	94032d9a9f7c
 fzkml-kernel	kernel/src/frames.rs	fill	unsafe-fn	1600fb896f84
-fzkml-kernel	kernel/src/frames.rs	free_erased	unsafe-block	2e72b55511ea
-fzkml-kernel	kernel/src/frames.rs	free_erased	unsafe-fn	1de5963acf6c
+fzkml-kernel	kernel/src/frames.rs	free_block_erased	unsafe-block	3da861d14569
+fzkml-kernel	kernel/src/frames.rs	free_block_erased	unsafe-fn	57f470bfc323
+fzkml-kernel	kernel/src/frames.rs	free_erased	unsafe-block	692e1277a653
+fzkml-kernel	kernel/src/frames.rs	free_erased	unsafe-fn	16063b4e7067
 fzkml-kernel	kernel/src/frames.rs	physmap_words	unsafe-block	a140028de1f4
 fzkml-kernel	kernel/src/frames.rs	zero	unsafe-block	102a7f429415
 fzkml-kernel	kernel/src/frames.rs	zero	unsafe-fn	6df5608693f2
@@ -134,17 +136,21 @@ fzkml-kernel	kernel/src/ktest.rs	diag_inner	unsafe-block	c6b2bab3d930
 fzkml-kernel	kernel/src/ktest.rs	free_block	unsafe-block	8bd1d3caccba
 fzkml-kernel	kernel/src/ktest.rs	free_block	unsafe-block	c6c3e72fe8da
 fzkml-kernel	kernel/src/ktest.rs	heap_overrun_faults	unsafe-block	fba8f263f43a
+fzkml-kernel	kernel/src/ktest.rs	ipc_buffer	unsafe-block	fc01596231a3
 fzkml-kernel	kernel/src/ktest.rs	overwrite_and_switch_back	naked_asm	6806a3b191e3
 fzkml-kernel	kernel/src/ktest.rs	overwrite_and_switch_back	unsafe-attr:naked	bba2ddf2928d
 fzkml-kernel	kernel/src/ktest.rs	raise_handler	asm	4f26fa0dd311
 fzkml-kernel	kernel/src/ktest.rs	raise_handler	unsafe-block	266deca7dea5
 fzkml-kernel	kernel/src/ktest.rs	read_frame	unsafe-block	d11caf473072
+fzkml-kernel	kernel/src/ktest.rs	reader_flag	unsafe-block	dcca80b35e13
 fzkml-kernel	kernel/src/ktest.rs	sched_switch_keeps_registers	asm	2fa05948569d
 fzkml-kernel	kernel/src/ktest.rs	sched_switch_keeps_registers	unsafe-block	cdbe6a28fad6
 fzkml-kernel	kernel/src/ktest.rs	shadow_bitmap	unsafe-block	c48df32291b5
+fzkml-kernel	kernel/src/ktest.rs	shm_memory_comes_back	unsafe-block	13277ec81240
+fzkml-kernel	kernel/src/ktest.rs	shm_memory_comes_back	unsafe-block	136ce2e3c4fb
 fzkml-kernel	kernel/src/ktest.rs	stamp_block	unsafe-block	8615ede85b2c
 fzkml-kernel	kernel/src/ktest.rs	user_code	unsafe-block	364896eb65df
-fzkml-kernel	kernel/src/ktest.rs	user_programs	global_asm	d71d5f44f6e3
+fzkml-kernel	kernel/src/ktest.rs	user_programs	global_asm	b406dffb98e4
 fzkml-kernel	kernel/src/ktest.rs	vm_exec_data_faults	unsafe-block	3f4ee0b6692a
 fzkml-kernel	kernel/src/ktest.rs	vm_guard_page_faults	unsafe-block	131572c2106d
 fzkml-kernel	kernel/src/ktest.rs	vm_map_unmap_round_trip	unsafe-block	e774bae3880a
@@ -156,6 +162,7 @@ fzkml-kernel	kernel/src/main.rs	boot_info_bytes	unsafe-block	7cfe4a60d892
 fzkml-kernel	kernel/src/main.rs	boot_info_bytes	unsafe-block	f55f9e7b3521
 fzkml-kernel	kernel/src/platform.rs	<impl PhysMemory for Firmware<'_>>::read	unsafe-block	0a359fd3bb01
 fzkml-kernel	kernel/src/process.rs	before_user	unsafe-block	e011f7b962b2
+fzkml-kernel	kernel/src/region.rs	<impl Drop for Region>::drop	unsafe-block	69cc43a64622
 fzkml-kernel	kernel/src/sched.rs	entry_from	unsafe-block	42a7ae1512c2
 fzkml-kernel	kernel/src/sched.rs	prepare	unsafe-block	b7406dbf0e62
 fzkml-kernel	kernel/src/sched.rs	switch	unsafe-block	4724c5e6efc3
@@ -184,6 +191,7 @@ fzkml-kernel	kernel/src/vm.rs	<impl TableMemory for KernelTables>::write	unsafe-
 fzkml-kernel	kernel/src/vm.rs	<impl UserSpace>::map	unsafe-block	4e34ab736dba
 fzkml-kernel	kernel/src/vm.rs	<impl UserSpace>::map	unsafe-block	9f18366dc034
 fzkml-kernel	kernel/src/vm.rs	<impl UserSpace>::shared_page	unsafe-block	995c124c8d6c
+fzkml-kernel	kernel/src/vm.rs	<impl UserSpace>::unmap	unsafe-block	1e078a287725
 fzkml-kernel	kernel/src/vm.rs	activate	asm	e7c1d62afbf3
 fzkml-kernel	kernel/src/vm.rs	activate	unsafe-block	36b31e6b8403
 fzkml-kernel	kernel/src/vm.rs	activate	unsafe-fn	ca9fae310058

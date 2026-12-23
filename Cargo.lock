@@ -255,12 +255,17 @@ dependencies = [
  "fzkml-boot-info",
  "fzkml-cap",
  "fzkml-ipc",
+ "fzkml-maps",
  "fzkml-memory",
  "fzkml-paging",
  "fzkml-sched",
  "fzkml-sync",
  "fzkml-syscall",
 ]
+
+[[package]]
+name = "fzkml-maps"
+version = "0.0.0"
 
 [[package]]
 name = "fzkml-memory"

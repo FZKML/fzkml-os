@@ -201,9 +201,13 @@ pub struct Caps<T> {
 
 /// Is told what a deletion takes along.
 pub trait Watcher<T> {
-    /// A capability that [`Caps::watch`] gave this serial is gone, while its
-    /// object goes on. `with_holder` if that is because the process that held
-    /// it was destroyed.
+    /// A capability that [`Caps::watch`] gave this serial is gone.
+    /// `with_holder` if that is because the process that held it was
+    /// destroyed.
+    ///
+    /// If its object is being destroyed too, this is called only for types
+    /// with a window, and before the object's [`ended`](Self::ended): what was
+    /// mapped through it goes first.
     fn deleted(&mut self, serial: u64, with_holder: bool);
 
     /// An object is gone.

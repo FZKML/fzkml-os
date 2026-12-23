@@ -201,6 +201,24 @@ In the kernel:
 `ipc-latency.txt`: the evidence artifact. The latencies are QEMU's, with software
 emulation, and say nothing about a real machine.
 
+## Shared memory (KOS-307)
+
+`crates/fzkml-maps` records which capability each mapping was made through. Its
+host tests compare it with a model under random operations.
+
+In the kernel:
+
+| Test | Checks |
+|---|---|
+| `shm.shared-and-revoked` | A writer and two readers share a page; a reader's write faults, alone; after a revocation the others fault too, and nothing more is written |
+| `shm.calls-from-ring3` | 32 calls: creating, mapping and unmapping, with what each refuses |
+| `shm.partial-unmap` | A hole in a mapping, its charges, and that the rest goes with the capability after that was moved |
+| `shm.memory-comes-back` | Regions of 1 to 1,500 pages, destroyed while mapped, leave no frame behind and nothing in the frames |
+| `shm.ipc-buffer-revoked` | A thread whose IPC buffer is unmapped while it waits gets `InvalidAddress`, and its partner goes on waiting |
+
+`tools/ci/os-kernel.sh` collects the `fzkml-shm:` lines into
+`shared-memory.txt`: the evidence artifact.
+
 ## Symbolising a kernel backtrace (KOS-210)
 
 A panic or fatal exception prints `fzkml-diag: build-id ...` and

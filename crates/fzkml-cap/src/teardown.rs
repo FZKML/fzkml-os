@@ -11,7 +11,7 @@ use alloc::vec::Vec;
 
 use fzkml_abi::Error;
 
-use crate::{Caps, KERNEL, ObjId, Place, Watcher};
+use crate::{Caps, KERNEL, ObjId, Place, Watcher, has_window};
 
 /// The objects being destroyed, linked through them.
 #[derive(Default)]
@@ -128,8 +128,10 @@ impl<T> Caps<T> {
                 continue;
             }
             let held = self.slot_mut(at).take().expect("a link to an empty slot");
-            // One whose object is being destroyed goes with it.
-            if held.serial != 0 && !self.object(held.cap.object.index).dying {
+            // Who waits on an object that is being destroyed learns that when
+            // it ends. What is mapped has to go before the frames do.
+            let object_dies = self.object(held.cap.object.index).dying;
+            if held.serial != 0 && (has_window(held.cap.kind) || !object_dies) {
                 watcher.deleted(held.serial, self.object(at.process).dying);
             }
             match (held.prev, held.parent) {

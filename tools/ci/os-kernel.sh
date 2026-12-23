@@ -24,7 +24,8 @@
 #    programs' fault reports into OUT_DIR/user-faults.txt (KOS-303) and what
 #    their system calls returned into OUT_DIR/syscalls.txt (KOS-304),
 #    and their capability calls into OUT_DIR/capabilities.txt (KOS-305),
-#    and IPC results and latencies into OUT_DIR/ipc-latency.txt (KOS-306).
+#    and IPC results and latencies into OUT_DIR/ipc-latency.txt (KOS-306),
+#    and what shared memory did into OUT_DIR/shared-memory.txt (KOS-307).
 #
 # Evidence records and serial logs go to OUT_DIR. The script fails if any
 # case differs from its expectation or a record fails validation.
@@ -57,6 +58,7 @@ cargo "+$nightly" miri test --locked -p fzkml-sched --test policy -- --skip rand
 cargo "+$nightly" miri test --locked -p fzkml-syscall --test dispatch -- --skip fuzz_corpus
 cargo "+$nightly" miri test --locked -p fzkml-cap --test model -- --skip exhaustively
 cargo "+$nightly" miri test --locked -p fzkml-ipc --test model
+cargo "+$nightly" miri test --locked -p fzkml-maps --test model
 cargo "+$nightly" miri test --locked -p fzkml-paging --test model -- --skip random_operations
 MIRIFLAGS="-Zmiri-disable-isolation" cargo "+$nightly" miri test --locked -p fzkml-acpi --lib --test tables -- --skip fuzz_target
 
@@ -299,6 +301,21 @@ for fw in ovmf seabios; do
   grep '^fzkml-syscall: ' "$log" | sed "s/^/$fw: /" >> "$calls" || true
 done
 cat "$calls"
+
+step "shared memory (KOS-307)"
+# The evidence for KOS-307: what the writer and the reader saw, and how each
+# faulted, on each boot path. The tests compare the words.
+shared="$out/shared-memory.txt"
+: > "$shared"
+for fw in ovmf seabios; do
+  log="$out/$fw-ktest-suite/serial.log"
+  if ! grep -q '^fzkml-shm: after revocation: ' "$log"; then
+    echo "$fw: the suite log lacks the shared-memory faults" >&2
+    failed=1
+  fi
+  grep '^fzkml-shm: ' "$log" | sed "s/^/$fw: /" >> "$shared" || true
+done
+cat "$shared"
 
 step "capabilities (KOS-305)"
 # The evidence for KOS-305: what a process could do with the slots it holds and

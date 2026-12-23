@@ -45,6 +45,7 @@ mod irq;
 mod ktest;
 mod platform;
 mod process;
+mod region;
 mod sched;
 mod serial;
 mod stack;

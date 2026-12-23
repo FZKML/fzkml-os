@@ -20,6 +20,7 @@ fzkml-allocator = { path = "../crates/fzkml-allocator" }
 fzkml-boot-info = { path = "../crates/fzkml-boot-info" }
 fzkml-cap = { path = "../crates/fzkml-cap" }
 fzkml-ipc = { path = "../crates/fzkml-ipc" }
+fzkml-maps = { path = "../crates/fzkml-maps" }
 fzkml-memory = { path = "../crates/fzkml-memory" }
 fzkml-paging = { path = "../crates/fzkml-paging" }
 fzkml-sched = { path = "../crates/fzkml-sched" }

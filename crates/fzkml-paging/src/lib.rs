@@ -38,6 +38,9 @@ pub mod bits {
     /// Page size in PDPT and PD entries.
     pub const HUGE: u64 = 1 << 7;
     pub const GLOBAL: u64 = 1 << 8;
+    /// Ignored by the CPU: the frame belongs to something other than the
+    /// address space, which does not free it (KOS-307).
+    pub const BORROWED: u64 = 1 << 9;
     pub const NO_EXECUTE: u64 = 1 << 63;
     /// Physical address bits of an entry (52-bit physical addresses).
     pub const ADDR: u64 = 0x000F_FFFF_FFFF_F000;
@@ -99,6 +102,8 @@ pub struct Flags {
     pub executable: bool,
     pub user: bool,
     pub global: bool,
+    /// See [`bits::BORROWED`].
+    pub borrowed: bool,
     pub cache: Cache,
 }
 
@@ -109,6 +114,7 @@ impl Flags {
         executable: false,
         user: false,
         global: false,
+        borrowed: false,
         cache: Cache::WriteBack,
     };
     /// Read/write, no-execute.
@@ -139,6 +145,9 @@ impl Flags {
         if self.global {
             e |= GLOBAL;
         }
+        if self.borrowed {
+            e |= BORROWED;
+        }
         if !self.executable {
             e |= NO_EXECUTE;
         }
@@ -166,6 +175,7 @@ impl Flags {
             executable: e & NO_EXECUTE == 0,
             user: e & USER != 0,
             global: e & GLOBAL != 0,
+            borrowed: e & BORROWED != 0,
             cache,
         }
     }
@@ -457,6 +467,101 @@ impl AddressSpace {
     /// The physical address `virt` maps to.
     pub fn physical(&self, mem: &dyn TableMemory, virt: u64) -> Option<u64> {
         self.translate(mem, virt).map(|m| m.phys + (virt - m.virt))
+    }
+
+    /// The first mapping that covers anything in `[from, end)`, which lies in
+    /// one canonical half. Skips what has no tables in one step.
+    pub fn first_leaf(&self, mem: &dyn TableMemory, from: u64, end: u64) -> Option<Mapping> {
+        let mut virt = from;
+        'next: while virt < end {
+            let mut table = self.root;
+            for level in (1..=4).rev() {
+                let e = mem.read(table, index(virt, level));
+                if e & PRESENT == 0 {
+                    let span = 1 << (12 + 9 * (level - 1));
+                    virt = (virt | (span - 1)).checked_add(1)?;
+                    continue 'next;
+                }
+                if level <= 3 && e & HUGE != 0 {
+                    break;
+                }
+                table = e & ADDR;
+            }
+            return self.translate(mem, virt);
+        }
+        None
+    }
+
+    /// Unmap every page that covers anything in `[start, end)`, and call `f`
+    /// with each once it is gone from the tables, for the caller to flush.
+    /// Tables left empty are kept.
+    pub fn unmap_range(
+        &self,
+        mem: &mut dyn TableMemory,
+        start: u64,
+        end: u64,
+        f: &mut dyn FnMut(Mapping),
+    ) {
+        let mut virt = start;
+        while let Some(m) = self.first_leaf(mem, virt, end) {
+            if let Some((table, i, _)) = self.leaf(mem, m.virt) {
+                mem.write(table, i, 0);
+            }
+            f(m);
+            virt = m.virt + (m.size.bytes() - 1);
+            if virt >= end - 1 {
+                break;
+            }
+            virt += 1;
+        }
+    }
+
+    /// How many tables [`ensure_tables`](Self::ensure_tables) would make.
+    pub fn missing_tables(&self, mem: &dyn TableMemory, start: u64, end: u64) -> u64 {
+        let mut missing = 0;
+        for level in 2..=4 {
+            let span = 1_u64 << (12 + 9 * (level - 1));
+            let (first, last) = (start / span, (end - 1) / span);
+            missing += (first..=last)
+                .filter(|n| !self.has_table(mem, n * span, level))
+                .count() as u64;
+        }
+        missing
+    }
+
+    /// Whether the entry of a table of `level` on the way to `virt` is there.
+    fn has_table(&self, mem: &dyn TableMemory, virt: u64, level: u32) -> bool {
+        let mut table = self.root;
+        for l in (level..=4).rev() {
+            let e = mem.read(table, index(virt, l));
+            if e & PRESENT == 0 {
+                return false;
+            }
+            if l <= 3 && e & HUGE != 0 {
+                break;
+            }
+            table = e & ADDR;
+        }
+        true
+    }
+
+    /// Make the tables that 4 KiB pages in `[start, end)`, a range of the
+    /// user half, need, so that mapping them allocates nothing. If memory
+    /// runs out, those it made stay.
+    pub fn ensure_tables(
+        &self,
+        mem: &mut dyn TableMemory,
+        start: u64,
+        end: u64,
+    ) -> Result<(), Error> {
+        let span = PageSize::Size2M.bytes();
+        for n in start / span..=(end - 1) / span {
+            let mut table = self.root;
+            for level in (2..=4).rev() {
+                table = self.next_table(mem, table, index(n * span, level), true)?;
+            }
+        }
+        Ok(())
     }
 
     /// Unmap the page that starts at `virt`, which must be mapped by a page

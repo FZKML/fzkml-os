@@ -30,6 +30,7 @@ A crate in more than one class is counted once per class.
 | `fzkml-paging` | `guest` | `x86_64-unknown-none` |
 | `fzkml-cap` | `guest` | `x86_64-unknown-none` |
 | `fzkml-ipc` | `guest` | `x86_64-unknown-none` |
+| `fzkml-maps` | `guest` | `x86_64-unknown-none` |
 | `fzkml-syscall` | `guest` | `x86_64-unknown-none` |
 | `fzkml-sched` | `guest` | `x86_64-unknown-none` |
 | `fzkml-abi` | `guest` | `x86_64-unknown-none` |
