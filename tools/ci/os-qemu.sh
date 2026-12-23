@@ -91,6 +91,7 @@ images=(
   "loader-framebuffer|$disk_dir/kernel-qemu-test.elf|fzkml.test=framebuffer|$disk_dir/initrd.img"
   "loader-invalid-elf|$bad_elf||$disk_dir/initrd.img"
   "loader-no-initramfs|$disk_dir/kernel-qemu-test.elf|fzkml.test=banner|"
+  "loader-bootinfo|$disk_dir/kernel-qemu-test.elf|fzkml.ktest=boot-info.dump|$disk_dir/initrd.img"
   "loader-big-initramfs|$disk_dir/kernel-qemu-test.elf|fzkml.test=banner|$disk_dir/big-initrd.img"
 )
 # With 64 MiB of memory, neither loader has room for this much.
@@ -108,6 +109,10 @@ done
 mkdir "$disk_dir/damaged"
 python3 -I tools/ci/damage_image.py "$disk_dir/loader-banner.img" \
   "$out/inputs/loader-banner-manifest.json" "$disk_dir/damaged"
+# The same image behind a boot sector that gives the BIOS loader firmware
+# answers SeaBIOS never gives. Each is $disk_dir/hooked/<name>.img.
+mkdir "$disk_dir/hooked"
+python3 -I tools/ci/bios_hook.py write "$disk_dir/loader-bootinfo.img" "$disk_dir/hooked"
 # The records name the kernel ELF and the loader the image was built from,
 # so the dual-boot check below can compare them.
 kernel_elf="$disk_dir/kernel-qemu-test.elf"
@@ -115,7 +120,8 @@ kernel_elf="$disk_dir/kernel-qemu-test.elf"
 ld() { echo "--payload kernel --firmware ovmf --disk $disk_dir/$1.img --artifact kernel=${2:-$kernel_elf} --artifact loader=$loader"; }
 bd() { echo "--payload kernel --firmware seabios --disk $disk_dir/$1.img --artifact kernel=${2:-$kernel_elf} --artifact loader=$stage2"; }
 
-# name | expected outcome | line the serial log must contain (or empty) | harness arguments
+# name | expected outcome | line the serial log must contain (or empty; with
+# `=`, all the log may contain) | harness arguments
 cases=(
   "ovmf-efi-stub-pass|pass|fzkml-test: efi-app-serial pass|--payload test-stub --firmware ovmf --efi-app $efi_stub"
   "ovmf-mkimage-disk-stub-pass|pass|fzkml-test: efi-app-serial pass|--payload test-stub --firmware ovmf --disk $disk_dir/stub-disk.img"
@@ -146,6 +152,11 @@ cases=(
   "seabios-bios-loader-missing-kernel|fail|FZKML-LOADER-ERROR missing-kernel|$(bd damaged/no-kernel)"
   "seabios-bios-loader-unreadable-kernel|fail|FZKML-LOADER-ERROR read-error: INT 13h read failed|$(bd damaged/kernel-past-end)"
   "seabios-bios-loader-kernel-too-large|fail|FZKML-LOADER-ERROR read-error: file larger than 512 MiB|$(bd damaged/kernel-too-large)"
+  # The limit is 512 MiB: at it, only memory is missing. The high half of
+  # the length counts, and an LBA that overflows is a read error.
+  "seabios-bios-loader-kernel-at-limit|fail|out-of-memory: the files do not fit in usable memory|$(bd damaged/kernel-at-limit)"
+  "seabios-bios-loader-kernel-over-4gib|fail|FZKML-LOADER-ERROR read-error: file larger than 512 MiB|$(bd damaged/kernel-over-4gib)"
+  "seabios-bios-loader-kernel-last-lba|fail|FZKML-LOADER-ERROR read-error: INT 13h read failed|$(bd damaged/kernel-last-lba)"
   "seabios-bios-loader-cmdline-not-utf8|fail|FZKML-LOADER-ERROR read-error: CMDLINE.TXT is not UTF-8|$(bd damaged/cmdline-not-utf8)"
   "seabios-bios-loader-cmdline-too-long|fail|FZKML-LOADER-ERROR read-error: CMDLINE.TXT is too long|$(bd damaged/cmdline-too-long)"
   "seabios-bios-loader-out-of-memory|fail|FZKML-LOADER-ERROR out-of-memory|$(bd loader-banner) --memory-mib 20"
@@ -156,8 +167,27 @@ cases=(
   # No NX, then no long mode either: both stop in stage 2's real-mode code.
   "seabios-bios-loader-unsupported-cpu-no-nx|fail|FZKML-LOADER-ERROR unsupported-cpu|$(bd loader-banner) --cpu qemu64,-nx"
   "seabios-bios-loader-unsupported-cpu-32-bit|fail|FZKML-LOADER-ERROR unsupported-cpu|$(bd loader-banner) --cpu qemu32"
-  # Stage 1 has room only for one letter, M for a bad boot map, and halts.
-  "seabios-bios-loader-bad-boot-map|timeout|M|$(bd damaged/bad-map) --timeout-secs 10"
+  # Stage 1 has room only for one letter, and halts: M for a bad boot map, R
+  # for a failed read, L for no INT 13h extensions (answered by the hook).
+  "seabios-bios-loader-bad-boot-map|timeout|=M|$(bd damaged/bad-map) --timeout-secs 10"
+  "seabios-bios-loader-stage2-empty|timeout|=M|$(bd damaged/stage2-empty) --timeout-secs 10"
+  "seabios-bios-loader-stage2-too-large|timeout|=M|$(bd damaged/stage2-too-large) --timeout-secs 10"
+  "seabios-bios-loader-stage2-past-end|timeout|=R|$(bd damaged/stage2-past-end) --timeout-secs 10"
+  "seabios-bios-hook-no-lba|timeout|=L|$(bd hooked/no-lba) --timeout-secs 10"
+  # Firmware answers from the hook (tools/ci/bios_hook.py). Those that boot
+  # are compared with the hook's map below.
+  "seabios-bios-hook-a20-off|pass|bootinfo-dump: end|$(bd hooked/a20-off)"
+  "seabios-bios-hook-e820-kinds|pass|bootinfo-dump: end|$(bd hooked/e820-kinds)"
+  "seabios-bios-hook-e820-ram-is-entry-128|pass|bootinfo-dump: end|$(bd hooked/e820-ram-is-entry-128)"
+  "seabios-bios-hook-e820-ram-is-entry-129|fail|out-of-memory: the files do not fit in usable memory|$(bd hooked/e820-ram-is-entry-129)"
+  "seabios-bios-hook-e820-endless|pass|bootinfo-dump: end|$(bd hooked/e820-endless)"
+  "seabios-bios-hook-e820-endless-empty|fail|out-of-memory: no E820 memory map|$(bd hooked/e820-endless-empty)"
+  "seabios-bios-hook-e820-hole-in-files|fail|out-of-memory: the files do not fit in usable memory|$(bd hooked/e820-hole-in-files)"
+  "seabios-bios-hook-e820-hole-after-files|fail|out-of-memory: the usable range at 16 MiB is too small|$(bd hooked/e820-hole-after-files)"
+  "seabios-bios-hook-e820-ram-above-files|fail|out-of-memory: the files do not fit in usable memory|$(bd hooked/e820-ram-above-files)"
+  "seabios-bios-hook-e820-ram-split|fail|out-of-memory: the files do not fit in usable memory|$(bd hooked/e820-ram-split)"
+  "seabios-bios-hook-e820-ram-to-the-end|fail|out-of-memory: page-table pool exhausted|$(bd hooked/e820-ram-to-the-end)"
+  "seabios-bios-hook-e820-low-memory-ends-early|fail|out-of-memory: 0x70000-0x86fff is not usable memory|$(bd hooked/e820-low-memory-ends-early)"
   "seabios-bios-loader-no-initramfs|fail|FZKML-KERNEL-ERROR no-initramfs|$(bd loader-no-initramfs)"
   "seabios-boot-sector-pass|pass|fzkml-test: boot-sector-serial pass|--payload test-stub --firmware seabios --disk $out/inputs/bios-pass.img"
   "seabios-boot-sector-fail|fail||--payload test-stub --firmware seabios --disk $out/inputs/bios-fail.img"
@@ -180,7 +210,12 @@ for c in "${cases[@]}"; do
     failed=1
   fi
   # The outcome alone does not say why a run failed: check the diagnostic.
-  if [[ -n "$diagnostic" ]] && ! grep -qF -- "$diagnostic" "$out/$name/serial.log"; then
+  if [[ "$diagnostic" == =* ]]; then
+    if [[ "$(tr -d '\r\n' < "$out/$name/serial.log")" != "${diagnostic#=}" ]]; then
+      echo "$name: serial log is not exactly: ${diagnostic#=}" >&2
+      failed=1
+    fi
+  elif [[ -n "$diagnostic" ]] && ! grep -qF -- "$diagnostic" "$out/$name/serial.log"; then
     echo "$name: serial log lacks: $diagnostic" >&2
     failed=1
   fi
@@ -189,6 +224,14 @@ for c in "${cases[@]}"; do
     python3 -I tools/ci/screenshot.py "$out/$name/screenshot.ppm" "$out/$name/screenshot.png" || failed=1
   fi
   records+=("$out/$name/record.json")
+done
+
+step "BIOS memory map against the hook's E820 maps (KOS-106, KOS-110)"
+# Every range the kernel was given must have the kind ADR 0003 gives the
+# entry the hook answered with. SeaBIOS itself only reports types 1 and 2.
+for name in a20-off e820-kinds e820-ram-is-entry-128 e820-endless; do
+  python3 -I tools/ci/bios_hook.py check "$name" \
+    "$out/seabios-bios-hook-$name/serial.log" || failed=1
 done
 
 step "kernel diagnostics (KOS-103)"

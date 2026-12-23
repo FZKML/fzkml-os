@@ -22,6 +22,8 @@ FILES = {
 
 def good() -> tuple[bytes, dict]:
     data = bytearray(96 * SECTOR)
+    struct.pack_into("<Q", data, 8, MAP_LBA + 1)  # stage 2's LBA, in stage 1
+    struct.pack_into("<I", data, MAP_LBA * SECTOR + 12, 2)  # stage 2's sectors
     data[MAP_LBA * SECTOR : MAP_LBA * SECTOR + 8] = b"FZKBMAP1"
     entries = []
     for i, (name, (lba, body)) in enumerate(FILES.items()):
@@ -67,6 +69,23 @@ class Damage(unittest.TestCase):
         image = damaged("kernel-past-end")
         self.assertGreater(image.record(di.KERNEL)[0] * SECTOR, len(image.data))
 
+    def test_kernel_lengths_at_the_edges(self):
+        real = len(FILES["KERNEL.ELF"][1])
+        self.assertEqual(damaged("kernel-at-limit").record(di.KERNEL)[1], 0x2000_0000)
+        self.assertEqual(damaged("kernel-too-large").record(di.KERNEL)[1], 0x2000_0001)
+        self.assertEqual(damaged("kernel-over-4gib").record(di.KERNEL)[1], (1 << 32) + real)
+        self.assertEqual(damaged("kernel-last-lba").record(di.KERNEL)[0], (1 << 64) - 1)
+
+    def test_stage2_lengths_at_the_edges(self):
+        for name, sectors in (("stage2-empty", 0), ("stage2-too-large", 769)):
+            with self.subTest(name):
+                data = damaged(name).data
+                self.assertEqual(struct.unpack_from("<I", data, MAP_LBA * SECTOR + 12)[0], sectors)
+
+    def test_stage2_past_end_starts_after_the_disk(self):
+        data = damaged("stage2-past-end").data
+        self.assertGreater(struct.unpack_from("<Q", data, 8)[0] * SECTOR, len(data))
+
     def test_command_lines_pass_the_digest_check(self):
         # Otherwise the BIOS loader would stop at stale-boot-map instead.
         for name in ("cmdline-not-utf8", "cmdline-too-long"):
@@ -94,6 +113,11 @@ class Checks(unittest.TestCase):
         manifest["files"][0]["first_lba"] += 1
         with self.assertRaisesRegex(ValueError, "disagree"):
             di.Image(data, manifest)
+
+    def test_a_moved_stage2_lba_is_an_error(self):
+        data, manifest = good()
+        with self.assertRaisesRegex(ValueError, "stage 2's LBA"):
+            di.stage2_past_end(di.Image(data[:8] + bytes(8) + data[16:], manifest))
 
     def test_a_missing_directory_entry_is_an_error(self):
         data, manifest = good()
