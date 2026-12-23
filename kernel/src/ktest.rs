@@ -302,6 +302,12 @@ pub(crate) static TESTS: &[Test] = &[
         run: sched_lock_defers_preemption,
     },
     Test {
+        name: "sched.irq-lock-release-switches",
+        expect: Expect::Pass,
+        suite: true,
+        run: sched_irq_lock_release_switches,
+    },
+    Test {
         name: "sched.cleanup",
         expect: Expect::Pass,
         suite: true,
@@ -1871,6 +1877,44 @@ fn sched_lock_defers_preemption(_: &BootInfo<'_>) -> Result<(), &'static str> {
         sched::join(high).map_err(|_| "join refused")?;
         check(while_held == 0, "preempted while holding a lock")?;
         check(after == 1, "not preempted after the lock was released")
+    })
+}
+
+/// An interrupt that arrived while an [`IrqSpinLock`] was held runs as soon as
+/// the lock is released, and must be able to switch there and then: the lock
+/// no longer counts as held.
+fn sched_irq_lock_release_switches(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    const ROUNDS: u64 = 20;
+    reset_counts();
+    scheduled(|| {
+        let high = spawn(
+            "high",
+            sched::BOOT_PRIORITY + 1,
+            |_| {
+                for _ in 0..ROUNDS {
+                    sched::sleep_ns(MS);
+                    COUNTS[0].fetch_add(1, Relaxed);
+                }
+            },
+            0,
+        )?;
+        let lock = IrqSpinLock::new(());
+        let mut owed = 0;
+        for _ in 0..ROUNDS {
+            let guard = lock.lock();
+            let end = clock::now_ns() + 3 * MS;
+            while clock::now_ns() < end {
+                core::hint::spin_loop();
+            }
+            drop(guard);
+            owed += u64::from(sched::owes_switch());
+        }
+        sched::join(high).map_err(|_| "join refused")?;
+        kprintln!("fzkml-sched: {owed} of {ROUNDS} releases of an IRQ lock left a switch owed");
+        check(
+            owed == 0,
+            "an interrupt at the release of the lock did not switch",
+        )
     })
 }
 
