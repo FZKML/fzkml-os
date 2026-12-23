@@ -16,10 +16,9 @@
 //! - **Layout of the slot.** The first 1 GiB is left to the in-kernel
 //!   tests. The heap's books follow, in pages of their own that are never
 //!   unmapped, then the heap's areas.
-//! - **Page tables stay.** Unmapping a page does not free the page table
-//!   that held it, so the slot keeps the tables of every area it has ever
-//!   used. Slots are reused before new ones are taken, which keeps that
-//!   small.
+//! - **Page tables come and go with the pages.** `vm` frees a page table
+//!   with its last page, so an empty heap holds no frame beyond its books,
+//!   and the cap bounds the tables too.
 
 // The kernel's own code starts allocating with the scheduler (KOS-209).
 #![cfg_attr(not(feature = "qemu-test"), allow(dead_code))]

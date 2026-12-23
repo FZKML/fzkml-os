@@ -839,17 +839,13 @@ const TEST_VIRT: u64 = 0xFFFF_E000_0000_0000 + 0x7_0000;
 /// physmap, unmap it, and leave the frame counters as they were.
 #[allow(unsafe_code)]
 fn vm_map_unmap_round_trip(info: &BootInfo<'_>) -> Result<(), &'static str> {
-    // The first table under the heap slot is allocated here, once; count
-    // free frames after a warm-up map and unmap.
-    let warm = frames::alloc_zeroed().ok_or("no frame")?;
-    vm::map_4k(TEST_VIRT, warm, fzkml_paging::Flags::READ_WRITE)
-        .map_err(|_| "warm-up map failed")?;
-    vm::unmap_4k(TEST_VIRT).map_err(|_| "warm-up unmap failed")?;
-    frames::free(warm, 0);
-    let before = frames::stats();
+    // Nothing else is mapped near TEST_VIRT, so this also makes and frees
+    // page tables.
+    let (before, tables) = (frames::stats(), vm::tables_in_use());
 
     let phys = frames::alloc_zeroed().ok_or("no frame")?;
     vm::map_4k(TEST_VIRT, phys, fzkml_paging::Flags::READ_WRITE).map_err(|_| "map failed")?;
+    check(vm::tables_in_use() > tables, "no page table was needed")?;
     let m = vm::translate(TEST_VIRT).ok_or("mapping not visible")?;
     check(
         m.phys == phys && m.flags.writable && !m.flags.executable,
@@ -878,6 +874,7 @@ fn vm_map_unmap_round_trip(info: &BootInfo<'_>) -> Result<(), &'static str> {
         before.free_frames,
         after.free_frames
     );
+    check(vm::tables_in_use() == tables, "empty page tables kept")?;
     check(after == before, "frame counters changed")
 }
 
@@ -1011,28 +1008,28 @@ fn stress_round() -> Result<usize, &'static str> {
 
 /// KOS-207's acceptance test: mixed sizes, ending with nothing live and
 /// the starting frame count.
-///
-/// Page tables are not freed when their last page is unmapped, so the first
-/// round may keep some. They are counted exactly: free frames plus new
-/// tables must equal the start. The second round, which needs the same
-/// addresses, must take no frame at all.
+/// The first round starts with no page tables for the heap's areas and must
+/// give back every one it needs; the second shows nothing depends on what
+/// the first left behind.
 fn heap_stress(_: &BootInfo<'_>) -> Result<(), &'static str> {
     let heap_before = heap::stats();
     for round in 1..=2 {
-        let (free, tables) = (frames::stats().free_frames, vm::tables_allocated());
+        let (free, tables) = (frames::stats(), vm::tables_in_use());
         let peak = stress_round()?;
         let s = heap::stats();
-        let (free_after, new) = (frames::stats().free_frames, vm::tables_allocated() - tables);
+        let (free_after, tables_after) = (frames::stats(), vm::tables_in_use());
         kprintln!(
-            "ktest: heap stress round {round}: peak {peak} live; free frames {free} -> {free_after}, {new} new page tables; {s}"
+            "ktest: heap stress round {round}: peak {peak} live; free frames {} -> {}, page tables {tables} -> {tables_after}; {s}",
+            free.free_frames,
+            free_after.free_frames
         );
         check(
             s.live == 0 && s.live_bytes == 0 && s.mapped == 0,
             "allocations left at the end",
         )?;
         check(s == heap_before, "heap counters changed")?;
-        check(free_after + new == free, "frames leaked")?;
-        check(round == 1 || new == 0, "the second round took page tables")?;
+        check(tables_after == tables, "empty page tables kept")?;
+        check(free_after == free, "not the starting frame counters")?;
     }
     Ok(())
 }
@@ -1040,7 +1037,7 @@ fn heap_stress(_: &BootInfo<'_>) -> Result<(), &'static str> {
 /// Fill the heap to its cap: the next request fails, without a panic, and
 /// after everything is freed the heap works and the frames are back.
 fn heap_cap_and_recovery(_: &BootInfo<'_>) -> Result<(), &'static str> {
-    let (free, tables) = (frames::stats().free_frames, vm::tables_allocated());
+    let free = frames::stats();
     let before = heap::stats();
     check(before.cap >= 16 << 20, "cap below 16 MiB")?;
     let mut blocks: Vec<Vec<u8>> = Vec::new();
@@ -1064,10 +1061,7 @@ fn heap_cap_and_recovery(_: &BootInfo<'_>) -> Result<(), &'static str> {
     drop(Box::new(1u64));
     let after = heap::stats();
     check(after.live == 0 && after.mapped == 0, "blocks left mapped")?;
-    check(
-        frames::stats().free_frames + vm::tables_allocated() - tables == free,
-        "frames leaked",
-    )
+    check(frames::stats() == free, "not the starting frame counters")
 }
 
 /// The standard collections work on the kernel heap, growing included.
