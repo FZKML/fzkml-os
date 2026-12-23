@@ -31,7 +31,8 @@ Host-side tools.
   `ci-summary` judges all of them, `os-kernel` included; `os-deps` and
   `os-unsafe` run on every change. `bootinfo_diff.py` compares
   the BootInfo of the two boot paths and fails on a difference ADR 0003 does
-  not expect (KOS-110).
+  not expect (KOS-110). It also checks each path's memory map, with no
+  tolerance, against the map the firmware reported.
 - `fixtures/`: `boot_info_vectors.py` writes and checks the BootInfo v1
   golden fixtures in `crates/fzkml-boot-info/tests/vectors/` (KOS-101), by
   hand from ADR 0003's offsets. `elf_corpus.py` does the same for the
