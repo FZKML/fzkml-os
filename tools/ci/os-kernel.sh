@@ -16,7 +16,9 @@
 #    Tests that must panic or fault run in boots of their own, and one
 #    boot runs a test that fails on purpose: it must fail and name the
 #    test.
-# 4. The nested-fault backtraces symbolise (KOS-210), and the measured
+# 4. The BootInfo the two paths handed over differs only as ADR 0003 expects
+#    (KOS-110): both dumps and the report go to OUT_DIR/bootinfo.
+# 5. The nested-fault backtraces symbolise (KOS-210), and the measured
 #    timer rate is collected into OUT_DIR/timer-rate.txt (KOS-206).
 #
 # Evidence records and serial logs go to OUT_DIR. The script fails if any
@@ -175,6 +177,14 @@ python3 -I tools/ci/dual_boot.py --kernel-sha256 "$kernel_sha" \
   > "$out/dual-boot.log" || failed=1
 cat "$out/dual-boot.log"
 
+step "BootInfo on both paths (KOS-110)"
+# The suite's boot-info.dump test printed what each loader handed over. Every
+# difference must be one ADR 0003 expects, and free memory must agree within
+# the tolerance. OUT_DIR/bootinfo keeps both dumps and the report. Emulator
+# evidence only.
+python3 -I tools/ci/bootinfo_diff.py --out "$out/bootinfo" \
+  "$out/ovmf-ktest-suite/serial.log" "$out/seabios-ktest-suite/serial.log" || failed=1
+
 step "measured timer rate (KOS-206)"
 # The evidence for KOS-206: the rate the timer test measured on each boot
 # path, and the platform the kernel found. The test itself enforces the
@@ -208,6 +218,12 @@ tests = ", ".join(f"{t['name']} {t['outcome']}" for t in r["tests"])
 print(f"| `{r['name']}` | {r['expected_outcome']} | {r['outcome']} | {tests} |")
 PY
   done
+  echo
+  echo "BootInfo, UEFI against BIOS (KOS-110):"
+  echo
+  echo '```'
+  cat "$out/bootinfo/report.txt" 2>/dev/null || echo "not compared"
+  echo '```'
   echo
   echo "Measured timer rate (KOS-206):"
   echo

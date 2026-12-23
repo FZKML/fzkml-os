@@ -352,15 +352,50 @@ they share one encoder as well as one validator.
 | Field | UEFI loader (KOS-104) | BIOS loader (KOS-106) | Expected to differ (KOS-110) |
 |---|---|---|---|
 | `boot_source` | 1 | 2 | Yes |
-| Memory map | `GetMemoryMap` after the last allocation, translated | E820, translated | Granularity and firmware ranges, yes. Total `Usable` after reservations must agree within a tolerance set in KOS-110 |
+| Memory map | `GetMemoryMap` after the last allocation, translated | E820, translated | Granularity and firmware ranges, yes. Free memory (`Usable` plus `LoaderReclaimable`) must agree within 8 MiB; see "Comparing the two paths" |
 | Kernel fields | From the same ELF | From the same ELF | Virtual fields and `kernel_size`: no. `kernel_phys_start`: may differ |
-| `rsdp` | EFI configuration table (ACPI 2.0 GUID first) | Scan of the EBDA and `0xE0000`–`0xFFFFF` | Address may differ; table contents should not |
+| `rsdp` | EFI configuration table (ACPI 2.0 GUID first) | Scan of the EBDA and `0xE0000`–`0xFFFFF` | Address, revision and the table addresses in it may differ, because each firmware builds its own RSDP; the OEM ID may not |
 | `smbios_phys` | EFI configuration table (SMBIOS 3 GUID first) | Scan of `0xF0000`–`0xFFFFF` | May differ |
 | Framebuffer | GOP, if a 32-bit BGRX or RGBX mode is set | Not provided in v1 (`FRAMEBUFFER` clear) | Yes |
 | Firmware strings and revisions | From the system table | Empty and 0 | Yes |
 | `loader_name` | `fzkml-loader-uefi <version>` | `fzkml-loader-bios <version>` | Yes |
 | Entropy | CPUID bits, plus a 32-byte seed if `EFI_RNG_PROTOCOL` exists | CPUID bits only | Yes |
 | `cmdline` | From the image (KOS-105) | Same | No |
+
+### Comparing the two paths
+
+*Added in KOS-110, from the first measured dumps.* The kernel test
+`boot-info.dump` prints BootInfo in a canonical text form, and
+`tools/ci/bootinfo_diff.py` compares the dumps of the two paths in `os-kernel`.
+It sorts every difference into a class the table above expects: boot source,
+firmware info, framebuffer presence, map granularity, or loader placement
+(where each loader put the kernel, BootInfo, page tables, stack and
+initramfs). A difference with no class is a defect and fails the run. So is
+memory that one path reports as RAM and the other does not report at all, and
+memory that only one path reports as `BadMemory`.
+
+**What must agree is free memory: `Usable` plus `LoaderReclaimable`.** The
+kernel may reuse both kinds immediately. `Usable` alone is not comparable: on
+UEFI it leaves out the memory boot services were using, which is `Usable` on
+BIOS.
+
+**The tolerance is 8 MiB**, applied to the difference in total and, separately
+in each direction, to the memory that is the kernel's on one path and the
+firmware's on the other. The second bound stops two opposite errors from
+cancelling out in the total. Measured on QEMU 8.2.2 Q35 with OVMF 2024.02 and
+SeaBIOS 1.16.3:
+
+| Guest memory | Free, UEFI | Free, BIOS | Difference | `Usable` alone, UEFI / BIOS |
+|---|---|---|---|---|
+| 128 MiB | 120024 KiB | 125872 KiB | 5848 KiB | 74516 / 122424 KiB |
+| 256 MiB (CI) | 251096 KiB | 256944 KiB | 5848 KiB | 205588 / 253496 KiB |
+| 1 GiB | 1037528 KiB | 1043376 KiB | 5848 KiB | 992020 / 1039928 KiB |
+| 4 GiB | 4183256 KiB | 4189104 KiB | 5848 KiB | 4137744 / 4185656 KiB |
+
+The difference is what OVMF keeps for runtime services, ACPI and itself. It
+does not grow with the machine's memory, so the tolerance is a size, not a
+percentage. These are emulator measurements. A physical board's firmware may
+keep a different amount; its tolerance is set from that board's own dumps.
 
 The G1 claim, "identical kernel hash through dual boot" (KOS-113), refers to
 the kernel ELF bytes, which both loaders read from the same image. It does
@@ -399,7 +434,7 @@ not refer to BootInfo, which differs by design.
 | Q1 | Kernel address-space layout randomisation | Not in v1. If wanted, v2 adds a relocatable (static PIE) kernel and a randomised `kernel_virt_start` | Maintainer, with ADR 0014 (KOS-701) | G6 |
 | Q2 | Framebuffer on the BIOS path (VBE) | Not in v1; serial is mandatory on that path (KOS-106) | Session A | G1 |
 | Q3 | Where the command line comes from | A fixed file in the image written by `mkimage` (KOS-105); empty by default | Session A, KOS-105 | KOS-105 |
-| Q4 | Tolerance for "usable memory agrees" across paths | Set from the first measured Q35 dumps in KOS-110, not guessed here | Session A, KOS-110 | KOS-110 |
+| Q4 | Tolerance for "usable memory agrees" across paths | **Answered in KOS-110:** 8 MiB on `Usable` plus `LoaderReclaimable`, from measured Q35 dumps; see "Comparing the two paths" | Session A, KOS-110 | KOS-110 |
 | Q5 | Boot stack guard page | None. The stack sits in the physmap, and the kernel moves to its own guarded stacks in KOS-204 before taking interrupts | Session B | KOS-204 |
 
 ## Consequences
