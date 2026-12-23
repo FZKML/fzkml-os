@@ -87,6 +87,8 @@ STATES = ("called", "planned", "separate")
 # Workflows that are not lanes: checks every pull request gets whatever it
 # changes, reported on their own. workflow file -> its job (check) names.
 SEPARATE_CHECKS: dict[str, tuple[str, ...]] = {
+    # KOS-710: on pull requests, only the seeded parser bugs.
+    "os-security.yml": ("seeded-bugs",),
     "governance.yml": ("registry", "dco"),
     # KOS-704: two independent builds must give the same bytes.
     "os-repro.yml": ("reproducible",),
@@ -178,6 +180,12 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("tools/ci/repro-env.sh", ("image",)),
     # Run by hand for gate G1, by no lane.
     ("tools/ci/g1.sh", ()),
+    # Run by os-security.yml: seeded bugs on every pull request, the rest on
+    # its schedule.
+    ("tools/ci/fuzz-seeded.sh", ()),
+    ("tools/ci/fuzz-corpus.sh", ()),
+    ("tools/ci/test_fuzz_targets.py", ()),
+    ("tools/ci/inventory-diff.sh", ()),
     # Code that runs on the machine: kernel, loaders, drivers, services.
     ("kernel/*", ("build", "qemu", "image", "kernel", "unsafe")),
     ("boot/*", ("build", "qemu", "image", "kernel", "unsafe")),
