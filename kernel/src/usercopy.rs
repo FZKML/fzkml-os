@@ -68,7 +68,11 @@ unsafe extern "C" {
 /// instruction that may touch user memory, where to go on. RCX holds how much
 /// was left.
 pub(crate) fn resume_at(rip: u64) -> Option<u64> {
-    (rip == &raw const fzkml_usercopy_access as u64)
+    // The address of `copy` is taken so that a kernel that does not call it, as
+    // one without the tests does not yet, still has it, and with it the labels.
+    // `#[used]` would mark the kernel as a file for GNU/Linux.
+    let start = copy as *const () as u64;
+    (start <= rip && rip == &raw const fzkml_usercopy_access as u64)
         .then_some(&raw const fzkml_usercopy_done as u64)
 }
 
