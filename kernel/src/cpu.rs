@@ -215,8 +215,8 @@ fn load_idt() {
         base: &raw const IDT as u64,
     };
     // SAFETY: IDT is a static holding gates to the exception stubs, which
-    // follow the interrupt-frame convention `exceptions.rs` documents;
-    // vectors 32-255 are not present, and interrupts stay masked.
+    // follow the interrupt-frame convention `exceptions.rs` documents.
+    // Every vector has one, and interrupts are still masked.
     unsafe {
         asm!("lidt [{0}]", in(reg) &raw const idtr, options(readonly, nostack, preserves_flags));
     }

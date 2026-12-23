@@ -73,8 +73,9 @@ pub(crate) fn wait_ms(ms: u64) {
 #[allow(unsafe_code)]
 pub(crate) fn halt() -> ! {
     loop {
-        // SAFETY: `cli; hlt` only stops the CPU. With interrupts masked and
-        // no IDT, only an NMI wakes it, and the loop halts it again.
+        // SAFETY: `cli; hlt` only stops the CPU. With interrupts masked, only
+        // an NMI or a machine check wakes it. If its handler returns, the
+        // loop halts the CPU again.
         unsafe {
             asm!("cli", "hlt", options(nomem, nostack));
         }
