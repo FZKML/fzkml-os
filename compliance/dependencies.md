@@ -40,6 +40,7 @@ A crate in more than one class is counted once per class.
 | `fzkml-test-stub-efi` | `guest-test` | `x86_64-unknown-uefi` |
 | `fzkml-test-stub-boot` | `guest-test` | `x86_64-unknown-uefi` |
 | `fzkml-qemu` | `host-tool` | `x86_64-unknown-linux-gnu` |
+| `fzkml-crashdisk` | `host-tool` | `x86_64-unknown-linux-gnu` |
 | `fzkml-qtest` | `host-tool` | `x86_64-unknown-linux-gnu` |
 | `fzkml-mkimage` | `host-tool` | `x86_64-unknown-linux-gnu` |
 | `fzkml-symbolize` | `host-tool` | `x86_64-unknown-linux-gnu` |

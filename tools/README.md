@@ -39,6 +39,9 @@ Host-side tools.
 - `qtest/`: host tests that drive QEMU's device models through its qtest
   socket, with a CPU that only halts and no kernel (KOS-403). They run in
   `os-qemu`; locally, `cargo test -p fzkml-qtest -- --ignored`.
+- `crashdisk/`: a disk for QEMU, over NBD, that logs every write and flush and
+  builds what a power cut could leave behind at any point (KOS-410). The
+  model and its limits are in `src/lib.rs`.
 - `fixtures/pilot-a1/`: import, verification and hosted baseline for the
   pilot-a1 fixtures (KOS-012); see `fixtures/pilot-a1/README.md`.
   `compare_baseline.py` compares a fresh hosted baseline with the stored one
