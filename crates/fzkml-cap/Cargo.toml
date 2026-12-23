@@ -1,0 +1,19 @@
+[package]
+name = "fzkml-cap"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Capability tables, derivation, quotas and object lifetime for the FZKML kernel (KOS-305)"
+
+[lib]
+bench = false
+doctest = false
+
+[dependencies]
+fzkml-abi = { path = "../fzkml-abi" }
+
+[lints]
+workspace = true

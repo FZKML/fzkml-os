@@ -32,8 +32,8 @@ use fzkml_boot_info::{BootInfo, MemoryKind, PAGE_SIZE};
 use fzkml_sync::{IrqSpinLock, LocksHeld, SpinLock, assert_no_locks_held, check_no_locks_held};
 
 use crate::{
-    EXIT_FAIL, EXIT_PASS, apic, arch, clock, devmap, frames, heap, irq, kprintln, process, sched,
-    serial, stack, usercopy, vm,
+    EXIT_FAIL, EXIT_PASS, apic, arch, caps, clock, devmap, frames, heap, irq, kprintln, process,
+    sched, serial, stack, usercopy, vm,
 };
 
 /// What a test must do to pass.
@@ -390,6 +390,24 @@ pub(crate) static TESTS: &[Test] = &[
         expect: Expect::Pass,
         suite: true,
         run: syscall_preempted,
+    },
+    Test {
+        name: "caps.calls-from-ring3",
+        expect: Expect::Pass,
+        suite: true,
+        run: caps_calls_from_ring3,
+    },
+    Test {
+        name: "caps.revoked-while-in-use",
+        expect: Expect::Pass,
+        suite: true,
+        run: caps_revoked_while_in_use,
+    },
+    Test {
+        name: "caps.teardown",
+        expect: Expect::Pass,
+        suite: true,
+        run: caps_teardown,
     },
     Test {
         name: "selftest.should-panic",
@@ -1211,11 +1229,8 @@ fn heap_stress(_: &BootInfo<'_>) -> Result<(), &'static str> {
             free.free_frames,
             free_after.free_frames
         );
-        check(
-            s.live == 0 && s.live_bytes == 0 && s.mapped == 0,
-            "allocations left at the end",
-        )?;
-        check(s == heap_before, "heap counters changed")?;
+        // Every counter: live and mapped bytes among them.
+        check(s == heap_before, "allocations left at the end")?;
         check(tables_after == tables, "empty page tables kept")?;
         check(free_after == free, "not the starting frame counters")?;
     }
@@ -1248,7 +1263,8 @@ fn heap_cap_and_recovery(_: &BootInfo<'_>) -> Result<(), &'static str> {
     drop(blocks);
     drop(Box::new(1u64));
     let after = heap::stats();
-    check(after.live == 0 && after.mapped == 0, "blocks left mapped")?;
+    let left = |s: &fzkml_allocator::Stats| (s.live, s.live_bytes, s.mapped, s.slabs, s.large);
+    check(left(&after) == left(&before), "blocks left mapped")?;
     check(frames::stats() == free, "not the starting frame counters")
 }
 
@@ -2022,6 +2038,22 @@ mod user_programs {
         "    inc qword ptr [r15]",
         "    jmp 2b",
         "3:  ud2",
+        ".org fzkml_user_start + 26 * 128", // 26: identify slot 1 until it fails
+        "    mov r15, rdi",
+        "2:  mov eax, 6",
+        "    mov edi, 1",
+        "    xor esi, esi",
+        "    xor edx, edx",
+        "    xor r10d, r10d",
+        "    xor r8d, r8d",
+        "    xor r9d, r9d",
+        "    syscall",
+        "    test rax, rax",
+        "    jne 3f",
+        "    inc qword ptr [r15]",
+        "    jmp 2b",
+        "3:  mov [r15 + 8], rax",
+        "    ud2",
         "fzkml_user_end:",
         ".popsection",
     );
@@ -2360,6 +2392,16 @@ type CallRegs = [u64; 7];
 /// Make `calls` from ring 3, one after the other; returns the registers after
 /// each. The program ends with an undefined instruction.
 fn user_calls(info: &BootInfo<'_>, calls: &[CallRegs]) -> Result<Vec<CallRegs>, &'static str> {
+    user_calls_with(info, calls, &mut |_| Ok(()))
+}
+
+/// [`user_calls`], with each process set up by `prepare` first. The process
+/// is killed after its calls.
+fn user_calls_with(
+    info: &BootInfo<'_>,
+    calls: &[CallRegs],
+    prepare: &mut dyn FnMut(&Arc<process::Process>) -> Result<(), &'static str>,
+) -> Result<Vec<CallRegs>, &'static str> {
     let mut out = Vec::new();
     // 64 bytes a call, and one more for the end marker.
     for batch in calls.chunks(62) {
@@ -2369,11 +2411,13 @@ fn user_calls(info: &BootInfo<'_>, calls: &[CallRegs]) -> Result<Vec<CallRegs>, 
         }
         page.extend([0xFF; 8]);
         let (p, data) = user_process(&page)?;
+        prepare(&p)?;
         let t = start_program(&p, 21)?;
         let process::End::Fault(r) = p.wait() else {
             return Err("the program ended early");
         };
         sched::join(t).map_err(|_| "join refused")?;
+        p.kill();
         check(r[1] == 6, "the program faulted before its end")?;
         for i in 0..batch.len() as u64 {
             let w = |j| read_frame(info, data, 8 * i + j);
@@ -2542,4 +2586,211 @@ fn syscall_preempted(info: &BootInfo<'_>) -> Result<(), &'static str> {
             "not preempted",
         )
     })
+}
+
+// --- KOS-305: capabilities --------------------------------------------------
+
+use fzkml_abi::{ObjectType, Right};
+use fzkml_cap::{KERNEL, NewProcess};
+
+/// The kernel's slots the tests use: two for a process, then an endpoint, and
+/// two for another process.
+const TEST_SLOT: u32 = 900;
+const TEST_PROCESS: NewProcess = NewProcess {
+    quota: 1 << 20,
+    slots: 32,
+};
+
+/// Destroy what the tests put in the kernel's slots.
+fn clear_test_slots() {
+    for slot in TEST_SLOT..TEST_SLOT + 5 {
+        // Some are empty.
+        let _ = caps::delete_kernel_slot(slot);
+    }
+    caps::with(|c| c.assert_invariants());
+}
+
+/// A process uses what it holds as ADR 0007 says, and nothing it was not
+/// given.
+fn caps_calls_from_ring3(info: &BootInfo<'_>) -> Result<(), &'static str> {
+    use fzkml_abi::{Error, IDENTIFY_ORIGINAL};
+    let bit = |r: Right| u64::from(r.bit());
+    let (copy, send, recv, control) = (
+        bit(Right::Copy),
+        bit(Right::Send),
+        bit(Right::Receive),
+        bit(Right::Control),
+    );
+    let ep = u64::from(ObjectType::Endpoint.defined_rights());
+    let own = bit(Right::Create) | copy;
+    let e = |e: Error| (e, [0; 4]);
+    let ok = (Error::Ok, [0; 4]);
+    // The call and a0 to a5; the status and results. Slot 1 holds the
+    // process itself, with CREATE and COPY.
+    type Returned = (Error, [u64; 4]);
+    let cases: [(CallRegs, Returned); 35] = [
+        ([6, 1, 0, 0, 0, 0, 0], (Error::Ok, [1, own, 0, 0])),
+        // Slots it was never granted.
+        ([6, 2, 0, 0, 0, 0, 0], e(Error::EmptySlot)),
+        ([6, 32, 0, 0, 0, 0, 0], e(Error::InvalidSlot)),
+        ([6, 900, 0, 0, 0, 0, 0], e(Error::InvalidSlot)),
+        ([1, 2, 0, 3, copy, 0, 0], e(Error::EmptySlot)),
+        ([18, 1, 0, 0, 0, 0, 0], e(Error::InsufficientRights)),
+        ([1, 1, 0, 3, own | control, 0, 0], e(Error::RightsNotSubset)),
+        ([1, 1, 0, 3, own | send, 0, 0], e(Error::UndefinedRights)),
+        ([40, 1, 0, 0, 0, 0, 0], e(Error::WrongType)),
+        // An endpoint of its own, a badged child, and a child of that.
+        ([16, 1, 4, 3, 0, 0, 0], ok),
+        ([16, 1, 4, 3, 0, 0, 0], e(Error::SlotOccupied)),
+        ([16, 1, 11, 9, 0, 0, 0], e(Error::InvalidArgument)),
+        (
+            [6, 3, 0, 0, 0, 0, 0],
+            (Error::Ok, [4, ep | IDENTIFY_ORIGINAL, 0, 0]),
+        ),
+        ([2, 3, 0, 4, send | copy, 7, 0], ok),
+        ([6, 4, 0, 0, 0, 0, 0], (Error::Ok, [4, send | copy, 7, 0])),
+        ([2, 4, 0, 5, send, 8, 0], e(Error::BadgeAlreadySet)),
+        ([1, 4, 0, 5, send | recv, 0, 0], e(Error::RightsNotSubset)),
+        ([1, 4, 0, 5, send, 0, 0], ok),
+        ([1, 5, 0, 6, send, 0, 0], e(Error::InsufficientRights)),
+        ([3, 5, 0, 6, 0, 0, 0], ok),
+        ([6, 5, 0, 0, 0, 0, 0], e(Error::EmptySlot)),
+        ([5, 3, 0, 0, 0, 0, 0], ok),
+        ([6, 4, 0, 0, 0, 0, 0], e(Error::EmptySlot)),
+        ([6, 6, 0, 0, 0, 0, 0], e(Error::EmptySlot)),
+        // A child process, given an endpoint, killed and deleted.
+        ([17, 1, 3, 7, 8, 1 << 21, 16], e(Error::QuotaExceeded)),
+        ([17, 1, 3, 7, 8, 1 << 18, 16], ok),
+        ([1, 3, 7, 1, send, 0, 0], ok),
+        ([1, 3, 7, 1, send, 0, 0], e(Error::SlotOccupied)),
+        ([19, 7, 0, 0, 0, 0, 0], (Error::Ok, [0, 0, 0, 0])),
+        ([18, 7, 0, 0, 0, 0, 0], ok),
+        ([19, 7, 0, 0, 0, 0, 0], (Error::Ok, [3, 2, 0, 0])),
+        ([1, 3, 7, 2, send, 0, 0], e(Error::InvalidArgument)),
+        ([6, 8, 0, 0, 0, 0, 0], e(Error::EmptySlot)),
+        ([4, 7, 0, 0, 0, 0, 0], ok),
+        ([19, 7, 0, 0, 0, 0, 0], e(Error::EmptySlot)),
+    ];
+    let result = scheduled(|| {
+        let calls = cases.map(|c| c.0);
+        let got = user_calls_with(info, &calls, &mut |p| {
+            let id = caps::adopt(p, TEST_SLOT, TEST_PROCESS).map_err(|_| "not adopted")?;
+            caps::with(|c| c.grant(TEST_SLOT, (id, 1), own as u32)).map_err(|_| "not granted")
+        })?;
+        for ((call, (status, results)), g) in cases.iter().zip(&got) {
+            let nr = fzkml_abi::Syscall::from_code(call[0]).ok_or("bad test")?;
+            let mut want = *call;
+            want[0] = status.code();
+            let n = nr.result_count();
+            want[1..=n].copy_from_slice(&results[..n]);
+            kprintln!(
+                "fzkml-caps: {} {:x?}: {}",
+                nr.name(),
+                &call[1..],
+                status.name()
+            );
+            if *g != want {
+                kprintln!("ktest: expected {want:x?}, got {g:x?}");
+                return Err("a capability call returned something else");
+            }
+        }
+        Ok(())
+    });
+    clear_test_slots();
+    result
+}
+
+/// A process that uses a capability all the time loses it at the revocation.
+fn caps_revoked_while_in_use(info: &BootInfo<'_>) -> Result<(), &'static str> {
+    let result = scheduled(|| {
+        let (p, data) = user_process(&[])?;
+        let id = caps::adopt(&p, TEST_SLOT, TEST_PROCESS).map_err(|_| "not adopted")?;
+        caps::with(|c| {
+            let kind = ObjectType::Endpoint;
+            c.create_boot_object(kind, TEST_SLOT + 2, 0, caps::Payload::None)?;
+            c.grant(TEST_SLOT + 2, (id, 1), Right::Send.bit())
+        })
+        .map_err(|_| "no endpoint")?;
+        let t = start_program(&p, 26)?;
+        sched::sleep_ns(50 * MS);
+        check(
+            p.state() == fzkml_abi::ProcessState::Running,
+            "lost it early",
+        )?;
+        let (count, start) = (read_frame(info, data, 0), clock::now_ns());
+        caps::with(|c| c.revoke(KERNEL, TEST_SLOT + 2)).map_err(|_| "not revoked")?;
+        let took = clock::now_ns() - start;
+        // Nothing ran in between: the lock is held and there is one CPU.
+        let at_return = read_frame(info, data, 0);
+        p.wait();
+        sched::join(t).map_err(|_| "join refused")?;
+        let (after, status) = (read_frame(info, data, 0), read_frame(info, data, 1));
+        kprintln!(
+            "fzkml-caps: revoked in {took} ns after {count} uses; {} more until it noticed, then status {status}",
+            after - at_return
+        );
+        check(count > 1000, "it did not use the capability")?;
+        // One call may have finished before the revocation and not be counted.
+        check(after - at_return <= 1, "used after the revocation returned")?;
+        check(status == fzkml_abi::Error::EmptySlot.code(), "wrong error")?;
+        p.kill();
+        Ok(())
+    });
+    clear_test_slots();
+    result
+}
+
+/// Killing a process takes along its table, its objects and its children, and
+/// all of the kernel's memory comes back.
+fn caps_teardown(info: &BootInfo<'_>) -> Result<(), &'static str> {
+    clear_test_slots();
+    // The list of objects grows to what the first round needs, and stays.
+    for round in 0..2 {
+        teardown_round(info, round > 0)?;
+    }
+    Ok(())
+}
+
+fn teardown_round(info: &BootInfo<'_>, exact: bool) -> Result<(), &'static str> {
+    let quota = || caps::with(|c| c.quota(KERNEL));
+    sched::reclaim();
+    let before = (frames::stats(), heap::stats().live_bytes, quota());
+    let result = scheduled(|| {
+        // Ten children, each with an endpoint of the parent's.
+        let mut calls: Vec<CallRegs> = Vec::new();
+        calls.push([16, 1, 4, 2, 0, 0, 0]);
+        for i in 0..10 {
+            let slot = 3 + 2 * i;
+            calls.push([17, 1, 2, slot, slot + 1, 1 << 15, 16]);
+            calls.push([1, 2, slot, 5, 1 << 3, 0, 0]);
+        }
+        let mut child = None;
+        let got = user_calls_with(info, &calls, &mut |p| {
+            let id = caps::adopt(p, TEST_SLOT, TEST_PROCESS).map_err(|_| "not adopted")?;
+            let rights = Right::Create.bit() | Right::Copy.bit();
+            child = Some(id);
+            caps::with(|c| c.grant(TEST_SLOT, (id, 1), rights)).map_err(|_| "not granted")
+        })?;
+        check(got.iter().all(|g| g[0] == 0), "a call failed")?;
+        // `user_calls_with` has killed the process.
+        let id = child.ok_or("no process")?;
+        caps::with(|c| {
+            c.assert_invariants();
+            check(c.quota(id) == Some((0, 0)), "a dead process has a quota")?;
+            let (mut held, mut all) = (0, 0);
+            c.for_each(&mut |(p, _), _, _| {
+                held += u32::from(p == id);
+                all += 1;
+            });
+            kprintln!("fzkml-caps: after the kill {held} of {all} capabilities are its own");
+            check(held == 0, "a dead process holds something")
+        })
+    });
+    clear_test_slots();
+    result?;
+    sched::reclaim();
+    let after = (frames::stats(), heap::stats().live_bytes, quota());
+    kprintln!("fzkml-caps: teardown: {before:?} -> {after:?}");
+    check(after.2 == before.2, "quota leaked")?;
+    check(!exact || after == before, "memory leaked")
 }

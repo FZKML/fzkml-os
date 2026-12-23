@@ -29,6 +29,7 @@ extern crate alloc;
 
 mod apic;
 mod arch;
+mod caps;
 mod clock;
 mod cpu;
 mod devmap;
@@ -187,6 +188,7 @@ extern "sysv64" fn kernel_main(boot_info: u64) -> ! {
     platform::init(&info);
     usercopy::init();
     syscall::init();
+    caps::init();
     match sched::init() {
         Ok(idle) => kprintln!(
             "sched: {} threads at most, tick {} Hz, slice {} ticks; idle thread {idle}",

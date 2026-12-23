@@ -22,7 +22,8 @@
 #    timer rate is collected into OUT_DIR/timer-rate.txt (KOS-206), and the
 #    threads' progress into OUT_DIR/sched-progress.txt (KOS-209), and the user
 #    programs' fault reports into OUT_DIR/user-faults.txt (KOS-303) and what
-#    their system calls returned into OUT_DIR/syscalls.txt (KOS-304).
+#    their system calls returned into OUT_DIR/syscalls.txt (KOS-304),
+#    and their capability calls into OUT_DIR/capabilities.txt (KOS-305).
 #
 # Evidence records and serial logs go to OUT_DIR. The script fails if any
 # case differs from its expectation or a record fails validation.
@@ -53,6 +54,7 @@ cargo "+$nightly" miri test --locked -p fzkml-memory --test examples
 cargo "+$nightly" miri test --locked -p fzkml-allocator --test heap -- --skip random_operations
 cargo "+$nightly" miri test --locked -p fzkml-sched --test policy -- --skip random_operations
 cargo "+$nightly" miri test --locked -p fzkml-syscall --test dispatch -- --skip fuzz_corpus
+cargo "+$nightly" miri test --locked -p fzkml-cap --test model -- --skip exhaustively
 cargo "+$nightly" miri test --locked -p fzkml-paging --test model -- --skip random_operations
 MIRIFLAGS="-Zmiri-disable-isolation" cargo "+$nightly" miri test --locked -p fzkml-acpi --lib --test tables -- --skip fuzz_target
 
@@ -263,6 +265,21 @@ for fw in ovmf seabios; do
   grep '^fzkml-syscall: ' "$log" | sed "s/^/$fw: /" >> "$calls" || true
 done
 cat "$calls"
+
+step "capabilities (KOS-305)"
+# The evidence for KOS-305: what a process could do with the slots it holds and
+# those it does not, and when a revoked one stopped working.
+caps="$out/capabilities.txt"
+: > "$caps"
+for fw in ovmf seabios; do
+  log="$out/$fw-ktest-suite/serial.log"
+  if ! grep -q '^fzkml-caps: revoked in ' "$log"; then
+    echo "$fw: the suite log lacks the capability results" >&2
+    failed=1
+  fi
+  grep '^fzkml-caps: ' "$log" | sed "s/^/$fw: /" >> "$caps" || true
+done
+cat "$caps"
 
 {
   echo "## os-kernel"

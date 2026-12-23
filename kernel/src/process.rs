@@ -17,13 +17,14 @@
 use alloc::sync::Arc;
 
 use fzkml_abi::{FAULT_WORDS, ProcessState};
+use fzkml_cap::ObjId;
 use fzkml_sched::ThreadId;
 use fzkml_sync::IrqSpinLock;
 
 use crate::exceptions::Frame;
 use crate::sched::{self, SpawnError};
 use crate::vm::{self, UserSpace};
-use crate::{cpu, irq};
+use crate::{caps, cpu, irq};
 
 /// The data words of a FAULT report (ADR 0008, "Reports").
 pub(crate) type FaultReport = [u64; FAULT_WORDS];
@@ -38,13 +39,20 @@ pub(crate) enum End {
     /// `proc_exit`, with this status.
     Exited(u64),
     Killed,
+    /// Its `Process` object was destroyed.
+    Destroyed,
 }
 
 #[derive(Debug)]
 struct State {
     state: ProcessState,
+    /// What its supervisor is told: the first fault or end.
     end: Option<End>,
+    /// How it became `Dead`.
+    exit: Option<End>,
     supervisor: Option<ThreadId>,
+    /// Its object, if it has a capability table.
+    id: Option<ObjId>,
     /// Where its thread starts.
     entry: Option<UserEntry>,
 }
@@ -85,7 +93,9 @@ impl Process {
             state: IrqSpinLock::new(State {
                 state: ProcessState::Created,
                 end: None,
+                exit: None,
                 supervisor: None,
+                id: None,
                 entry: None,
             }),
         })
@@ -129,9 +139,41 @@ impl Process {
         })
     }
 
-    /// End the process. Its thread is gone once it is joined.
+    /// The process's object, if it has a capability table.
+    pub(crate) fn id(&self) -> Option<ObjId> {
+        self.state.lock().id
+    }
+
+    pub(crate) fn set_id(&self, id: ObjId) {
+        self.state.lock().id = Some(id);
+    }
+
+    /// `proc_status`: the state, how it ended (ADR 0008's EXIT cause) and the
+    /// status it gave; zeros while it has not.
+    pub(crate) fn status(&self) -> (ProcessState, u64, u64) {
+        let s = self.state.lock();
+        let (cause, status) = match s.exit {
+            Some(End::Exited(status)) => (1, status),
+            Some(End::Killed) => (2, 0),
+            Some(End::Destroyed) => (3, 0),
+            Some(End::Fault(_)) | None => (0, 0),
+        };
+        (s.state, cause, status)
+    }
+
+    /// End the process, and take what it holds and pays for. Its thread is
+    /// gone once it is joined.
     pub(crate) fn kill(&self) {
-        wake(self.die(End::Killed));
+        // Dead first, so that its thread cannot start another call.
+        self.end(End::Killed);
+        if let Some(id) = self.id() {
+            caps::exit(id);
+        }
+    }
+
+    /// Make the process `Dead` and tell its supervisor.
+    pub(crate) fn end(&self, how: End) {
+        wake(self.die(how));
     }
 
     /// Make the process `Dead`; returns the supervisor to wake. How it ended
@@ -139,6 +181,7 @@ impl Process {
     fn die(&self, end: End) -> Option<ThreadId> {
         let mut s = self.state.lock();
         s.state = ProcessState::Dead;
+        s.exit.get_or_insert(end);
         if s.end.is_some() {
             return None;
         }
@@ -195,7 +238,14 @@ fn user_thread(_: u64) {
 
 /// `proc_exit` by the calling thread, which ends in [`before_user`].
 pub(crate) fn exit_current(status: u64) {
-    wake(sched::with_process(|p| p.die(End::Exited(status))).flatten());
+    let died = sched::with_process(|p| (p.die(End::Exited(status)), p.id()));
+    if let Some((supervisor, id)) = died {
+        if let Some(id) = id {
+            caps::exit(id);
+        }
+        // Told once everything is gone.
+        wake(supervisor);
+    }
 }
 
 /// The last thing before every return to ring 3, with interrupts masked: a

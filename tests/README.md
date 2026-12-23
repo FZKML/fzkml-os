@@ -142,6 +142,34 @@ In the kernel, called from ring 3:
 `tools/ci/os-kernel.sh` collects the `fzkml-syscall:` lines into
 `syscalls.txt`. The fuzz log is `dispatch.log` of `tools/ci/os-fuzz.sh`.
 
+## Capabilities (KOS-305)
+
+`crates/fzkml-cap` holds the tables, the derivation tree, quotas and object
+lifetime, and is tested on the host:
+
+- `rights_never_increase_exhaustively` tries every type, every set of rights a
+  source can have and every set that can be asked for, which covers one copy
+  completely, and so by induction any number of them;
+- one case for each row of ADR 0007's failure tables, each with later rows
+  failing too, to check the order, and each leaving the state unchanged;
+- processes that end with children, with objects paid for elsewhere, and with
+  the originals of their own ancestors;
+- random operations by nested processes. After each, invariants I1 to I3, I7, I8
+  and I10 hold over the whole state, a failure has changed nothing (I6), and a
+  success exactly what the ADR says, compared with the descendants found by
+  following parents (I4, I5, I9). `FZKML_PROPTEST_CASES` sets how many.
+
+In the kernel:
+
+| Test | Checks |
+|---|---|
+| `caps.calls-from-ring3` | 35 calls from ring 3: slots the process was never granted are refused, and copy, mint, move, revoke, delete, identify, and the creation and killing of a child do what ADR 0007 says |
+| `caps.revoked-while-in-use` | A process that uses a capability all the time gets `EmptySlot` from the first call after the revocation |
+| `caps.teardown` | Killing a process with ten children empties their tables, and frames, heap and quota return to where they were |
+
+`tools/ci/os-kernel.sh` collects the `fzkml-caps:` lines into
+`capabilities.txt`: the evidence artifact.
+
 ## Symbolising a kernel backtrace (KOS-210)
 
 A panic or fatal exception prints `fzkml-diag: build-id ...` and

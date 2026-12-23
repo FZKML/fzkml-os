@@ -141,7 +141,7 @@ fzkml-kernel	kernel/src/ktest.rs	sched_switch_keeps_registers	unsafe-block	cdbe6
 fzkml-kernel	kernel/src/ktest.rs	shadow_bitmap	unsafe-block	c48df32291b5
 fzkml-kernel	kernel/src/ktest.rs	stamp_block	unsafe-block	8615ede85b2c
 fzkml-kernel	kernel/src/ktest.rs	user_code	unsafe-block	364896eb65df
-fzkml-kernel	kernel/src/ktest.rs	user_programs	global_asm	046c3d229e46
+fzkml-kernel	kernel/src/ktest.rs	user_programs	global_asm	963a681271dc
 fzkml-kernel	kernel/src/ktest.rs	vm_exec_data_faults	unsafe-block	3f4ee0b6692a
 fzkml-kernel	kernel/src/ktest.rs	vm_guard_page_faults	unsafe-block	131572c2106d
 fzkml-kernel	kernel/src/ktest.rs	vm_map_unmap_round_trip	unsafe-block	e774bae3880a
