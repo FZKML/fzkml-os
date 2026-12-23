@@ -173,7 +173,7 @@ otherwise.
 
 | # | Decision | Recommended default | Owner | Evidence needed | Needed by |
 |---|---|---|---|---|---|
-| U1 | Who is the independent reviewer? | None appointed. Every record says "reviewed by author and maintainer only". Unsafe-code changes need a second person (docs/UNSAFE-POLICY.md), so U1 is needed for the first unsafe change after KOS-008 lands | Maintainer | A named person who has not written the code under review | First change to the unsafe inventory; at the latest G2 |
+| U1 | Who is the independent reviewer? | None appointed. Every record says "reviewed by author and maintainer only". Unsafe-code changes need the maintainer's SSH-signed sign-off, not a second person, while there is one maintainer (docs/UNSAFE-POLICY.md) | Maintainer | A named person who has not written the code under review | At the latest G2 |
 | U2 | Which reference x86-64 machine? | A board with serial output, inspectable firmware settings, documented storage and Ethernet controllers, and a repeatable power-cut fixture | Maintainer, KOS-003 ([#4](https://github.com/FZKML/fzkml-os/issues/4)) | Board record with PCI IDs and firmware revision | G1 on hardware (KOS-111) |
 | U3 | Physical BIOS boot if the reference board has no CSM | Track it separately on a second, older board; G1 on QEMU/SeaBIOS is not delayed by it | Maintainer | Board record for the second machine | KOS-112 |
 | U4 | Which device firmware may be redistributed in images? | None, until each blob's licence is checked and recorded in the ledger | Maintainer | Licence per blob in `compliance/dependencies.toml` | First driver that needs a blob |
