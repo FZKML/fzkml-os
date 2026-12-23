@@ -28,6 +28,7 @@ A crate in more than one class is counted once per class.
 | `fzkml-boot-info` | `guest` | `x86_64-unknown-none` |
 | `fzkml-acpi` | `guest` | `x86_64-unknown-none` |
 | `fzkml-paging` | `guest` | `x86_64-unknown-none` |
+| `fzkml-abi` | `guest` | `x86_64-unknown-none` |
 | `fzkml-memory` | `guest` | `x86_64-unknown-none` |
 | `fzkml-elf` | `guest` | `x86_64-unknown-none` |
 | `fzkml-kernel` | `guest` | `x86_64-unknown-none` |
@@ -61,7 +62,7 @@ that added its ledger entry.
 | `syn` | 2.0.119 | `fzkml-unsafe-audit` | Parse workspace Rust source to inventory unsafe sites. | KOS-008 (#9) |
 | `toml` | 1.2.3 | `fzkml-deps-ledger`, `fzkml-unsafe-audit` | Read Cargo.toml manifests, the unsafe allow-list and this ledger. | KOS-008 (#9) |
 | `uefi` | 0.42.0 | `fzkml-boot-uefi` | UEFI loader (ADR 0004, step 1): entry point, boot-services wrappers for allocation, the simple file system, GOP, EFI_RNG_PROTOCOL and the configuration table. Default features off (no alloc, logger or panic handler). Brings uefi-raw, uefi-macros, ucs2, uguid, ptr_meta, bit_field, log and bitflags. Not used for ExitBootServices: its wrapper resets the machine through runtime services on failure, which ADR 0004 forbids. ADR 0004 asks for its unsafe code to be read on admission; see the KOS-104 PR for what was read. | KOS-104 (#21) |
-| `zerocopy` | 0.8.66 | `fzkml-boot-bios`, `fzkml-boot-info`, `fzkml-boot-uefi`, `fzkml-test-stub-boot` | BootInfo v1 layout types read from bytes at any address without unsafe code (ADR 0003). Feature `derive` only; default features off. First crate in the guest class. zerocopy itself contains unsafe code, and its derives generate the trait impls that our crate would otherwise need unsafe code for; that is the trust being admitted. The kernel-boot test stub (KOS-103) uses it, default features off, only to cast its scratch pages to memory-map entries. | KOS-101 (#18) |
+| `zerocopy` | 0.8.66 | `fzkml-abi`, `fzkml-boot-bios`, `fzkml-boot-info`, `fzkml-boot-uefi`, `fzkml-test-stub-boot` | BootInfo v1 layout types read from bytes at any address without unsafe code (ADR 0003). Feature `derive` only; default features off. First crate in the guest class. zerocopy itself contains unsafe code, and its derives generate the trait impls that our crate would otherwise need unsafe code for; that is the trust being admitted. The kernel-boot test stub (KOS-103) uses it, default features off, only to cast its scratch pages to memory-map entries. fzkml-abi (KOS-302) uses it for the IPC buffer and StartInfo layouts of ADR 0008. | KOS-101 (#18) |
 
 ## Every third-party crate
 
@@ -214,6 +215,8 @@ in, or is linked into, an FZKML OS image. File hashes are checked by
 |---|---|---|---|
 | `actions/checkout` | `3d3c42e5aac5ba805825da76410c181273ba90b1` | v7.0.1 | KOS-010 (#11) |
 | `actions/upload-artifact` | `cf430e030ddbb5b0abf93d22962f4752f3646cd9` | v7.0.2 | KOS-010 (#11) |
+| `actions/cache/restore` | `55cc8345863c7cc4c66a329aec7e433d2d1c52a9` | v6.1.0 | KOS-009 (#10) |
+| `actions/cache/save` | `55cc8345863c7cc4c66a329aec7e433d2d1c52a9` | v6.1.0 | KOS-009 (#10) |
 
 ## CI tools
 

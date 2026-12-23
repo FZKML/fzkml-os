@@ -72,6 +72,12 @@ pub(crate) static TESTS: &[Test] = &[
         run: cmdline_selects_ktest,
     },
     Test {
+        name: "boot-info.dump",
+        expect: Expect::Pass,
+        suite: true,
+        run: boot_info_dump,
+    },
+    Test {
         name: "arch.pit-wait",
         expect: Expect::Pass,
         suite: true,
@@ -142,6 +148,12 @@ pub(crate) static TESTS: &[Test] = &[
         expect: Expect::Pass,
         suite: true,
         run: clock_monotonic,
+    },
+    Test {
+        name: "clock.hpet-wrap",
+        expect: Expect::Pass,
+        suite: true,
+        run: clock_hpet_wrap,
     },
     Test {
         name: "timer.tick-rate",
@@ -380,6 +392,13 @@ fn cmdline_selects_ktest(info: &BootInfo<'_>) -> Result<(), &'static str> {
             .any(|w| w == "fzkml.test=ktest" || w.starts_with("fzkml.ktest=")),
         "command line does not select ktest",
     )
+}
+
+/// Print BootInfo in the canonical text form (KOS-110). `os-kernel` compares
+/// the dumps of the two boot paths with `tools/ci/bootinfo_diff.py`. Serial
+/// only: the dump is for that tool, not for the screen.
+fn boot_info_dump(info: &BootInfo<'_>) -> Result<(), &'static str> {
+    fzkml_boot_info::dump(info, &mut serial::Serial).map_err(|_| "writing the dump failed")
 }
 
 /// The PIT busy-wait returns.
@@ -685,6 +704,32 @@ fn clock_calibrated(_: &BootInfo<'_>) -> Result<(), &'static str> {
         got.abs_diff(want) * 100 <= want * TICK_TOLERANCE_PERCENT,
         "clock and PIT disagree by more than 10 %",
     )
+}
+
+/// HPET tick differences across a counter wrap: a 32-bit counter keeps
+/// only the low 32 bits (whatever the upper half of the read holds), a
+/// 64-bit one wraps at 2^64. QEMU's HPET is 64 bits wide, so the boot never
+/// takes the 32-bit path; this checks the arithmetic the calibration uses.
+fn clock_hpet_wrap(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    let cases: [(u64, u64, bool, u64); 6] = [
+        // 32-bit: no wrap, a wrap, a wrap with garbage in the upper half,
+        // and the same reading twice.
+        (0x1000, 0x1100, false, 0x100),
+        (0xFFFF_FF00, 0x100, false, 0x200),
+        (0xABCD_0000_FFFF_FFF0, 0x10, false, 0x20),
+        (0x1234, 0x1234, false, 0),
+        // 64-bit: no wrap and a wrap at 2^64.
+        (0xFFFF_FF00, 0x1_0000_0100, true, 0x200),
+        (u64::MAX - 0xF, 0x10, true, 0x20),
+    ];
+    for (start, now, wide, want) in cases {
+        let got = clock::hpet_ticks_between(start, now, wide);
+        if got != want {
+            kprintln!("ktest: hpet {start:#x} -> {now:#x} wide {wide}: {got:#x}, want {want:#x}");
+            return Err("HPET tick difference wrong across a wrap");
+        }
+    }
+    Ok(())
 }
 
 /// 10^6 reads of the clock never go backwards, nor does the source under

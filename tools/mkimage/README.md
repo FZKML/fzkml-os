@@ -8,14 +8,15 @@ Builds the one disk image both boot paths use (KOS-105,
 cargo run -p fzkml-mkimage -- \
   --loader-efi BOOTX64.EFI --kernel kernel.elf \
   [--initrd initrd.img] [--cmdline cmdline.txt] [--esp-mib 128] \
+  [--bios-stage1 stage1.bin --bios-stage2 stage2.bin] \
   --out disk.img [--manifest manifest.json]
 ```
 
 | LBA | Contents |
 |---|---|
-| 0 | Protective MBR; bytes 0–439 zero (BIOS stage 1 arrives with KOS-106) |
+| 0 | Protective MBR; bytes 0–439 hold BIOS stage 1 with stage 2's LBA patched in, or zeros when no stages are given |
 | 1–33 | Primary GPT |
-| 2048–4095 | Partition 1, BIOS boot: the boot map at 2048, then room for stage 2 |
+| 2048–4095 | Partition 1, BIOS boot: the boot map at 2048, then stage 2 at 2049 |
 | 8192– | Partition 2, ESP: FAT32, label `FZKML`, `\EFI\BOOT\BOOTX64.EFI`, `\FZKML\KERNEL.ELF`, `\FZKML\INITRD.IMG`, `\FZKML\CMDLINE.TXT` |
 | last 33 | Backup GPT |
 
@@ -41,8 +42,9 @@ It does not validate the kernel ELF: the loaders do that with `fzkml-elf`.
 
 - `tools/ci/os-image.sh` (`os-image` workflow) is the KOS-105 acceptance test:
   - it builds two images from the same inputs, in separate directories and processes, and requires equal digests;
-  - it cuts the kernel out of the image by the manifest's LBA and by the boot map's LBA with `dd`, and requires both to hash to the standalone ELF.
-- `tools/ci/os-qemu.sh` boots an image with the EFI test stub as `BOOTX64.EFI` under the pinned OVMF. That shows real UEFI firmware finds and runs the loader on this GPT and FAT32.
+  - it cuts the kernel and the initramfs out of the image by the manifest's LBA and by the boot map's LBA with `dd`, and requires each to hash to its input;
+  - it checks both BIOS stages in the image, and the manifest's SHA-256 of every input.
+- `tools/ci/os-qemu.sh` boots mkimage images under the pinned OVMF and SeaBIOS. One image reaches the kernel through both loaders.
 - Unit tests cover:
   - CRC-32 and GUID encoding;
   - 8.3 names and FAT32 geometry;
@@ -55,5 +57,5 @@ It does not validate the kernel ELF: the loaders do that with `fzkml-elf`.
 ## Limits
 
 - Every FZKML image has the same GUIDs, so two FZKML disks in one machine collide. KOS-703's A/B layout revisits this.
-- No BIOS stage 1 or stage 2 yet. The boot map's stage-2 length is 0 until KOS-106.
+- Without `--bios-stage1` and `--bios-stage2` the image boots by UEFI only, and the boot map's stage-2 length is 0.
 - The image is the whole disk, written out in full: about 133 MiB by default.

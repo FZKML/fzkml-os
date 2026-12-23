@@ -25,7 +25,7 @@ was built with `--locked` for both targets on two toolchains:
 | 1.100.1 | builds | builds |
 
 Both toolchains work, so the newest stable was chosen. The floor is 1.95,
-set by `uefi`. None of these crates is a dependency yet: each is added, pinned
+set by `uefi`. The probe added no dependency: each crate is added, pinned
 and recorded in the dependency ledger (KOS-009) by the issue that first uses it.
 
 Probe run on 2026-12-07 on x86_64 Linux. It showed only that the crates

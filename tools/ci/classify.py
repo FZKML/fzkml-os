@@ -85,13 +85,21 @@ CONTRACT: dict[str, dict[str, str]] = {
 STATES = ("called", "planned", "separate")
 
 # Workflows that are not lanes: checks every pull request gets whatever it
-# changes, each required on its own. workflow file -> its job (check) names.
+# changes, reported on their own. workflow file -> its job (check) names.
 SEPARATE_CHECKS: dict[str, tuple[str, ...]] = {
     "governance.yml": ("registry", "dco"),
+    # KOS-704: two independent builds must give the same bytes.
+    "os-repro.yml": ("reproducible",),
     # KOS-008: the human unsafe-review decision, kept apart from the
-    # os-unsafe inventory check (docs/UNSAFE-POLICY.md).
+    # os-unsafe inventory check (docs/UNSAFE-POLICY.md). The advisory check
+    # reports at once on reviews; it is not one to require.
     "unsafe-review.yml": ("unsafe-review",),
+    "unsafe-review-advisory.yml": ("unsafe-review (advisory)",),
 }
+
+# Separate checks GitHub must run as the base branch has them, so a pull
+# request cannot edit the check that judges it: `pull_request_target` only.
+TRUSTED_CHECKS = frozenset({"unsafe-review.yml"})
 
 # The dispatcher itself.
 DISPATCHER = "ci.yml"
@@ -115,6 +123,9 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Cargo.lock", (FULL,)),
     ("rust-toolchain.toml", (FULL,)),
     (".cargo/*", (FULL,)),
+    # What a checkout writes: every file of every build.
+    (".gitattributes", (FULL,)),
+    ("*/.gitattributes", (FULL,)),
     ("rustfmt.toml", ("build",)),
     ("deny.toml", ("deps",)),
     # Lane scripts select their own lane.
@@ -128,6 +139,10 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     # banners) and os-kernel (suite boots); its tests run in os-build.
     ("tools/ci/dual_boot.py", ("build", "qemu", "kernel")),
     ("tools/ci/test_dual_boot.py", ("build",)),
+    # BootInfo compared across the boot paths (KOS-110): run by os-kernel; its
+    # tests run in os-build.
+    ("tools/ci/bootinfo_diff.py", ("build", "kernel")),
+    ("tools/ci/test_bootinfo_diff.py", ("build",)),
     # Shared by the lane workflows: failure diagnostics (os-build, os-image,
     # os-qemu, os-kernel) and the pinned QEMU install (os-qemu, os-kernel).
     ("tools/ci/ci-diag.sh", ("build", "qemu", "image", "kernel")),
@@ -146,12 +161,16 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("tools/ci/fixtures-negative.sh", ("fixtures",)),
     ("tools/ci/baseline-negative.sh", ("fixtures",)),
     ("tools/ci/governance.sh", ()),
+    # Run by os-repro.yml, which every pull request gets.
+    ("tools/ci/os-repro.sh", ()),
     ("tools/ci/governance-negative.sh", ()),
     ("tools/ci/dco-negative.sh", ()),
     ("tools/ci/os-deps.sh", ("deps",)),
     ("tools/ci/deps-negative.sh", ("deps",)),
+    ("tools/ci/deps-tool-negative.sh", ("deps",)),
     ("tools/ci/unsafe-*", ("unsafe",)),
     ("tools/ci/os-fuzz.sh", ("fuzz",)),
+    ("tools/ci/fuzz-negative.sh", ("fuzz",)),
     ("tools/ci/os-image.sh", ("image",)),
     ("tools/ci/os-kernel.sh", ("kernel",)),
     # Code that runs on the machine: kernel, loaders, drivers, services.
@@ -189,8 +208,12 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("schemas/*", ("qemu", "kernel", "test-matrix", "fixtures")),
     ("docs/hardware/*", ("test-matrix",)),
     ("docs/porting/*", ("fixtures",)),
+    # fzkml-abi's test compares these two ADRs' tables with its constants.
+    ("docs/adr/0007-capabilities.md", ("build",)),
+    ("docs/adr/0008-process-and-ipc-abi.md", ("build",)),
     ("unsafe-inventory.txt", ("unsafe",)),
     ("governance/unsafe-allowlist.toml", ("unsafe",)),
+    ("governance/allowed_signers", ("unsafe",)),
     ("compliance/*", ("deps",)),
     # Documentation and project governance: the always-running governance
     # workflow checks these; no lane needed.
@@ -426,7 +449,11 @@ def check_contract(root: str | pathlib.Path,
             errors.append(f"separate check workflow {wf} does not exist")
             continue
         text = path.read_text(encoding="utf-8")
-        if "pull_request" not in triggers(text):
+        on = triggers(text)
+        if wf in TRUSTED_CHECKS:
+            if on != {"pull_request_target"}:
+                errors.append(f"{wf} must run on pull_request_target only, as the base branch has it")
+        elif "pull_request" not in on:
             errors.append(f"{wf} does not run on pull requests")
         found = jobs(text)
         names = set(found) | {d.get("name", "") for d in found.values()}
