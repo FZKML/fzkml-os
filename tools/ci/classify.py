@@ -12,7 +12,8 @@ tools/ci/test_ci_contract.py.
 What merging changes is the base tip against `git merge-tree` of base and
 head: right with several merge bases, renames counted as delete plus add,
 deletions included. Each changed path selects lanes by the rules below; a
-PR touching several areas gets the union. Coverage falls back to every lane
+PR touching several areas gets the union, and every change takes the ALWAYS
+lanes. Coverage falls back to every lane
 when the answer could be wrong: a path no rule knows, a change to the CI
 definition or this classifier, a merge conflict, or any git error.
 
@@ -28,13 +29,14 @@ carried out:
   it must be `skipped`.
 - `planned`: the branch has no workflow for the lane yet. A selected
   planned lane is reported as a coverage gap, by name, in every summary.
-- `separate`: the lane's workflow runs on its own trigger and is required
-  as its own named check. `ci-summary` names that check; it cannot see its
-  result.
+- `separate`: the lane's workflow runs on its own trigger. `ci-summary`
+  names its check but cannot see its result, so the lane gates a merge only
+  if the repository also requires that check. No lane is separate today.
 
 `--check-contract` refuses a contract that disagrees with the workflow
 files: a called lane without its job, output or `needs` entry, a planned
-lane whose workflow exists, a workflow file no entry accounts for.
+lane whose workflow exists, a workflow file no entry accounts for, or a job
+of a called workflow that could be skipped or fail without failing its lane.
 `--summary` is the `ci-summary` job: it reads `needs` (NEEDS) and the
 event (EVENT, BASE_SHA, HEAD_SHA), and refuses a malformed, missing,
 unexpected or unknown lane state.
@@ -60,7 +62,13 @@ LANES = (
     "fuzz",         # os-fuzz: short parser fuzzing (KOS-102)
     "image",        # os-image: the disk image both loaders boot (KOS-105)
     "kernel",       # os-kernel: in-kernel tests on both boot paths (KOS-202)
+    "repro",        # os-repro: two independent builds, same bytes (KOS-704)
 )
+
+# Lanes every change takes, whatever its paths. The dependency ledger and the
+# unsafe audit read the whole tree (any manifest, any Rust file, a `.cargo`
+# link anywhere), so no path rule can say a change does not concern them.
+ALWAYS = ("deps", "unsafe")
 
 FULL = "*"
 
@@ -75,21 +83,30 @@ CONTRACT: dict[str, dict[str, str]] = {
     "qemu": {"state": "called", "workflow": "os-qemu.yml"},
     "test-matrix": {"state": "called", "workflow": "test-matrix.yml"},
     "fixtures": {"state": "called", "workflow": "os-fixtures.yml"},
-    "deps": {"state": "separate", "workflow": "os-deps.yml", "check": "deps"},
-    "unsafe": {"state": "separate", "workflow": "os-unsafe.yml", "check": "audit"},
-    "fuzz": {"state": "separate", "workflow": "os-fuzz.yml", "check": "fuzz"},
-    "image": {"state": "separate", "workflow": "os-image.yml", "check": "image"},
-    "kernel": {"state": "separate", "workflow": "os-kernel.yml", "check": "os-kernel"},
+    "deps": {"state": "called", "workflow": "os-deps.yml"},
+    "unsafe": {"state": "called", "workflow": "os-unsafe.yml"},
+    "fuzz": {"state": "called", "workflow": "os-fuzz.yml"},
+    "image": {"state": "called", "workflow": "os-image.yml"},
+    "kernel": {"state": "called", "workflow": "os-kernel.yml"},
+    "repro": {"state": "called", "workflow": "os-repro.yml"},
 }
 
 STATES = ("called", "planned", "separate")
 
+# Jobs of a called workflow that may be skipped while the lane still counts
+# as passed: (workflow, job) -> why. GitHub reports a called workflow as a
+# success when some of its jobs were skipped, so ci-summary cannot see one;
+# --check-contract refuses any conditional job not named here.
+MAY_SKIP: dict[tuple[str, str], str] = {
+    ("os-fixtures.yml", "hosted-baseline"): "weekly and manual runs only; not a pull-request check",
+}
+
 # Workflows that are not lanes: checks every pull request gets whatever it
 # changes, reported on their own. workflow file -> its job (check) names.
 SEPARATE_CHECKS: dict[str, tuple[str, ...]] = {
+    # KOS-710: on pull requests, only the seeded parser bugs.
+    "os-security.yml": ("seeded-bugs",),
     "governance.yml": ("registry", "dco"),
-    # KOS-704: two independent builds must give the same bytes.
-    "os-repro.yml": ("reproducible",),
     # KOS-008: the human unsafe-review decision, kept apart from the
     # os-unsafe inventory check (docs/UNSAFE-POLICY.md). The advisory check
     # reports at once on reviews; it is not one to require.
@@ -165,8 +182,7 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("tools/ci/fixtures-negative.sh", ("fixtures",)),
     ("tools/ci/baseline-negative.sh", ("fixtures",)),
     ("tools/ci/governance.sh", ()),
-    # Run by os-repro.yml, which every pull request gets.
-    ("tools/ci/os-repro.sh", ()),
+    ("tools/ci/os-repro.sh", ("repro",)),
     ("tools/ci/governance-negative.sh", ()),
     ("tools/ci/dco-negative.sh", ()),
     ("tools/ci/os-deps.sh", ("deps",)),
@@ -177,14 +193,20 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("tools/ci/fuzz-negative.sh", ("fuzz",)),
     ("tools/ci/os-image.sh", ("image",)),
     ("tools/ci/os-kernel.sh", ("kernel",)),
+    # Run by os-security.yml: seeded bugs on every pull request, the rest on
+    # its schedule.
+    ("tools/ci/fuzz-seeded.sh", ()),
+    ("tools/ci/fuzz-corpus.sh", ()),
+    ("tools/ci/test_fuzz_targets.py", ()),
+    ("tools/ci/inventory-diff.sh", ()),
     # Code that runs on the machine: kernel, loaders, drivers, services.
-    ("kernel/*", ("build", "qemu", "image", "kernel", "unsafe")),
-    ("boot/*", ("build", "qemu", "image", "kernel", "unsafe")),
-    ("drivers/*", ("build", "qemu", "image", "kernel", "unsafe")),
-    ("services/*", ("build", "qemu", "image", "kernel", "unsafe")),
-    ("userland/*", ("build", "qemu", "image", "kernel", "unsafe")),
+    ("kernel/*", ("build", "qemu", "image", "kernel", "unsafe", "repro")),
+    ("boot/*", ("build", "qemu", "image", "kernel", "unsafe", "repro")),
+    ("drivers/*", ("build", "qemu", "image", "kernel", "unsafe", "repro")),
+    ("services/*", ("build", "qemu", "image", "kernel", "unsafe", "repro")),
+    ("userland/*", ("build", "qemu", "image", "kernel", "unsafe", "repro")),
     # Shared crates: built for host and guest, linked by the kernel.
-    ("crates/*", ("build", "qemu", "image", "kernel", "unsafe")),
+    ("crates/*", ("build", "qemu", "image", "kernel", "unsafe", "repro")),
     ("crates/*/Cargo.toml", ("deps",)),
     # Parsers of untrusted input get their corpora and a short fuzz run.
     ("crates/fzkml-boot-info/*", ("fuzz",)),
@@ -193,10 +215,12 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("crates/*/fuzz/*", ("fuzz",)),
     # Host tools.
     ("tools/qemu/*", ("build", "qemu", "image", "kernel")),
-    ("tools/mkimage/*", ("build", "qemu", "image", "kernel")),
+    ("tools/mkimage/*", ("build", "qemu", "image", "kernel", "repro")),
     ("tools/symbolize/*", ("build", "kernel")),
     ("tools/unsafe-audit/*", ("build", "unsafe")),
-    ("tools/deps-ledger/*", ("build", "deps")),
+    # os-fuzz and os-kernel take the nightly and cargo-fuzz versions from the
+    # ledger, through this tool.
+    ("tools/deps-ledger/*", ("build", "deps", "fuzz", "kernel")),
     ("tools/matrix/*", ("test-matrix",)),
     ("tools/governance/*", ()),
     ("tools/fixtures/*", ("fixtures",)),
@@ -219,6 +243,7 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("governance/unsafe-allowlist.toml", ("unsafe",)),
     ("governance/allowed_signers", ("unsafe",)),
     ("compliance/*", ("deps",)),
+    ("compliance/dependencies.toml", ("fuzz", "kernel")),
     # Documentation and project governance: the always-running governance
     # workflow checks these; no lane needed.
     ("docs/*", ()),
@@ -255,6 +280,8 @@ def classify(paths: list[str]) -> dict:
             full_reasons.append(f"{path} changes CI or the whole build")
         for lane in lanes - {FULL}:
             reasons[lane].append(path)
+    for lane in ALWAYS:
+        reasons[lane] = reasons[lane] or ["every change"]
     return result(full_reasons, reasons, paths)
 
 
@@ -428,6 +455,17 @@ def check_contract(root: str | pathlib.Path,
             errors.append(f"{lane}: {wf} has no workflow_call trigger")
         if on & {"pull_request", "pull_request_target", "push"}:
             errors.append(f"{lane}: {wf} also runs on its own; a called lane runs only via {DISPATCHER}")
+        for name, body in jobs(path.read_text(encoding="utf-8")).items():
+            if body.get("if", "always()") != "always()" and (wf, name) not in MAY_SKIP:
+                errors.append(f"{lane}: {wf} job {name!r} is conditional; skipped, it would "
+                              "still count as passed")
+
+    # `continue-on-error` turns a failure into a success ci-summary cannot see.
+    for wf in [DISPATCHER, *(contract[lane]["workflow"] for lane in called)]:
+        path = wf_dir / wf
+        if path.is_file() and any("continue-on-error" in line.split("#", 1)[0]
+                                  for line in path.read_text(encoding="utf-8").splitlines()):
+            errors.append(f"{wf}: continue-on-error would hide a failure from ci-summary")
 
     for lane in LANES:
         entry = contract.get(lane, {})

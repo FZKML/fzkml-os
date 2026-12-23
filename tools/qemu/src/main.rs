@@ -7,9 +7,9 @@
 //!                [--artifact ROLE=PATH]... [--artifact-version ROLE=VERSION]...
 //!                [--timeout-secs N] [--memory-mib N] [--cpus N] [--accel tcg|kvm]
 //!                [--cpu MODEL]
-//!                [--no-acpi]
 //!                [--pins FILE] [--allow-unpinned] [--qemu PROGRAM]
 //!                [--display none|std-vga] [--screenshot-on SERIAL-LINE]
+//!                [--no-acpi]
 //! fzkml-qemu validate RECORD...
 //! fzkml-qemu stub-bios --out FILE [--exit-value N] [--hang]
 //! fzkml-qemu apt-packages [--pins FILE]
@@ -22,14 +22,14 @@
 //! `--cpu MODEL` is passed to QEMU's `-cpu` (default: the machine's default
 //! model). The record shows it in `command`.
 //!
-//! `--no-acpi` starts a machine without ACPI tables, for the loaders' error
-//! path. The record shows it in `command` too.
-//!
 //! `--display std-vga` adds a standard VGA device (default: no display
 //! device). `--screenshot-on LINE` takes one screenshot through QMP as soon
 //! as the serial log contains LINE, saves it as `screenshot.ppm` and lists
 //! it in the record (schema 1.1.0). A run that ends before the screenshot
 //! was taken is recorded as `error`.
+//!
+//! `--no-acpi` starts a machine without ACPI tables, for the loaders' error
+//! path. The record shows it in `command`.
 
 mod bootsector;
 mod record;
