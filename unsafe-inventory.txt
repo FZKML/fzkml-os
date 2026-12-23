@@ -119,12 +119,12 @@ fzkml-kernel	kernel/src/heap.rs	<impl GlobalAlloc for Global>::dealloc	unsafe-bl
 fzkml-kernel	kernel/src/heap.rs	<impl GlobalAlloc for Global>::dealloc	unsafe-fn	63bfb72de38e
 fzkml-kernel	kernel/src/heap.rs	free	unsafe-fn	f1ba2e6c0cbe
 fzkml-kernel	kernel/src/heap.rs	map_books	unsafe-block	7a030956b1c6
-fzkml-kernel	kernel/src/irq.rs	disable	asm	735b0978f5d0
-fzkml-kernel	kernel/src/irq.rs	disable	unsafe-block	6a86f6750a2d
-fzkml-kernel	kernel/src/irq.rs	enable	asm	ae20fd48725f
-fzkml-kernel	kernel/src/irq.rs	enable	unsafe-block	7f8cd9855366
-fzkml-kernel	kernel/src/irq.rs	wait	asm	108506005a9c
-fzkml-kernel	kernel/src/irq.rs	wait	unsafe-block	ff496c0a0e7e
+fzkml-kernel	kernel/src/irq.rs	disable	asm	0ca48a18c62c
+fzkml-kernel	kernel/src/irq.rs	disable	unsafe-block	8ee54ffbfc8f
+fzkml-kernel	kernel/src/irq.rs	enable	asm	9cff192cfb30
+fzkml-kernel	kernel/src/irq.rs	enable	unsafe-block	19a4e8d32b9d
+fzkml-kernel	kernel/src/irq.rs	wait	asm	cbf3c2fefd6b
+fzkml-kernel	kernel/src/irq.rs	wait	unsafe-block	0d3d69cfb1c9
 fzkml-kernel	kernel/src/ktest.rs	<extern>	extern-block	af04fa116617
 fzkml-kernel	kernel/src/ktest.rs	breakpoint_returns	asm	6ecfff9a5576
 fzkml-kernel	kernel/src/ktest.rs	breakpoint_returns	unsafe-block	8d2741128cfc
