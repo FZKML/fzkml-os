@@ -187,6 +187,10 @@ name = "fzkml-acpi"
 version = "0.0.0"
 
 [[package]]
+name = "fzkml-allocator"
+version = "0.0.0"
+
+[[package]]
 name = "fzkml-boot-bios"
 version = "0.0.0"
 dependencies = [
@@ -235,6 +239,7 @@ name = "fzkml-kernel"
 version = "0.0.0"
 dependencies = [
  "fzkml-acpi",
+ "fzkml-allocator",
  "fzkml-boot-info",
  "fzkml-memory",
  "fzkml-paging",

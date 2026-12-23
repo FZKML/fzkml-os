@@ -1,0 +1,18 @@
+[package]
+name = "fzkml-allocator"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Size-class kernel heap over a page-mapping trait, with a hard cap, for the FZKML kernel (KOS-207)"
+
+[lib]
+bench = false
+doctest = false
+
+# No dependencies.
+
+[lints]
+workspace = true

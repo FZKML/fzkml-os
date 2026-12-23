@@ -44,7 +44,9 @@ pub trait Platform {
     /// `dma_write` is visible to the device before it.
     fn dma_store(&mut self, offset: usize, value: u16);
 
-    /// Let some time pass. `attempt` counts from 0 for each thing waited for;
+    /// Let some time pass, or wait for the device's interrupt if the driver
+    /// was started with one. It may return early: whatever is waited for is
+    /// looked at again. `attempt` counts from 0 for each thing waited for;
     /// `false` means that its time is up.
     fn wait(&mut self, attempt: u32) -> bool;
 }
@@ -62,6 +64,8 @@ pub enum Error {
     Features,
     /// A queue is missing or too small, or the DMA buffer is.
     Queue,
+    /// The device does not take the interrupt vector.
+    Interrupt,
     /// Its configuration holds a value that makes no sense, or never settles.
     Configuration,
 }
@@ -74,6 +78,7 @@ impl core::fmt::Display for Error {
             Error::Reset => write!(f, "the device does not reset"),
             Error::Features => write!(f, "the device does not accept the features needed"),
             Error::Queue => write!(f, "no queue of the size needed"),
+            Error::Interrupt => write!(f, "the device does not take the interrupt vector"),
             Error::Configuration => write!(f, "the device configuration is not valid"),
         }
     }

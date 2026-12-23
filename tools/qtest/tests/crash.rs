@@ -91,7 +91,7 @@ fn run(bug: Bug) -> (usize, Vec<String>) {
     .expect("QEMU starts");
     let mut d = Driver::new(machine, VENDOR, &DEVICE_IDS, DATA + RECORD);
     let layout = d.virtio().unwrap();
-    let mut disk = Block::start(&mut d, layout).unwrap();
+    let mut disk = Block::start(&mut d, layout, None).unwrap();
     assert!(disk.info().write_cache);
     // Where in the log each commit began and was acknowledged.
     let (mut begun, mut acknowledged) = (Vec::new(), Vec::new());

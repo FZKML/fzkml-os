@@ -8,7 +8,7 @@ use fzkml_virtio::{Error, Platform};
 
 fn started(m: &mut Model) -> Result<Block, Error> {
     let layout = m.layout().unwrap();
-    Block::start(m, layout)
+    Block::start(m, layout, None)
 }
 
 #[test]
@@ -105,7 +105,7 @@ fn a_device_that_vanishes_at_any_moment() {
         for after in 0..=255 {
             let mut m = Model::with(Lie::Removed { after, reads });
             let layout = m.layout().unwrap();
-            let Ok(mut disk) = Block::start(&mut m, layout) else {
+            let Ok(mut disk) = Block::start(&mut m, layout, None) else {
                 continue;
             };
             let result: Vec<_> = (0..300)
@@ -220,7 +220,7 @@ fn structures_that_are_not_valid_are_skipped() {
 #[test]
 fn the_queue_gives_out_only_free_descriptors() {
     let mut m = Model::default();
-    let mut q = Queue::<4>::new(&mut m, 0);
+    let mut q = Queue::<4>::new(&mut m, 0, false);
     let part = |n: usize, writable| Segment {
         offset: QUEUE_BYTES + 16 * n,
         len: 16,
@@ -297,7 +297,7 @@ fn requests_outside_the_disk_are_not_sent() {
 fn a_length_above_what_the_request_allowed_breaks_the_queue() {
     for (written, ok) in [(16, true), (17, false)] {
         let mut m = Model::default();
-        let mut q = Queue::<4>::new(&mut m, 0);
+        let mut q = Queue::<4>::new(&mut m, 0, false);
         let segment = Segment {
             offset: QUEUE_BYTES,
             len: 16,
@@ -328,4 +328,92 @@ fn a_device_pulled_during_a_request_is_noticed_at_once() {
     m.steps = 0;
     assert_eq!(disk.flush(&mut m), Err(BlockError::Gone));
     assert!(m.steps < 8, "{} steps", m.steps);
+}
+
+#[test]
+fn a_device_that_was_given_up_can_be_started_again() {
+    for lie in [
+        Lie::Silent { after: 1 },
+        Lie::Skipped { after: 1 },
+        Lie::UsedId { after: 1, value: 3 },
+        Lie::UsedIndex { after: 1, value: 9 },
+        Lie::Status { after: 1, value: 7 },
+    ] {
+        let mut m = Model::with(lie);
+        let layout = m.layout().unwrap();
+        let mut disk = started(&mut m).unwrap();
+        disk.write(&mut m, 0, &[1; 512]).unwrap();
+        assert_eq!(disk.write(&mut m, 1, &[2; 512]), Err(BlockError::Gone));
+        disk.stop(&mut m).unwrap();
+        // It behaves from now on.
+        m.lie = None;
+        let mut disk = Block::start(&mut m, layout, None).unwrap();
+        disk.write(&mut m, 1, &[3; 512]).unwrap();
+        let mut back = [0; 1024];
+        disk.read(&mut m, 0, &mut back).unwrap();
+        assert_eq!((back[0], back[512]), (1, 3), "{lie:?}");
+    }
+}
+
+#[test]
+fn a_device_that_does_not_reset_is_reported() {
+    let mut m = Model::default();
+    let disk = started(&mut m).unwrap();
+    m.lie = Some(Lie::Removed {
+        after: 0,
+        reads: u32::MAX,
+    });
+    assert_eq!(disk.stop(&mut m), Err(Error::Reset));
+    assert_eq!(started(&mut m).unwrap_err(), Error::Reset);
+}
+
+#[test]
+fn interrupts_only_when_a_vector_was_given() {
+    let mut m = Model::default();
+    let layout = m.layout().unwrap();
+    let mut disk = Block::start(&mut m, layout, Some(0)).unwrap();
+    for _ in 0..3 {
+        disk.flush(&mut m).unwrap();
+    }
+    assert_eq!(m.interrupts, 3);
+    disk.stop(&mut m).unwrap();
+    let mut disk = Block::start(&mut m, layout, None).unwrap();
+    disk.flush(&mut m).unwrap();
+    assert_eq!(m.interrupts, 3);
+    // A vector the device has no room for, and the value for none.
+    for vector in [1, 0xFFFF] {
+        assert_eq!(
+            Block::start(&mut m, layout, Some(vector)).unwrap_err(),
+            Error::Interrupt
+        );
+    }
+}
+
+#[test]
+fn a_queue_that_is_polled_asks_for_no_interrupts() {
+    let mut m = Model::default();
+    for (interrupts, flags) in [(false, [1, 0]), (true, [0, 0])] {
+        Queue::<4>::new(&mut m, 0, interrupts);
+        let mut now = [9; 2];
+        m.dma_read(16 * 4, &mut now);
+        assert_eq!(now, flags);
+    }
+}
+
+#[test]
+fn the_queue_indices_wrap_around() {
+    // Both ring indices are 16 bits: go past them twice.
+    let mut m = Model::default();
+    let mut disk = started(&mut m).unwrap();
+    for i in 0..140_000u32 {
+        if i % 1000 == 0 {
+            let block = [(i / 1000) as u8; 512];
+            disk.write(&mut m, 5, &block).unwrap();
+            let mut back = [0; 512];
+            disk.read(&mut m, 5, &mut back).unwrap();
+            assert_eq!(back, block);
+        } else {
+            disk.flush(&mut m).unwrap();
+        }
+    }
 }
