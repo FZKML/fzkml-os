@@ -1,7 +1,8 @@
 # Reference machine `ref-x86_64-01`
 
-Status: **board chosen, not bought or measured.** The maintainer chose the
-**Supermicro X11SCL-IF** on 2026-12-22. This record is the KOS-003
+Status: **board chosen and arrived, not measured.** The maintainer chose the
+**Supermicro X11SCL-IF** on 2026-12-22 and reported its arrival on
+2026-12-23. Nothing has been read from the machine yet. This record is the KOS-003
 ([#4](https://github.com/FZKML/fzkml-os/issues/4)) deliverable. Its acceptance
 test is a record that names:
 

@@ -6,9 +6,9 @@ ID from here, and an ID that has no record here cannot be cited.
 
 | Record | Machine ID | Status |
 |---|---|---|
-| [`reference-x86_64.md`](reference-x86_64.md) | `ref-x86_64-01` | **Board chosen: Supermicro X11SCL-IF. Not bought or measured yet** (KOS-003, [#4](https://github.com/FZKML/fzkml-os/issues/4)) |
+| [`reference-x86_64.md`](reference-x86_64.md) | `ref-x86_64-01` | **Board chosen: Supermicro X11SCL-IF. Arrived, not measured yet** (KOS-003, [#4](https://github.com/FZKML/fzkml-os/issues/4)) |
 
-The maintainer chose the board on 2026-12-22. Until it has been bought,
+The maintainer chose the board on 2026-12-22, and it has arrived. Until it is
 measured and recorded, the physical gates stay blocked:
 
 - KOS-111 ([#28](https://github.com/FZKML/fzkml-os/issues/28));
