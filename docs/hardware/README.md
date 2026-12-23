@@ -38,6 +38,12 @@ the runtime boots without a host OS (freestanding image, one kernel digest on
 both boot paths, ordered serial milestones), which evidence is host, emulator
 or physical, and the plan for the lab.
 
+## Lab checklist
+
+[`lab-checklist.md`](lab-checklist.md) is the step-by-step procedure for the
+bench, the firmware settings, the image and the two series of ten cold boots
+(KOS-111, KOS-112).
+
 ## Selection criteria
 
 **Must** criteria rule a board out. **Should** criteria decide between boards

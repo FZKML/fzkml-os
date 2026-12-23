@@ -68,6 +68,23 @@ grep -E '^MemTotal' /proc/meminfo >"$raw/meminfo.txt" || true
 ls -1 /sys/firmware/acpi/tables 2>/dev/null >"$raw/acpi-tables.txt" || echo "pending: no ACPI table directory" >"$raw/acpi-tables.txt"
 cat /proc/tty/driver/serial 2>/dev/null >"$raw/serial.txt" || echo "pending: /proc/tty/driver/serial unreadable" >"$raw/serial.txt"
 
+# Whether each disk may hold a completed write in a volatile cache: power-cut
+# results (KOS-411) mean nothing without it.
+for f in /sys/block/*/queue/write_cache; do
+  [[ -r "$f" ]] || continue
+  disk="${f#/sys/block/}"
+  echo "${disk%%/*}: $(cat "$f")"
+done >"$raw/write-cache.txt"
+[[ -s "$raw/write-cache.txt" ]] || echo "no block devices" >"$raw/write-cache.txt"
+
+# Which devices the IOMMU can tell apart. Empty when it is off or absent.
+for d in /sys/kernel/iommu_groups/*/devices/*; do
+  [[ -e "$d" ]] || continue
+  group="${d#/sys/kernel/iommu_groups/}"
+  echo "group ${group%%/*}: ${d##*/} [$(sed 's/^0x//' "$d/vendor"):$(sed 's/^0x//' "$d/device")]"
+done | sort -V >"$raw/iommu-groups.txt"
+[[ -s "$raw/iommu-groups.txt" ]] || echo "no IOMMU groups: the IOMMU is off or absent" >"$raw/iommu-groups.txt"
+
 if have nvme; then
   : >"$raw/nvme.txt"
   for dev in /dev/nvme[0-9]; do
@@ -173,7 +190,8 @@ The live system is an inspection tool only (ADR 0001 D2).
 Still to be filled by hand: legacy (CSM) boot availability, settings changed
 from default, power restore after AC loss, console redirection, serial path
 to the capture host, power-cut fixture, boot and recovery media, owner.
-Boot-device model and firmware: raw/nvme.txt and raw/lsblk.txt. NIC driver and
+Boot-device model and firmware: raw/nvme.txt and raw/lsblk.txt. Disk write
+caches: raw/write-cache.txt. IOMMU groups: raw/iommu-groups.txt. NIC driver and
 NVM version: raw/ethtool.txt.
 SUMMARY
 
