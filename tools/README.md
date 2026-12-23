@@ -37,7 +37,7 @@ Host-side tools.
   `pci_snapshot.py` records PCI configuration space and QEMU's own device
   list for the `fzkml-pci` tests (KOS-403).
 - `qtest/`: host tests that drive QEMU's device models through its qtest
-  socket, with no firmware, kernel or guest code (KOS-403). They run in
+  socket, with a CPU that only halts and no kernel (KOS-403). They run in
   `os-qemu`; locally, `cargo test -p fzkml-qtest -- --ignored`.
 - `fixtures/pilot-a1/`: import, verification and hosted baseline for the
   pilot-a1 fixtures (KOS-012); see `fixtures/pilot-a1/README.md`.

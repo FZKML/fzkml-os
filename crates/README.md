@@ -12,7 +12,7 @@ Shared libraries. Most are `no_std`; each says whether it needs `alloc`.
 | [`fzkml-paging`](fzkml-paging) | KOS-205 | yes | no | no |
 | [`fzkml-acpi`](fzkml-acpi) | KOS-206 | yes | no | no |
 | [`fzkml-pci`](fzkml-pci) | KOS-403 | yes | no | no |
-| [`fzkml-virtio`](fzkml-virtio) | KOS-404 | yes | no | no |
+| [`fzkml-virtio`](fzkml-virtio) | KOS-404, KOS-502 | yes | no | no |
 
 Planned: `fzkml-allocator` (KOS-207), `fzkml-runtime` (KOS-309), `fzkml-hal` (KOS-401).
 

@@ -1,6 +1,6 @@
 # fzkml-virtio
 
-VirtIO over PCI, for the block driver (KOS-404) and later the network driver
+VirtIO over PCI, for the block driver (KOS-404) and the network driver
 (KOS-502). `no_std`, no allocation, no `unsafe`; its only dependency is
 `fzkml-pci`.
 
@@ -9,11 +9,16 @@ VirtIO over PCI, for the block driver (KOS-404) and later the network driver
 | `transport` | Finds the device's structures and checks them against the measured BARs, resets it, agrees on features, sets up queues. Modern transport only |
 | `queue` | The split queue. What is in flight is kept in the driver's own memory, so nothing read from the rings is believed unchecked |
 | `block` | Read, write and flush, one request at a time |
-| `fuzz` | A model device that can lie, for the tests and the fuzz target |
+| `net` | Whole Ethernet frames, 16 buffers each way, link state |
+| `fuzz`, `fuzz_net` | A model disk and a model card that can lie, for the tests and the fuzz targets |
 
-**Features used:** `VERSION_1`, and where offered `SIZE_MAX`, `RO`, `BLK_SIZE`,
-`FLUSH` and `CONFIG_WCE`. Every other feature is refused, among them indirect
-descriptors, event indexes, packed queues and `ACCESS_PLATFORM`.
+**Features used,** with `VERSION_1` required for both:
+
+- block, where offered: `SIZE_MAX`, `RO`, `BLK_SIZE`, `FLUSH`, `CONFIG_WCE`;
+- network: `MAC` (required) and, where offered, `STATUS`.
+
+Every other feature is refused, among them indirect descriptors, event indexes,
+packed queues, `ACCESS_PLATFORM`, and every network offload.
 
 **What it promises**
 
@@ -23,6 +28,8 @@ descriptors, event indexes, packed queues and `ACCESS_PLATFORM`.
 - Every wait is bounded. A device that is removed, too slow or breaks the
   protocol gives `Gone`, and is not used again until it is reset.
 - `read` changes the caller's buffer only on success.
+- `net` never drops a frame silently: `send` says `WouldBlock` when all 16
+  buffers are in use. Frames may still be lost on the wire or in the device.
 
 **What it does not do**
 
@@ -30,8 +37,8 @@ descriptors, event indexes, packed queues and `ACCESS_PLATFORM`.
 - It polls. Interrupts need the kernel's MSI objects (KOS-402).
 - It isolates nothing. The checks protect the driver from a faulty device, not
   the machine: without an IOMMU, the device can reach all of memory.
-- It does not implement the `fzkml-hal` block trait, which does not exist yet.
-  The methods follow ADR 0009's proposed shape.
+- It does not implement the `fzkml-hal` traits, which do not exist yet. The
+  methods follow ADR 0009's proposed shape.
 
 Why not the `virtio-drivers` crate: it reaches devices through raw pointers and
 its own `unsafe` HAL trait, which would put `unsafe` code in every driver. The
@@ -46,7 +53,9 @@ host test.
   It covers cache modes, 4 KiB blocks, read-only disks, failed writes and
   flushes, a slow disk, and removal before and during a request. `os-qemu`
   runs it.
-- Fuzz target `block`: any single lie at any moment, with up to 64 requests.
+- `tests/net.rs` and `tools/qtest/tests/net.rs`: the same for the network
+  card. The test holds the other end of QEMU's wire and compares every byte.
+- Fuzz targets `block` and `net`: a device that lies at any moment.
 
 Passing these says something about the driver logic against that virtual
 device, and nothing about physical hardware or power loss.

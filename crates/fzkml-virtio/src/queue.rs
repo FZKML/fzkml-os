@@ -89,6 +89,14 @@ impl<const N: usize> Queue<N> {
         self.in_flight
     }
 
+    /// The token the next [`Queue::submit`] returns, so that a caller can
+    /// keep one buffer for each. `None` if the queue is full.
+    #[must_use]
+    pub fn next_token(&self) -> Option<u16> {
+        let first = self.owner.iter().position(|o| *o == FREE)?;
+        (!self.broken).then_some(first as u16)
+    }
+
     /// Offer a request to the device; it still has to be told. `None` if
     /// there are not enough free descriptors, and nothing has changed then.
     ///
