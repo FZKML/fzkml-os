@@ -114,8 +114,9 @@ It starts failing when a maintainer sets the repository variable
 
 **Why it waits.** The switch is a maintainer decision. Two points bear on it:
 
-- **Earlier commits.** No commit merged before the rule above was certified by a
-  person; the sign-off trailers some of them carry are an agent's. Enforcement applies from the PR where it is
+- **Earlier commits.** Most commits merged before the rule above were not
+  certified by a person: nearly all of their sign-off trailers are an
+  agent's. Enforcement applies from the PR where it is
   switched on.
 - **AI-assisted commits.** The maintainer certifies these by merging (above).
   The check exempts the agent's co-author line and lists commits an agent
