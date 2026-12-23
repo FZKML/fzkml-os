@@ -42,9 +42,11 @@ mod irq;
 #[cfg(feature = "qemu-test")]
 mod ktest;
 mod platform;
+mod process;
 mod sched;
 mod serial;
 mod stack;
+mod usercopy;
 mod vm;
 
 use fzkml_boot_info::{
@@ -182,6 +184,7 @@ extern "sysv64" fn kernel_main(boot_info: u64) -> ! {
         arch::exit_qemu(EXIT_FAIL)
     };
     platform::init(&info);
+    usercopy::init();
     match sched::init() {
         Ok(idle) => kprintln!(
             "sched: {} threads at most, tick {} Hz, slice {} ticks; idle thread {idle}",

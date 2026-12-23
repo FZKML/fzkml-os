@@ -81,10 +81,14 @@ pub(crate) fn free(stack: Stack) {
     release(stack.range(), slot);
 }
 
+/// Unmap and free `pages`, erased: a thread's kernel stack holds its user
+/// registers (ADR 0008, teardown).
+#[allow(unsafe_code)]
 fn release(pages: Range<u64>, slot: u64) {
     for v in pages.step_by(PAGE as usize) {
         match vm::unmap_4k(v) {
-            Ok(phys) => frames::free(phys, 0),
+            // SAFETY: the page is unmapped, and nothing runs on the stack.
+            Ok(phys) => unsafe { frames::free_erased(phys) },
             Err(e) => panic!("kernel stack page {v:#x} not mapped: {e:?}"),
         }
     }

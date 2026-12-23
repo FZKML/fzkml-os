@@ -543,6 +543,62 @@ impl AddressSpace {
         Ok(Flush(virt))
     }
 
+    /// Point the kernel half (PML4 entries 256 to 511) at the same tables as
+    /// `kernel`'s, so that what is mapped there later appears here too. For a
+    /// new address space only: the old entries are overwritten.
+    pub fn share_kernel_half(&self, mem: &mut dyn TableMemory, kernel: &AddressSpace) {
+        for i in ENTRIES / 2..ENTRIES {
+            let e = mem.read(kernel.root, i);
+            mem.write(self.root, i, e);
+        }
+    }
+
+    /// Take the user half (PML4 entries 0 to 255) apart: call `leaf` with
+    /// every mapping and `table` with every table under it, each table after
+    /// everything it held and once nothing refers to it. The PML4 itself is
+    /// the caller's. No CPU may be using the address space.
+    pub fn clear_user_half(
+        &self,
+        mem: &mut dyn TableMemory,
+        leaf: &mut dyn FnMut(Mapping),
+        table: &mut dyn FnMut(u64),
+    ) {
+        for i in 0..ENTRIES / 2 {
+            self.clear(mem, self.root, i, 4, (i as u64) << 39, leaf, table);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn clear(
+        &self,
+        mem: &mut dyn TableMemory,
+        parent: u64,
+        i: usize,
+        level: u32,
+        virt: u64,
+        leaf: &mut dyn FnMut(Mapping),
+        table: &mut dyn FnMut(u64),
+    ) {
+        let e = mem.read(parent, i);
+        if e & PRESENT == 0 {
+            return;
+        }
+        if level == 1 || (level <= 3 && e & HUGE != 0) {
+            if let Some(m) = self.translate(mem, virt) {
+                mem.write(parent, i, 0);
+                leaf(m);
+            }
+            return;
+        }
+        let child = e & ADDR;
+        for j in 0..ENTRIES {
+            let v = virt | (j as u64) << (12 + 9 * (level - 2));
+            self.clear(mem, child, j, level - 1, v, leaf, table);
+        }
+        mem.write(parent, i, 0);
+        table(child);
+    }
+
     /// Call `f` on every leaf mapping, in address order.
     pub fn for_each_leaf(&self, mem: &dyn TableMemory, f: &mut dyn FnMut(Mapping)) {
         self.walk(mem, self.root, 4, 0, f);

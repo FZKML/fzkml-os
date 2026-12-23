@@ -20,7 +20,8 @@
 #    (KOS-110): both dumps and the report go to OUT_DIR/bootinfo.
 # 5. The nested-fault backtraces symbolise (KOS-210), and the measured
 #    timer rate is collected into OUT_DIR/timer-rate.txt (KOS-206), and the
-#    threads' progress into OUT_DIR/sched-progress.txt (KOS-209).
+#    threads' progress into OUT_DIR/sched-progress.txt (KOS-209), and the user
+#    programs' fault reports into OUT_DIR/user-faults.txt (KOS-303).
 #
 # Evidence records and serial logs go to OUT_DIR. The script fails if any
 # case differs from its expectation or a record fails validation.
@@ -231,6 +232,21 @@ for fw in ovmf seabios; do
   grep '^fzkml-sched: ' "$log" | sed "s/^/$fw: /" >> "$progress" || true
 done
 cat "$progress"
+
+step "user fault reports (KOS-303)"
+# The evidence for KOS-303: the report each misbehaving user program ended
+# with, on each boot path. The tests compare the words.
+faults="$out/user-faults.txt"
+: > "$faults"
+for fw in ovmf seabios; do
+  log="$out/$fw-ktest-suite/serial.log"
+  if ! grep -q '^fzkml-user: write its own text: ' "$log"; then
+    echo "$fw: the suite log lacks the user fault reports" >&2
+    failed=1
+  fi
+  grep '^fzkml-user: ' "$log" | sed "s/^/$fw: /" >> "$faults" || true
+done
+cat "$faults"
 
 {
   echo "## os-kernel"

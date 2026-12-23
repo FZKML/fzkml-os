@@ -29,6 +29,7 @@
 // create threads.
 #![cfg_attr(not(feature = "qemu-test"), allow(dead_code))]
 
+use alloc::sync::Arc;
 use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 
 use fzkml_sched::{Counters, Error, Join, NEVER, Scheduler, Switch, ThreadId, Wait};
@@ -36,8 +37,9 @@ use fzkml_sync::{
     IrqSpinLock, assert_no_locks_held, held_lock_count, interrupts_enabled, without_interrupts,
 };
 
+use crate::process::Process;
 use crate::stack::{self, Stack};
-use crate::{apic, clock, diag, exceptions, irq, kprintln};
+use crate::{apic, clock, cpu, diag, exceptions, irq, kprintln, vm};
 
 pub(crate) const MAX_THREADS: usize = 256;
 /// Timer interrupts a second: the resolution of [`sleep_ns`].
@@ -66,6 +68,10 @@ struct Context {
     entry: AtomicUsize,
     arg: AtomicU64,
     name: IrqSpinLock<&'static str>,
+    /// The process it belongs to, if it is not a kernel thread's.
+    process: IrqSpinLock<Option<Arc<Process>>>,
+    /// The root of that process's address space, or 0 for the kernel's.
+    space: AtomicU64,
 }
 
 static CONTEXTS: [Context; MAX_THREADS] = [const {
@@ -77,6 +83,9 @@ static CONTEXTS: [Context; MAX_THREADS] = [const {
         arg: AtomicU64::new(0),
         // lock-order: 81. A leaf, held to copy the name.
         name: IrqSpinLock::new(""),
+        // lock-order: 82. A leaf. Taken by the fault handler.
+        process: IrqSpinLock::new(None),
+        space: AtomicU64::new(0),
     }
 }; MAX_THREADS];
 
@@ -185,6 +194,7 @@ pub(crate) fn init() -> Result<ThreadId, &'static str> {
 
 fn fill(id: ThreadId, name: &'static str, entry: fn(u64), arg: u64, stack: Stack) {
     let c = &CONTEXTS[id.index()];
+    c.space.store(0, Relaxed);
     c.stack_bottom.store(stack.bottom, Relaxed);
     c.stack_top.store(stack.top, Relaxed);
     c.entry.store(entry as usize, Relaxed);
@@ -230,7 +240,12 @@ pub(crate) fn reclaim() {
         let Some(id) = SCHED.lock().take_exited() else {
             return;
         };
-        stack::free(CONTEXTS[id.index()].stack());
+        let c = &CONTEXTS[id.index()];
+        stack::free(c.stack());
+        // The last thread of a process whose supervisor is done with it
+        // takes the process along, so drop this with no lock held.
+        let process = c.process.lock().take();
+        drop(process);
         if let Err(e) = SCHED.lock().release(id) {
             panic!("sched: releasing thread {id}: {e:?}");
         }
@@ -253,6 +268,17 @@ pub(crate) fn spawn(
     entry: fn(u64),
     arg: u64,
 ) -> Result<ThreadId, SpawnError> {
+    spawn_in(None, name, priority, entry, arg)
+}
+
+/// [`spawn`] a thread that runs in the address space of `process`.
+pub(crate) fn spawn_in(
+    process: Option<&Arc<Process>>,
+    name: &'static str,
+    priority: u8,
+    entry: fn(u64),
+    arg: u64,
+) -> Result<ThreadId, SpawnError> {
     exceptions::assert_not_in_handler("thread creation");
     reclaim();
     let id = match SCHED.lock().create(CPU, priority) {
@@ -265,6 +291,11 @@ pub(crate) fn spawn(
             expect(SCHED.lock().release(id));
             return Err(SpawnError::Stack(e));
         }
+    }
+    if let Some(p) = process {
+        let c = &CONTEXTS[id.index()];
+        c.space.store(p.space().root(), Relaxed);
+        *c.process.lock() = Some(Arc::clone(p));
     }
     expect(SCHED.lock().start(id));
     resched();
@@ -363,6 +394,13 @@ pub(crate) fn counters(id: ThreadId) -> Result<Counters, Error> {
     SCHED.lock().counters(id)
 }
 
+/// Call `f` with the running thread's process, if it has one. `f` runs with
+/// a leaf lock held: it may take no lock but a process's.
+pub(crate) fn with_process<R>(f: impl FnOnce(&Process) -> R) -> Option<R> {
+    let process = CONTEXTS[current().index()].process.lock();
+    process.as_deref().map(f)
+}
+
 /// Threads in the table, the boot and idle threads included.
 pub(crate) fn threads() -> usize {
     SCHED.lock().threads()
@@ -407,6 +445,15 @@ fn switch(s: Switch) {
     let (from, to) = (&CONTEXTS[s.from.index()], &CONTEXTS[s.to.index()]);
     let stack = to.stack();
     diag::set_stack(stack.bottom, stack.top);
+    cpu::set_kernel_stack(stack.top);
+    let space = to.space.load(Relaxed);
+    if space != from.space.load(Relaxed) {
+        cpu::clear_segments();
+        // SAFETY: the thread holds a reference to its process, which owns the
+        // address space, until it is reclaimed; that is after it has switched
+        // away for the last time.
+        unsafe { vm::activate(space) };
+    }
     // SAFETY: interrupts are masked and there is one CPU, so nothing runs
     // between the scheduler's choice and the switch. `to` is not running: its
     // `rsp` was saved by its last switch, or prepared by `fill` before it was
