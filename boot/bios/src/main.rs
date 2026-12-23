@@ -465,7 +465,7 @@ fn load(handoff: u64) -> Result<core::convert::Infallible, Failure> {
         root,
         gdt_virt: PHYSMAP_VIRT_BASE + pool_phys,
         rsp: PHYSMAP_VIRT_BASE + stack_phys + MIN_STACK_SIZE - 8,
-        rdi: PHYSMAP_VIRT_BASE + bootinfo_phys,
+        rdi: PHYSMAP_VIRT_BASE + bootinfo_phys + 4096,
         entry: elf.entry(),
     })
 }
