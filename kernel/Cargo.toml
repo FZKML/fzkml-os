@@ -25,6 +25,7 @@ fzkml-cap = { path = "../crates/fzkml-cap" }
 fzkml-cpio = { path = "../crates/fzkml-cpio" }
 fzkml-elf = { path = "../crates/fzkml-elf" }
 fzkml-entropy = { path = "../crates/fzkml-entropy" }
+fzkml-klog = { path = "../crates/fzkml-klog" }
 fzkml-ipc = { path = "../crates/fzkml-ipc" }
 fzkml-maps = { path = "../crates/fzkml-maps" }
 fzkml-memory = { path = "../crates/fzkml-memory" }

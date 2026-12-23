@@ -270,6 +270,7 @@ dependencies = [
  "fzkml-elf",
  "fzkml-entropy",
  "fzkml-ipc",
+ "fzkml-klog",
  "fzkml-maps",
  "fzkml-memory",
  "fzkml-paging",
@@ -279,6 +280,10 @@ dependencies = [
  "sha2",
  "zerocopy",
 ]
+
+[[package]]
+name = "fzkml-klog"
+version = "0.0.0"
 
 [[package]]
 name = "fzkml-maps"

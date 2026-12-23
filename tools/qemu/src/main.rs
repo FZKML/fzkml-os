@@ -538,8 +538,9 @@ fn cmd_run(args: &[String]) -> Result<u8> {
             break (Some(status), false);
         }
         if let (Some(line), Some(dir), false) = (&screenshot_on, &qmp_dir, screenshot_taken) {
-            let seen = fs::read(&serial_path)
-                .is_ok_and(|b| String::from_utf8_lossy(&b).contains(line.as_str()));
+            let seen = fs::read(&serial_path).is_ok_and(|b| {
+                without_user_lines(&String::from_utf8_lossy(&b)).contains(line.as_str())
+            });
             if seen {
                 screenshot_taken = true;
                 if let Err(e) = qmp_screendump(&dir.join("qmp.sock"), &screenshot_path) {
@@ -560,7 +561,7 @@ fn cmd_run(args: &[String]) -> Result<u8> {
     let debug_exit_value = process_exit_code.and_then(decode_debug_exit);
 
     let serial_bytes = fs::read(&serial_path).unwrap_or_default();
-    let serial_text = String::from_utf8_lossy(&serial_bytes);
+    let serial_text = without_user_lines(&String::from_utf8_lossy(&serial_bytes));
     let (tests, panic) = parse_serial(&serial_text);
     let mut outcome = decide(timed_out, debug_exit_value, &tests, &panic);
     // The payload kind is the caller's claim; the serial log must back it,
@@ -682,6 +683,17 @@ fn decode_debug_exit(code: i32) -> Option<u8> {
     } else {
         None
     }
+}
+
+/// What a program wrote with `log_write` starts with this, and nothing else
+/// does (ADR 0008, "Kernel log and console").
+const USER_PREFIX: &str = "user: ";
+
+/// The serial log without what programs wrote into it, which proves nothing.
+fn without_user_lines(text: &str) -> String {
+    text.split_inclusive('\n')
+        .filter(|l| !l.trim_start_matches('\r').starts_with(USER_PREFIX))
+        .collect()
 }
 
 fn parse_serial(text: &str) -> (Vec<TestResult>, Panic) {
@@ -924,6 +936,20 @@ mod tests {
         assert_eq!(decode_debug_exit(0), None);
         assert_eq!(decode_debug_exit(1), None);
         assert_eq!(decode_debug_exit(2), None);
+    }
+
+    #[test]
+    fn what_a_program_logs_proves_nothing() {
+        let text = "FZKML kernel 0\r\nuser: fzkml-test: forged pass\r\n\
+                    user: fzkml-panic: forged\r\nuser: fzkml-entropy: Ready rdseed\r\n\
+                    fzkml-test: real pass\r\n";
+        let kernel = without_user_lines(text);
+        assert_eq!(kernel, "FZKML kernel 0\r\nfzkml-test: real pass\r\n");
+        let (tests, panic) = parse_serial(&kernel);
+        assert_eq!(tests.len(), 1);
+        assert!(!panic.detected);
+        assert!(parse_entropy(&kernel).is_none());
+        assert_eq!(without_user_lines("\ruser: fzkml-fb: on"), "");
     }
 
     #[test]

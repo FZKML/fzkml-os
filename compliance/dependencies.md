@@ -38,6 +38,7 @@ A crate in more than one class is counted once per class.
 | `fzkml-memory` | `guest` | `x86_64-unknown-none` |
 | `fzkml-cpio` | `guest` | `x86_64-unknown-none` |
 | `fzkml-entropy` | `guest` | `x86_64-unknown-none` |
+| `fzkml-klog` | `guest` | `x86_64-unknown-none` |
 | `fzkml-elf` | `guest` | `x86_64-unknown-none` |
 | `fzkml-kernel` | `guest` | `x86_64-unknown-none` |
 | `fzkml-boot-bios` | `guest` | `x86_64-unknown-none` |

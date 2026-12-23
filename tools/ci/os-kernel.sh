@@ -64,6 +64,7 @@ cargo "+$nightly" miri test --locked -p fzkml-cap --test model -- --skip exhaust
 cargo "+$nightly" miri test --locked -p fzkml-ipc --test model
 cargo "+$nightly" miri test --locked -p fzkml-maps --test model
 cargo "+$nightly" miri test --locked -p fzkml-entropy
+cargo "+$nightly" miri test --locked -p fzkml-klog
 cargo "+$nightly" miri test --locked -p fzkml-cpio --test archive -- --skip fuzz_target
 cargo "+$nightly" miri test --locked -p fzkml-paging --test model -- --skip random_operations
 MIRIFLAGS="-Zmiri-disable-isolation" cargo "+$nightly" miri test --locked -p fzkml-acpi --lib --test tables -- --skip fuzz_target
@@ -135,6 +136,12 @@ for fw in ovmf seabios; do
   )
 done
 
+# kernel_says LOG TEXT: whether TEXT is in the serial log, other than in what
+# a program wrote (ADR 0008, "Kernel log and console").
+kernel_says() {
+  grep -qF -- "$2" <<<"$(grep -av '^user: ' "$1")"
+}
+
 failed=0
 records=()
 for c in "${cases[@]}"; do
@@ -148,11 +155,11 @@ for c in "${cases[@]}"; do
       --artifact "kernel=$kernel" --artifact "loader=$l"; then
     failed=1
   fi
-  if ! grep -qF -- "$diagnostic" "$out/$name/serial.log"; then
+  if ! kernel_says "$out/$name/serial.log" "$diagnostic"; then
     echo "$name: serial log lacks: $diagnostic" >&2
     failed=1
   fi
-  if [[ "$expect" == pass ]] && grep -qF -- "fzkml-panic:" "$out/$name/serial.log"; then
+  if [[ "$expect" == pass ]] && kernel_says "$out/$name/serial.log" "fzkml-panic:"; then
     echo "$name: panic marker in a positive case" >&2
     failed=1
   fi
@@ -200,6 +207,7 @@ elves=crates/fzkml-elf/tests/corpus
 boots=(
   "good|INIT-EXIT exit 42 0x0|console=ttyS0|--file init=$init --file etc/motd=README.md"
   "junk-behind|INIT-EXIT exit 42 0x0||--file init=$init"
+  "log|INIT-EXIT exit 42 0x0|init=log|--file init=$init"
   "null|INIT-EXIT exception 14 0x4|init=null|--file init=$init"
   "guard|INIT-EXIT exception 14 0x4|init=guard|--file init=$init"
   "start-info|INIT-EXIT exception 14 0x4|init=start|--file init=$init"
@@ -254,13 +262,24 @@ PY
     log="$out/$name/serial.log"
     # What the kernel loaded is what mkimage made and the record names.
     for want in "initramfs: sha256 $sha" "$line"; do
-      if ! grep -qF -- "$want" "$log"; then
+      if ! kernel_says "$log" "$want"; then
         echo "$name: serial log lacks: $want" >&2
         failed=1
       fi
     done
-    if grep -qF -- "fzkml-panic:" "$log"; then
+    if kernel_says "$log" "fzkml-panic:"; then
       echo "$name: the kernel panicked" >&2
+      failed=1
+    fi
+    # This `init` logs what looks like a test result and a panic.
+    if [[ "$image" == good ]] && ! { grep -q '^user: .*fzkml-test: forged pass' "$log" &&
+      python3 -I - "$out/$name/record.json" <<'PY'
+import json, sys
+record = json.load(open(sys.argv[1]))
+sys.exit(bool(record["tests"]) or record["panic"]["detected"])
+PY
+    }; then
+      echo "$name: the program's own lines are missing, or in the record" >&2
       failed=1
     fi
     grep -hE '^(initramfs: sha256|init: |INIT-EXIT|FZKML-KERNEL-ERROR)' "$log" |

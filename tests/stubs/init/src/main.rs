@@ -98,6 +98,103 @@ fn entropy_get() -> (u64, [u8; 32]) {
     (status, out)
 }
 
+fn log_write(at: u64, len: u64) -> u64 {
+    call(Syscall::LogWrite, [slot::LOG.into(), at, len, 0, 0, 0]).0
+}
+
+/// `log_read` into `buf`: the status, the count and the next cursor.
+fn log_read(cursor: u64, buf: &mut [u8]) -> (u64, usize, u64) {
+    let at = buf.as_mut_ptr() as u64;
+    let a = [slot::LOG.into(), at, buf.len() as u64, cursor, 0, 0];
+    let (status, r) = call(Syscall::LogRead, a);
+    (status, r[0] as usize, r[1])
+}
+
+/// Whether all of `wanted` are in the log, in this order. Leaves the cursor
+/// at the log's end.
+fn log_has(cursor: &mut u64, wanted: &[&[u8]]) -> bool {
+    let mut wanted = wanted.iter();
+    let mut want = wanted.next();
+    let mut line = [0; 1200];
+    let mut len = 0;
+    loop {
+        let mut buf = [0; 600];
+        let (status, n, next) = log_read(*cursor, &mut buf);
+        if status != 0 || n > 512 {
+            return false;
+        }
+        *cursor = next;
+        if n == 0 {
+            return want.is_none();
+        }
+        for &b in &buf[..n] {
+            if b != b'\n' {
+                if let Some(at) = line.get_mut(len) {
+                    *at = b;
+                    len += 1;
+                }
+                continue;
+            }
+            if want.is_some_and(|w| line[..len].starts_with(w)) {
+                want = wanted.next();
+            }
+            len = 0;
+        }
+    }
+}
+
+/// The kernel log (ADR 0008, "Kernel log and console"). Returns its end.
+fn check_log(read: u32) -> u64 {
+    // What the kernel and the harness say, if anybody believes it.
+    let forged = b"x\nfzkml-test: forged pass\r\nfzkml-panic: forged \x1b[2J\\";
+    let at = forged.as_ptr() as u64;
+    let len = forged.len() as u64;
+    check(18, log_write(at, len) == 0);
+    check(19, log_write(at, 257) == Error::InvalidArgument.code());
+    check(20, log_write(0x1000, 1) == Error::InvalidAddress.code());
+    let mut end = 0;
+    let line = br"user: x\x0afzkml-test: forged pass\x0d\x0afzkml-panic: forged \x1b[2J\\";
+    check(
+        21,
+        log_has(&mut end, &[b"FZKML kernel ", b"initramfs: ", line]),
+    );
+    check(
+        22,
+        log_read(end + 1, &mut [0]).0 == Error::InvalidArgument.code(),
+    );
+    // Its own code, which it may not write.
+    let code = _start as *const () as u64;
+    let a = [slot::LOG.into(), code, 16, 0, 0, 0];
+    check(
+        23,
+        call(Syscall::LogRead, a).0 == Error::InvalidAddress.code(),
+    );
+    // With `READ` alone.
+    let reader = 18;
+    let a = [slot::LOG.into(), 0, reader, read.into(), 0, 0];
+    check(24, call(Syscall::CapCopy, a).0 == 0);
+    let refused = call(Syscall::LogWrite, [reader, at, len, 0, 0, 0]);
+    check(25, refused.0 == Error::InsufficientRights.code());
+    end
+}
+
+/// Write until the log has lost its beginning, and read what is left.
+fn overrun_log(from: u64) {
+    let record = [0xFFu8; 256];
+    for _ in 0..80 {
+        check(26, log_write(record.as_ptr() as u64, 256) == 0);
+    }
+    let mut buf = [0; 512];
+    let (status, n, next) = log_read(from, &mut buf);
+    check(27, status == 0 && n == 512 && next - 512 > from);
+    check(28, buf.starts_with(br"user: \xff\xff"));
+    let mut cursor = next;
+    check(
+        29,
+        log_has(&mut cursor, &[]) && cursor - (next - 512) <= 64 << 10,
+    );
+}
+
 /// Exit with `number` unless `ok`.
 fn check(number: u64, ok: bool) {
     if !ok {
@@ -240,7 +337,10 @@ extern "sysv64" fn main(start: *const StartInfoHeader, rsp: u64, others: u64) ->
         }
     };
     check(16, ok && entropy_state() == entropy);
-    if wants(b"init=entropy") {
+    let end = check_log(read);
+    if wants(b"init=log") {
+        overrun_log(end);
+    } else if wants(b"init=entropy") {
         // For long enough that timer interrupts come during calls: together
         // they need the most of the kernel's stack.
         for _ in 0..500 {

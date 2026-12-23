@@ -180,7 +180,7 @@ fzkml-kernel	kernel/src/sched.rs	switch	unsafe-block	e73668779396
 fzkml-kernel	kernel/src/sched.rs	switch_stacks	naked_asm	3eab951959bf
 fzkml-kernel	kernel/src/sched.rs	switch_stacks	unsafe-attr:naked	60049aab7648
 fzkml-kernel	kernel/src/sched.rs	switch_stacks	unsafe-fn	68f514807892
-fzkml-kernel	kernel/src/serial.rs	kprintln!	macro-def	34d212ff61d6
+fzkml-kernel	kernel/src/serial.rs	kprintln!	macro-def	7abf9888c0d0
 fzkml-kernel	kernel/src/stack.rs	release	unsafe-block	4e34ab736dba
 fzkml-kernel	kernel/src/stack.rs	run_on	asm	c0e38c88b42b
 fzkml-kernel	kernel/src/stack.rs	run_on	unsafe-block	2dd2ea60227c
