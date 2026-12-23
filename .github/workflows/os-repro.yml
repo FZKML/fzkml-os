@@ -1,0 +1,104 @@
+# KOS-704: build the release kernel, both loaders and the disk image on two
+# independent runners, and fail unless every digest matches. The two jobs
+# differ in what a build could leak: runner image, checkout path, cargo home
+# and time. The steps live in tools/ci/os-repro.sh; the inputs are listed in
+# docs/REPRODUCIBLE-BUILDS.md. The images are experimental: they are not
+# uploaded, and nothing here is a release.
+name: os-repro
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: os-repro-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-a:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      digests: ${{ steps.build.outputs.digests }}
+      inputs: ${{ steps.build.outputs.inputs }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+      - name: Build
+        id: build
+        run: |
+          tools/ci/os-repro.sh build "$RUNNER_TEMP/repro"
+          for f in digests inputs; do
+            { echo "$f<<END-OF-$f"; cat "$RUNNER_TEMP/repro/$f.txt"; echo "END-OF-$f"; } >> "$GITHUB_OUTPUT"
+          done
+
+  build-b:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    outputs:
+      digests: ${{ steps.build.outputs.digests }}
+      inputs: ${{ steps.build.outputs.inputs }}
+    defaults:
+      run:
+        working-directory: other/place/tree
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: other/place/tree
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+      - name: Build, with another cargo home
+        id: build
+        run: |
+          export CARGO_HOME="$RUNNER_TEMP/another-cargo-home"
+          mkdir -p "$CARGO_HOME"
+          tools/ci/os-repro.sh build "$RUNNER_TEMP/repro"
+          for f in digests inputs; do
+            { echo "$f<<END-OF-$f"; cat "$RUNNER_TEMP/repro/$f.txt"; echo "END-OF-$f"; } >> "$GITHUB_OUTPUT"
+          done
+
+  reproducible:
+    needs: [build-a, build-b]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The comparison rejects what it must
+        run: tools/ci/os-repro.sh self-test
+      # A failed build leaves its digests empty, which the comparison rejects.
+      - name: Compare the two builds
+        env:
+          DIGESTS_A: ${{ needs.build-a.outputs.digests }}
+          DIGESTS_B: ${{ needs.build-b.outputs.digests }}
+          INPUTS_A: ${{ needs.build-a.outputs.inputs }}
+          INPUTS_B: ${{ needs.build-b.outputs.inputs }}
+        run: |
+          printf '%s\n' "$DIGESTS_A" > "$RUNNER_TEMP/a.txt"
+          printf '%s\n' "$DIGESTS_B" > "$RUNNER_TEMP/b.txt"
+          status=0
+          tools/ci/os-repro.sh compare "$RUNNER_TEMP/a.txt" "$RUNNER_TEMP/b.txt" > "$RUNNER_TEMP/result.txt" || status=$?
+          # shellcheck disable=SC2016 # the backticks are Markdown
+          {
+            echo "## os-repro: two independent builds"
+            echo
+            echo "Experimental, unsigned payloads. Not a release."
+            for part in "Result:$(cat "$RUNNER_TEMP/result.txt")" "Runner A:$INPUTS_A" "Digests A:$DIGESTS_A" "Runner B:$INPUTS_B" "Digests B:$DIGESTS_B"; do
+              printf '\n%s\n\n```\n%s\n```\n' "${part%%:*}" "${part#*:}"
+            done
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "$status"
