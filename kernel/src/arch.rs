@@ -11,8 +11,9 @@ use core::arch::asm;
 /// Write one byte to an I/O port.
 #[allow(unsafe_code)]
 pub(crate) fn outb(port: u16, value: u8) {
-    // SAFETY: `out` has no memory effects. Callers pass only COM1 registers
-    // and the debug-exit port, which control devices outside our memory.
+    // SAFETY: `out` has no memory effects. Callers write only to COM1, the
+    // 8259 interrupt controllers, the PIT and its gate (port 0x61), and the
+    // debug-exit port. None of these devices accesses memory.
     unsafe {
         asm!("out dx, al", in("dx") port, in("al") value, options(nomem, nostack, preserves_flags));
     }
@@ -22,8 +23,9 @@ pub(crate) fn outb(port: u16, value: u8) {
 #[allow(unsafe_code)]
 pub(crate) fn inb(port: u16) -> u8 {
     let value: u8;
-    // SAFETY: `in` has no memory effects. Callers read only COM1 registers;
-    // reading the line status register clears no state we rely on.
+    // SAFETY: `in` has no memory effects. Callers read only COM1, the
+    // 8259s, the PIT and its gate (port 0x61). Reading them clears at most
+    // the UART interrupt being acknowledged.
     unsafe {
         asm!("in al, dx", in("dx") port, out("al") value, options(nomem, nostack, preserves_flags));
     }
