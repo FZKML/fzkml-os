@@ -249,8 +249,8 @@ its 5 tests. What changed:
 | Line counts, and new test files | The classifications above are unchanged; the line counts are those of the pin |
 
 **Consequence:** the extraction has to start from upstream `main`, not from the
-pin. Of the 16 files imported in `fixtures/pilot-a1/upstream`, the vectors, keys
-and profile are byte-identical on `main`; `specs/rejection-codes-v1.json` and
+pin. Of the 16 files imported in `fixtures/pilot-a1/upstream`, the 14 vector
+and key files are byte-identical on `main`; `specs/rejection-codes-v1.json` and
 `specs/contribution-envelope-v1.json` have changed. The pin therefore has to
 move, with a fresh import, in the PR that first consumes the extracted crate.
 
