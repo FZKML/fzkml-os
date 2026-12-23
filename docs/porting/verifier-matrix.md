@@ -53,8 +53,8 @@ classified below as well.
      - the SQLite ledger and the recipient store;
      - HPKE packet sealing, the demos and five binaries.
    - **The verifier binary ships with all of it.** `fzkml-verify` is one of those binaries, so building it builds everything else too.
-   - **Identical graphs.** The native-verifier graph and the native-prover graph are the same: 160 packages each. Both include the bundled SQLite C build (`libsqlite3-sys` 0.30.1 through `cc`).
-   - **Only the target differs for the kernel.** The kernel-target graph has the same shape, with 159 packages.
+   - **The same graph.** The native-verifier graph has 111 packages. The native-prover graph has those and `fzkml-run` itself. Both include the bundled SQLite C build (`libsqlite3-sys` 0.30.1 through `cc`).
+   - **Only the target differs for the kernel.** The kernel-target graph has the same shape, with 110 packages.
 2. **Unchanged, `fzkml-core` does not build for bare metal.**
    - **Eight crates fail.** Seven of them fail with "can't find crate for `std`": `either`, `getrandom`, `memchr`, `num-traits`, `once_cell`, `serde_core` and `signature`. The eighth is `libsqlite3-sys`.
    - **Everything else is blocked behind them.** The arkworks crates never get compiled, because their dependencies fail first (`upstream-kernel-check.txt`).
@@ -88,16 +88,18 @@ classified below as well.
 
 ## Dependency graphs per intended target
 
-Counts are distinct packages in each `tree-*.txt`. Proc-macros and build
-dependencies are included.
+Counts are distinct `name version` pairs in each `tree-*.txt`. Proc-macros and
+build dependencies are included. An earlier version of this page gave larger
+counts (159, 160, 160, 176 and 100). They were wrong: upstream's whole lockfile
+has 146 packages.
 
 | Target | Command subject | Packages | Crates with `std` on | Native or C build inputs |
 |---|---|---|---|---|
-| Kernel (`x86_64-unknown-none`) | `fzkml-core` | 159 | 33, among them `ark-groth16`, `ark-std`, `serde_json`, `serde`, `sha2`, `ed25519-dalek`, `rand`, `getrandom`, `once_cell`, `tracing` | `libsqlite3-sys` (bundled SQLite via `cc`); `getrandom` (no backend on this target) |
-| Native verifier (`x86_64-unknown-linux-gnu`) | `fzkml-core` (`fzkml-verify`) | 160 | Same 33 | `libsqlite3-sys`, `cc`, `pkg-config`, `vcpkg`, `getrandom`, `libc` |
-| Native prover (`x86_64-unknown-linux-gnu`) | `fzkml-run` | 160 | Same 33 | Same as the native verifier |
-| Hosted tooling (`x86_64-unknown-linux-gnu`) | `fzkml-python`, `fzkml-models`, `fzkml-assurance`, with dev edges | 176 | Same 33, plus `libc` | The above, plus `pyo3-ffi` and `pyo3-build-config` (links against Python) |
-| **Probe (proposed verifier configuration)**, `x86_64-unknown-none` | `fzkml-verifier-probe` | 100 (88 in its lockfile; the tree also lists proc-macros and host build dependencies) | `semver` only (a host build dependency) | None |
+| Kernel (`x86_64-unknown-none`) | `fzkml-core` | 110 | 33, among them `ark-groth16`, `ark-std`, `serde_json`, `serde`, `sha2`, `ed25519-dalek`, `rand`, `getrandom`, `once_cell`, `tracing` | `libsqlite3-sys` (bundled SQLite via `cc`); `getrandom` (no backend on this target) |
+| Native verifier (`x86_64-unknown-linux-gnu`) | `fzkml-core` (`fzkml-verify`) | 111 | Same 33 | `libsqlite3-sys`, `cc`, `pkg-config`, `vcpkg`, `getrandom`, `libc` |
+| Native prover (`x86_64-unknown-linux-gnu`) | `fzkml-run` | 112 | Same 33 | Same as the native verifier |
+| Hosted tooling (`x86_64-unknown-linux-gnu`) | `fzkml-python`, `fzkml-models`, `fzkml-assurance`, with dev edges | 125 | Same 33, plus `libc` | The above, plus `pyo3-ffi` and `pyo3-build-config` (links against Python) |
+| **Probe (proposed verifier configuration)**, `x86_64-unknown-none` | `fzkml-verifier-probe` | 74 (its lockfile has 88, some for other targets) | `semver` only (a host build dependency) | None |
 
 The verifier runs in user space as `verifyd` (ADR 0002), not in ring 0.
 "Kernel target" here means the bare-metal target this OS builds for. It does
@@ -222,6 +224,44 @@ in the probe (`probe-build.txt`, `probe-tree.txt`, `probe-vectors.txt`).
 | B7 | `rand` 0.8.5 kept by `ark-std` 0.5 even without `std` | Reword KOS-314's "no `rand`" to "no OS randomness: no `getrandom`, no `OsRng`", which the probe meets. Or patch or upgrade arkworks (a protocol-affecting dependency change; needs upstream review) | Needs a decision in KOS-313 |
 | B8 | Identities depend on `serde_json`'s exact output | Keep `serde_json` (alloc). Measured byte-identical on the vectors. A different encoder would need its own equivalence evidence | Resolved by measurement for the fields the vectors cover |
 | B9 | `verifyd` must keep the hosted exit and verdict convention (0, 2, 3; JSON verdict; 1 MiB read bound; 65,536-byte envelope bound) | A front end on this OS, tested against the same pilot-a1 vectors (G3) | Proposed (KOS-314 and later) |
+
+## Reconciliation with upstream `main` (2026-12-23)
+
+**Compared:** the pin `780e723` and `main` at
+`856853958433027fef00a1fdc4ea1f3e35be3eac`, 636 commits later. The script was
+run at both revisions; the files here stay at the pin.
+
+**At the pin**, the rerun reproduced every file, apart from two defects in the
+script, which are fixed: cargo's download and lock messages got into the
+dependency trees, and the order of the probe's test lines was not fixed.
+
+**On `main`**, every finding above still holds. The same eight crates fail for
+bare metal, the same 33 crates have `std` on, and the probe builds and passes
+its 5 tests. What changed:
+
+| Change on `main` | Effect on the port |
+|---|---|
+| `serde` 1.0.228 → 1.0.229, which adds `syn` 3.0.10 (host only) | Each graph has one more package. No finding changes |
+| Repeated JSON keys are refused, at every level, in the envelope and in the round file | The verifier decodes from the bytes a second time. No host call added |
+| Noncanonical proof bytes and a second encoding of the identity point are refused | Two more checks in the portable part of `crypto.rs` |
+| A registry row is tied to its key file by `KeyRecord::check_file`; a file with another key ID is now `key-file-digest` | A verdict changed. A port made from the pin would differ from the hosted verifier here |
+| More codes in the rejection registry (accounting, receipts, recipient store) | None on the contribution path |
+| Line counts, and new test files | The classifications above are unchanged; the line counts are those of the pin |
+
+**Consequence:** the extraction has to start from upstream `main`, not from the
+pin. Of the 16 files imported in `fixtures/pilot-a1/upstream`, the vectors, keys
+and profile are byte-identical on `main`; `specs/rejection-codes-v1.json` and
+`specs/contribution-envelope-v1.json` have changed. The pin therefore has to
+move, with a fresh import, in the PR that first consumes the extracted crate.
+
+**Blockers, updated.** The upstream design issue is
+[FZKML/fzkml#391](https://github.com/FZKML/fzkml/issues/391). It asks for a
+decision on `rand` (B7). A draft of the extracted crate was linked into a
+freestanding `x86_64-unknown-none` image and the image inspected: it has no
+`rand` or `getrandom` symbol, and no instruction that uses an SSE or AVX
+register, so none of `memchr`'s SSE code is linked (B6). The compiler's
+future-incompatibility warning for B6 remains. That image was not run, and the
+draft is not merged or reviewed.
 
 ## What this does not establish
 
