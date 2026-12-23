@@ -5,14 +5,10 @@
 //! the interrupted stack, and must not print: `kprintln!` polls the UART
 //! the interrupted code may be in the middle of using.
 
-// Until the scheduler (KOS-209) uses the timer and interrupts, only the
-// in-kernel tests do.
-#![cfg_attr(not(feature = "qemu-test"), allow(dead_code))]
-
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use crate::apic::{self, ISA_BASE, PIC_BASE, SPURIOUS_VECTOR};
-use crate::serial;
+use crate::{sched, serial};
 
 /// ISA IRQ of COM1.
 pub(crate) const COM1_IRQ: u8 = 4;
@@ -20,6 +16,7 @@ pub(crate) const COM1_IRQ: u8 = 4;
 static COUNTS: [AtomicU64; 256] = [const { AtomicU64::new(0) }; 256];
 
 /// Interrupts taken on `vector` so far.
+#[cfg(feature = "qemu-test")]
 pub(crate) fn count(vector: u8) -> u64 {
     COUNTS[usize::from(vector)].load(Relaxed)
 }
@@ -37,6 +34,10 @@ pub(crate) fn handle(vector: u8) {
         SPURIOUS_VECTOR => {}
         v if v == ISA_BASE + COM1_IRQ => {
             serial::ack_interrupt();
+            apic::eoi();
+        }
+        apic::TIMER_VECTOR => {
+            sched::tick();
             apic::eoi();
         }
         _ => apic::eoi(),

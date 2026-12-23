@@ -74,6 +74,34 @@ In the kernel, after the switch to its own tables:
 `cpu.stack-overflow-double-fault` now overflows a stack from `stack::alloc`
 onto its guard page, so it exercises the real stack layout.
 
+## Scheduler (KOS-209)
+
+`crates/fzkml-sched` holds the policy, fixed priority with round robin, and is
+tested on the host: a case for each rule, and random operations after which
+the running thread must be the highest-priority runnable one, no sleeper may
+be overdue and no thread may be lost (`FZKML_PROPTEST_CASES`). Miri runs the
+fixed cases.
+
+In the kernel, with a 1000 Hz timer and 10 ms turns:
+
+| Test | Checks |
+|---|---|
+| `sched.equal-threads-progress` | Four threads that never yield all make progress, and their shares of the CPU differ by at most one turn |
+| `sched.priority-preempts` | A higher-priority thread takes the CPU when it wakes, and the lower one gets nothing until it blocks |
+| `sched.set-priority` | A changed priority takes effect at once, for a waiting thread and for the caller |
+| `sched.sleep-wakes-in-time` | No sleep ends early; all end within 20 ms of their deadline and half within 2 ms, while another thread keeps the CPU busy |
+| `sched.park-and-wake` | 1000 hand-overs between two threads, a wake before the park, and a park that times out |
+| `sched.registers-survive-preemption` | Preemption at any instruction leaves the general registers as they were |
+| `sched.switch-keeps-registers` | The switch routine keeps the callee-saved registers |
+| `sched.lock-defers-preemption` | A thread that holds a spinlock is not preempted until it releases it |
+| `sched.cleanup` | 1000 short threads, then as many at once as the table holds; frames, heap and thread table end as they started |
+| `sync.lock-held-across-switch` | Yielding with a spinlock held panics (own boot) |
+| `sched.spawn-in-handler-panics`, `sched.block-in-handler-panics` | A handler can neither create a thread nor block (own boots) |
+| `sched.thread-stack-overflow` | A thread that overflows its stack hits the guard page and raises a double fault (own boot) |
+
+`tools/ci/os-kernel.sh` collects the `fzkml-sched:` lines of both boot paths,
+with each thread's counters, into `sched-progress.txt`: the evidence artifact.
+
 ## Symbolising a kernel backtrace (KOS-210)
 
 A panic or fatal exception prints `fzkml-diag: build-id ...` and

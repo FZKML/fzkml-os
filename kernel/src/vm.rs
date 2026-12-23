@@ -29,7 +29,7 @@
 //! those are reached through the image's own read/write data mapping.
 
 // Translating and walking have no users outside the in-kernel tests until
-// the scheduler (KOS-209).
+// there are user address spaces (KOS-303).
 #![cfg_attr(not(feature = "qemu-test"), allow(dead_code))]
 
 use core::arch::asm;

@@ -107,12 +107,18 @@ fzkml-kernel	kernel/src/irq.rs	wait	asm	108506005a9c
 fzkml-kernel	kernel/src/irq.rs	wait	unsafe-block	ff496c0a0e7e
 fzkml-kernel	kernel/src/ktest.rs	breakpoint_returns	asm	6ecfff9a5576
 fzkml-kernel	kernel/src/ktest.rs	breakpoint_returns	unsafe-block	8d2741128cfc
+fzkml-kernel	kernel/src/ktest.rs	check_registers	asm	9e7c9eb254d5
+fzkml-kernel	kernel/src/ktest.rs	check_registers	unsafe-block	11aaecfd4031
 fzkml-kernel	kernel/src/ktest.rs	diag_inner	unsafe-block	c6b2bab3d930
 fzkml-kernel	kernel/src/ktest.rs	free_block	unsafe-block	8bd1d3caccba
 fzkml-kernel	kernel/src/ktest.rs	free_block	unsafe-block	c6c3e72fe8da
-fzkml-kernel	kernel/src/ktest.rs	heap_alloc_in_handler	asm	4f26fa0dd311
-fzkml-kernel	kernel/src/ktest.rs	heap_alloc_in_handler	unsafe-block	266deca7dea5
 fzkml-kernel	kernel/src/ktest.rs	heap_overrun_faults	unsafe-block	fba8f263f43a
+fzkml-kernel	kernel/src/ktest.rs	overwrite_and_switch_back	naked_asm	6806a3b191e3
+fzkml-kernel	kernel/src/ktest.rs	overwrite_and_switch_back	unsafe-attr:naked	bba2ddf2928d
+fzkml-kernel	kernel/src/ktest.rs	raise_handler	asm	4f26fa0dd311
+fzkml-kernel	kernel/src/ktest.rs	raise_handler	unsafe-block	266deca7dea5
+fzkml-kernel	kernel/src/ktest.rs	sched_switch_keeps_registers	asm	2fa05948569d
+fzkml-kernel	kernel/src/ktest.rs	sched_switch_keeps_registers	unsafe-block	cdbe6a28fad6
 fzkml-kernel	kernel/src/ktest.rs	shadow_bitmap	unsafe-block	c48df32291b5
 fzkml-kernel	kernel/src/ktest.rs	stamp_block	unsafe-block	8615ede85b2c
 fzkml-kernel	kernel/src/ktest.rs	vm_exec_data_faults	unsafe-block	3f4ee0b6692a
@@ -125,7 +131,13 @@ fzkml-kernel	kernel/src/main.rs	_start	unsafe-attr:no_mangle	54425dc6ad4e
 fzkml-kernel	kernel/src/main.rs	boot_info_bytes	unsafe-block	7cfe4a60d892
 fzkml-kernel	kernel/src/main.rs	boot_info_bytes	unsafe-block	f55f9e7b3521
 fzkml-kernel	kernel/src/platform.rs	<impl PhysMemory for Firmware<'_>>::read	unsafe-block	0a359fd3bb01
-fzkml-kernel	kernel/src/serial.rs	kprintln!	macro-def	fa839d63b892
+fzkml-kernel	kernel/src/sched.rs	entry_from	unsafe-block	42a7ae1512c2
+fzkml-kernel	kernel/src/sched.rs	prepare	unsafe-block	b7406dbf0e62
+fzkml-kernel	kernel/src/sched.rs	switch	unsafe-block	4724c5e6efc3
+fzkml-kernel	kernel/src/sched.rs	switch_stacks	naked_asm	3eab951959bf
+fzkml-kernel	kernel/src/sched.rs	switch_stacks	unsafe-attr:naked	60049aab7648
+fzkml-kernel	kernel/src/sched.rs	switch_stacks	unsafe-fn	68f514807892
+fzkml-kernel	kernel/src/serial.rs	kprintln!	macro-def	34d212ff61d6
 fzkml-kernel	kernel/src/stack.rs	run_on	asm	c0e38c88b42b
 fzkml-kernel	kernel/src/stack.rs	run_on	unsafe-block	2dd2ea60227c
 fzkml-kernel	kernel/src/vm.rs	<extern>	extern-block	ab4526650ced

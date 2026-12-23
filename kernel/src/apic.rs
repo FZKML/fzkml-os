@@ -16,8 +16,7 @@
 //! Every I/O APIC pin starts masked; [`route_isa`] unmasks one. Interrupts
 //! are delivered to the bootstrap processor in physical destination mode.
 
-// Until the scheduler (KOS-209) uses the timer and interrupts, only the
-// in-kernel tests do.
+// Parts of this are for the in-kernel tests and for drivers to come.
 #![cfg_attr(not(feature = "qemu-test"), allow(dead_code))]
 
 use core::arch::asm;

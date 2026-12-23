@@ -42,6 +42,7 @@ mod irq;
 #[cfg(feature = "qemu-test")]
 mod ktest;
 mod platform;
+mod sched;
 mod serial;
 mod stack;
 mod vm;
@@ -97,7 +98,7 @@ pub extern "sysv64" fn _start(boot_info: *const u8) -> ! {
         Err(why) => kprintln!("framebuffer: {why}; serial only"),
     }
     let h = info.header();
-    diag::set_boot_stack(
+    diag::set_stack(
         h.physmap_virt_base.get() + h.stack_phys.get(),
         h.physmap_virt_base.get() + h.stack_phys.get() + h.stack_size.get(),
     );
@@ -163,7 +164,7 @@ pub extern "sysv64" fn _start(boot_info: *const u8) -> ! {
         Ok(st) => st,
         Err(e) => fail("boot-stack", e),
     };
-    diag::set_boot_stack(main_stack.bottom, main_stack.top);
+    diag::set_stack(main_stack.bottom, main_stack.top);
     kprintln!(
         "vm: running on guarded stack {:#x}-{:#x}; ist stacks guarded",
         main_stack.bottom,
@@ -181,6 +182,18 @@ extern "sysv64" fn kernel_main(boot_info: u64) -> ! {
         arch::exit_qemu(EXIT_FAIL)
     };
     platform::init(&info);
+    match sched::init() {
+        Ok(idle) => kprintln!(
+            "sched: {} threads at most, tick {} Hz, slice {} ticks; idle thread {idle}",
+            sched::MAX_THREADS,
+            sched::TICK_HZ,
+            fzkml_sched::SLICE_TICKS
+        ),
+        Err(e) => {
+            kprintln!("FZKML-KERNEL-ERROR sched: {e}");
+            arch::exit_qemu(EXIT_FAIL)
+        }
+    }
 
     let cmdline = info.cmdline();
     if cmdline.split(' ').any(|w| w == "fzkml.test=panic") {
@@ -204,8 +217,13 @@ extern "sysv64" fn kernel_main(boot_info: u64) -> ! {
     }
     #[cfg(feature = "qemu-test")]
     ktest::run_selected(&info);
-    kprintln!("kernel: nothing more to do; halting");
-    arch::halt()
+    // Without a timer there is no preemption, and nothing would wake.
+    if let Err(e) = sched::start() {
+        kprintln!("FZKML-KERNEL-ERROR sched: {e}");
+        arch::halt()
+    }
+    kprintln!("kernel: nothing more to do; idle");
+    sched::exit()
 }
 
 /// The first loader reservation (kernel image, BootInfo, page-table root,
