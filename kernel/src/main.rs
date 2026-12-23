@@ -25,6 +25,8 @@
 #![no_std]
 #![no_main]
 
+extern crate alloc;
+
 mod apic;
 mod arch;
 mod clock;
@@ -35,6 +37,7 @@ mod exceptions;
 mod fb;
 mod font;
 mod frames;
+mod heap;
 mod irq;
 #[cfg(feature = "qemu-test")]
 mod ktest;
@@ -145,6 +148,10 @@ pub extern "sysv64" fn _start(boot_info: *const u8) -> ! {
             v.pages_4k
         ),
         Err(e) => fail("vm", e),
+    }
+    match heap::init() {
+        Ok(s) => kprintln!("{s}"),
+        Err(e) => fail("heap", e),
     }
     for ist in [cpu::IST_DOUBLE_FAULT, cpu::IST_NMI, cpu::IST_MACHINE_CHECK] {
         match stack::alloc(4) {
@@ -329,6 +336,7 @@ fn report(info: &BootInfo<'_>) {
 #[cfg(target_os = "none")]
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo<'_>) -> ! {
+    heap::report_failure();
     // A test that was expected to panic passes here, without the marker.
     #[cfg(feature = "qemu-test")]
     ktest::on_panic(&info.message());

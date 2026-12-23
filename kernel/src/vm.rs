@@ -28,8 +28,8 @@
 //! image (the static window tables), which the physmap maps read-only:
 //! those are reached through the image's own read/write data mapping.
 
-// Unmapping, translating and freeing have no users outside the in-kernel
-// tests until the heap (KOS-207) and the scheduler (KOS-209).
+// Translating and walking have no users outside the in-kernel tests until
+// the scheduler (KOS-209).
 #![cfg_attr(not(feature = "qemu-test"), allow(dead_code))]
 
 use core::arch::asm;
@@ -61,6 +61,8 @@ static PHYSMAP: AtomicU64 = AtomicU64::new(0);
 static IMAGE_PHYS: AtomicU64 = AtomicU64::new(0);
 static IMAGE_VIRT: AtomicU64 = AtomicU64::new(0);
 static IMAGE_SIZE: AtomicU64 = AtomicU64::new(0);
+/// Page-table pages allocated. None is ever freed.
+static TABLES: AtomicU64 = AtomicU64::new(0);
 // lock-order: 5. Held while editing the kernel's tables; takes the frame
 // allocator's lock (10, a leaf) to get new tables. Never in interrupt context.
 static EDIT: SpinLock<()> = SpinLock::new(());
@@ -132,7 +134,9 @@ impl TableMemory for KernelTables {
     }
 
     fn alloc_table(&mut self) -> Option<u64> {
-        frames::alloc_zeroed()
+        let table = frames::alloc_zeroed()?;
+        TABLES.fetch_add(1, Relaxed);
+        Some(table)
     }
 }
 
@@ -328,6 +332,11 @@ pub(crate) fn unmap_4k(virt: u64) -> Result<u64, Error> {
     let (phys, f) = kernel_space().unmap(&mut KernelTables, virt, PageSize::Size4K)?;
     flush(f);
     Ok(phys)
+}
+
+/// Page-table pages allocated so far; they are never freed.
+pub(crate) fn tables_allocated() -> u64 {
+    TABLES.load(Relaxed)
 }
 
 /// The mapping that covers `virt` in the kernel's tables.

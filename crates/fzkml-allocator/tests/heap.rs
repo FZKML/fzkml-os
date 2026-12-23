@@ -199,10 +199,19 @@ fn every_class_and_alignment_round_trip() {
     let (lo, hi) = heap.range();
     let mut live = Vec::new();
     let mut id = 1;
-    for size in [
-        1, 8, 16, 17, 33, 48, 63, 100, 200, 500, 777, 1025, 1600, 2048, 2049, 9000, 70_000,
-    ] {
-        for align in [1, 8, 16, 32, 64, 256, 4096, 8192] {
+    // Miri takes minutes for the full set, so it gets a sample of it.
+    let (sizes, aligns): (&[u64], &[u64]) = if cfg!(miri) {
+        (&[1, 17, 777, 2048, 2049], &[1, 64, 8192])
+    } else {
+        (
+            &[
+                1, 8, 16, 17, 33, 48, 63, 100, 200, 500, 777, 1025, 1600, 2048, 2049, 9000, 70_000,
+            ],
+            &[1, 8, 16, 32, 64, 256, 4096, 8192],
+        )
+    };
+    for &size in sizes {
+        for &align in aligns {
             let a = heap.alloc(size, align).unwrap();
             assert!(a.is_multiple_of(align), "{size}/{align} at {a:#x}");
             assert!(lo <= a && a + size <= hi);
@@ -379,6 +388,11 @@ fn slabs_fill_empty_and_are_reused() {
     let mut m = meta(cap);
     let mut heap = Heap::new(config(cap, true), &mut m, Sim::new(1024)).unwrap();
     for (c, &class) in CLASSES.iter().enumerate() {
+        // The double-free check makes this quadratic in objects per slab:
+        // too slow under Miri for the small classes.
+        if cfg!(miri) && class < 512 {
+            continue;
+        }
         let size = u64::from(class);
         let n = slab_objects(c);
         // Two and a half slabs, then free from the middle out.

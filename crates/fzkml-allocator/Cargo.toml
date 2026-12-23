@@ -10,6 +10,7 @@ description = "Size-class kernel heap over a page-mapping trait, with a hard cap
 
 [lib]
 bench = false
+doctest = false
 
 # No dependencies.
 

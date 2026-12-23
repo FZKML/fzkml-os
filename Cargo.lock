@@ -228,6 +228,7 @@ name = "fzkml-kernel"
 version = "0.0.0"
 dependencies = [
  "fzkml-acpi",
+ "fzkml-allocator",
  "fzkml-boot-info",
  "fzkml-memory",
  "fzkml-paging",
