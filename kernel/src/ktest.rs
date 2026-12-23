@@ -464,6 +464,12 @@ pub(crate) static TESTS: &[Test] = &[
         run: ipc_capability_transfer,
     },
     Test {
+        name: "ipc.message-is-read-at-the-call",
+        expect: Expect::Pass,
+        suite: true,
+        run: ipc_message_is_read_at_the_call,
+    },
+    Test {
         name: "ipc.round-trips",
         expect: Expect::Pass,
         suite: true,
@@ -3588,6 +3594,54 @@ fn ipc_latency(info: &BootInfo<'_>, data: u64) {
             kprintln!("fzkml-ipc: {name} below {below} ns");
         }
     }
+}
+
+/// What a thread sends is fixed when it makes the call: what another thread
+/// writes into its buffer while it waits does not arrive.
+fn ipc_message_is_read_at_the_call(info: &BootInfo<'_>) -> Result<(), &'static str> {
+    let bytes = |words: &[u64]| -> Vec<u8> { words.iter().flat_map(|w| w.to_le_bytes()).collect() };
+    let forever = u64::MAX;
+    // One word of data, behind the 32 words of the header.
+    let mut message = [0; 33];
+    (message[0], message[1], message[32]) = (0xAB, 1, 1111);
+    let result = scheduled(|| {
+        caps::create_kernel_queue(ObjectType::Endpoint, TEST_SLOT + 4)
+            .map_err(|_| "no endpoint")?;
+        let ep = ObjectType::Endpoint.defined_rights();
+        let send = bytes(&[40, 1, forever, 0, 0, 0, 0, 0, forever]);
+        let sender = ipc_peer_with(TEST_SLOT, ep, &send, &bytes(&message))?;
+        let s = sender.run(21)?;
+        sched::sleep_ns(20 * MS);
+        check(
+            sender.process.state() == fzkml_abi::ProcessState::Running,
+            "the sender did not wait",
+        )?;
+        let page = sender
+            .process
+            .space()
+            .shared_page(USER_BUFFER)
+            .ok_or("no buffer")?;
+        page.write(0, 0xCD);
+        page.write(32, 2222);
+
+        let receive = bytes(&[42, 1, forever, 0, 0, 0, 0, 0, forever]);
+        let receiver = ipc_peer_with(TEST_SLOT + 2, ep, &receive, &[])?;
+        let r = receiver.run(21)?;
+        for p in [&sender, &receiver] {
+            p.process.wait();
+            check(read_frame(info, p.data, 0) == 0, "a call failed")?;
+        }
+        let got = [0, 1, 32].map(|i| read_frame(info, receiver.buffer, i));
+        kprintln!("fzkml-ipc: changed while it waited; arrived: {got:?}");
+        for t in [&s, &r] {
+            t.end();
+        }
+        sender.process.kill();
+        receiver.process.kill();
+        check(got == [0xAB, 1, 1111], "the later bytes arrived")
+    });
+    clear_test_slots();
+    result
 }
 
 /// A capability goes from one process to another with a message, which arrives
