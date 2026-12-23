@@ -189,6 +189,9 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("schemas/*", ("qemu", "kernel", "test-matrix", "fixtures")),
     ("docs/hardware/*", ("test-matrix",)),
     ("docs/porting/*", ("fixtures",)),
+    # fzkml-abi's test compares these two ADRs' tables with its constants.
+    ("docs/adr/0007-capabilities.md", ("build",)),
+    ("docs/adr/0008-process-and-ipc-abi.md", ("build",)),
     ("unsafe-inventory.txt", ("unsafe",)),
     ("governance/unsafe-allowlist.toml", ("unsafe",)),
     ("compliance/*", ("deps",)),
