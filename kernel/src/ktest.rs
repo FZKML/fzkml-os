@@ -20,12 +20,18 @@
 //! marker, which the harness treats as a failure in any run: the panic
 //! handler asks [`on_panic`] first.
 
+use alloc::boxed::Box;
+use alloc::collections::BTreeMap;
+use alloc::vec::Vec;
+use core::alloc::Layout;
+use core::ptr::NonNull;
 use core::sync::atomic::{AtomicUsize, Ordering};
 
 use fzkml_boot_info::{BootInfo, MemoryKind, PAGE_SIZE};
+use fzkml_sync::{IrqSpinLock, LocksHeld, SpinLock, assert_no_locks_held, check_no_locks_held};
 
 use crate::{
-    EXIT_FAIL, EXIT_PASS, apic, arch, clock, devmap, frames, irq, kprintln, serial, stack, vm,
+    EXIT_FAIL, EXIT_PASS, apic, arch, clock, devmap, frames, heap, irq, kprintln, serial, stack, vm,
 };
 
 /// What a test must do to pass.
@@ -126,6 +132,42 @@ pub(crate) static TESTS: &[Test] = &[
         run: vm_exec_data_faults,
     },
     Test {
+        name: "heap.stress",
+        expect: Expect::Pass,
+        suite: true,
+        run: heap_stress,
+    },
+    Test {
+        name: "heap.cap-and-recovery",
+        expect: Expect::Pass,
+        suite: true,
+        run: heap_cap_and_recovery,
+    },
+    Test {
+        name: "heap.alloc-types",
+        expect: Expect::Pass,
+        suite: true,
+        run: heap_alloc_types,
+    },
+    Test {
+        name: "heap.overrun-faults",
+        expect: Expect::Fault(14),
+        suite: false,
+        run: heap_overrun_faults,
+    },
+    Test {
+        name: "heap.box-out-of-memory-panics",
+        expect: Expect::Panic,
+        suite: false,
+        run: heap_box_out_of_memory,
+    },
+    Test {
+        name: "heap.alloc-in-handler-panics",
+        expect: Expect::Panic,
+        suite: false,
+        run: heap_alloc_in_handler,
+    },
+    Test {
         name: "devmap.reuses-pages",
         expect: Expect::Pass,
         suite: true,
@@ -196,6 +238,18 @@ pub(crate) static TESTS: &[Test] = &[
         expect: Expect::Pass,
         suite: true,
         run: frames_bad_free_refused,
+    },
+    Test {
+        name: "sync.held-locks-counted",
+        expect: Expect::Pass,
+        suite: true,
+        run: held_locks_counted,
+    },
+    Test {
+        name: "sync.lock-held-across-switch",
+        expect: Expect::Panic,
+        suite: false,
+        run: lock_held_across_switch,
     },
     Test {
         name: "selftest.should-panic",
@@ -543,6 +597,41 @@ fn frames_bad_free_refused(_: &BootInfo<'_>) -> Result<(), &'static str> {
     .unwrap_or(Err("frame allocator not initialised"))
 }
 
+/// The held-lock counter in the kernel (KOS-208): zero with no lock held,
+/// one per live guard of either lock type, and back to zero, so the check
+/// before a context switch passes once every guard is gone.
+fn held_locks_counted(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    let irq_lock = IrqSpinLock::new(());
+    let lock = SpinLock::new(());
+    check(check_no_locks_held().is_ok(), "a lock is held already")?;
+    let outer = irq_lock.lock();
+    let inner = lock.lock();
+    let both = check_no_locks_held();
+    drop(inner);
+    let one = check_no_locks_held();
+    drop(outer);
+    check(
+        both == Err(LocksHeld { count: 2 }),
+        "two held locks not counted",
+    )?;
+    check(
+        one == Err(LocksHeld { count: 1 }),
+        "one held lock not counted",
+    )?;
+    assert_no_locks_held();
+    Ok(())
+}
+
+/// Holding a spinlock where the scheduler would switch context panics. There
+/// is no scheduler yet, so this calls the check it will make immediately
+/// before each switch (KOS-209).
+fn lock_held_across_switch(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    let lock = SpinLock::new(());
+    let _guard = lock.lock();
+    assert_no_locks_held();
+    Ok(())
+}
+
 fn selftest_should_panic(_: &BootInfo<'_>) -> Result<(), &'static str> {
     panic!("selftest.should-panic panics on purpose");
 }
@@ -798,17 +887,13 @@ const TEST_VIRT: u64 = 0xFFFF_E000_0000_0000 + 0x7_0000;
 /// physmap, unmap it, and leave the frame counters as they were.
 #[allow(unsafe_code)]
 fn vm_map_unmap_round_trip(info: &BootInfo<'_>) -> Result<(), &'static str> {
-    // The first table under the heap slot is allocated here, once; count
-    // free frames after a warm-up map and unmap.
-    let warm = frames::alloc_zeroed().ok_or("no frame")?;
-    vm::map_4k(TEST_VIRT, warm, fzkml_paging::Flags::READ_WRITE)
-        .map_err(|_| "warm-up map failed")?;
-    vm::unmap_4k(TEST_VIRT).map_err(|_| "warm-up unmap failed")?;
-    frames::free(warm, 0);
-    let before = frames::stats();
+    // Nothing else is mapped near TEST_VIRT, so this also makes and frees
+    // page tables.
+    let (before, tables) = (frames::stats(), vm::tables_in_use());
 
     let phys = frames::alloc_zeroed().ok_or("no frame")?;
     vm::map_4k(TEST_VIRT, phys, fzkml_paging::Flags::READ_WRITE).map_err(|_| "map failed")?;
+    check(vm::tables_in_use() > tables, "no page table was needed")?;
     let m = vm::translate(TEST_VIRT).ok_or("mapping not visible")?;
     check(
         m.phys == phys && m.flags.writable && !m.flags.executable,
@@ -837,6 +922,7 @@ fn vm_map_unmap_round_trip(info: &BootInfo<'_>) -> Result<(), &'static str> {
         before.free_frames,
         after.free_frames
     );
+    check(vm::tables_in_use() == tables, "empty page tables kept")?;
     check(after == before, "frame counters changed")
 }
 
@@ -898,4 +984,193 @@ fn vm_exec_data_faults(_: &BootInfo<'_>) -> Result<(), &'static str> {
     let f: extern "sysv64" fn() = unsafe { core::mem::transmute(target) };
     f();
     Err("executing data did not fault")
+}
+
+/// A live block of the stress test: where it is, its layout, its stamp.
+type Block = (NonNull<u8>, Layout, u8);
+
+/// Fill the block with its stamp.
+#[allow(unsafe_code)]
+fn stamp_block(&(ptr, layout, stamp): &Block) {
+    // SAFETY: the block is a live allocation of `layout.size()` bytes that
+    // only this test uses.
+    unsafe { ptr.as_ptr().write_bytes(stamp, layout.size()) };
+}
+
+/// Check the block's stamp, then free it.
+#[allow(unsafe_code)]
+fn free_block((ptr, layout, stamp): Block) -> Result<(), &'static str> {
+    // SAFETY: as in `stamp_block`, which initialised every byte.
+    let bytes = unsafe { core::slice::from_raw_parts(ptr.as_ptr(), layout.size()) };
+    let intact = bytes.iter().all(|&b| b == stamp);
+    // SAFETY: the block came from `heap::alloc` with this layout, and
+    // neither `bytes` nor `ptr` is used again.
+    unsafe { heap::free(ptr, layout) };
+    check(intact, "an allocation was overwritten by another")
+}
+
+/// One round of the stress test: `STRESS_OPS` random allocations and frees
+/// of 1 byte to 5 pages over up to 128 live blocks, then free the rest.
+/// The same seed gives the same round. Returns the most blocks live.
+fn stress_round() -> Result<usize, &'static str> {
+    const STRESS_OPS: u32 = 4000;
+    let mut blocks: [Option<Block>; 128] = [None; 128];
+    let (mut live, mut peak) = (0, 0);
+    let mut x = 0x2545_F491_4F6C_DD1Du64;
+    let mut random = || {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        x
+    };
+    for _ in 0..STRESS_OPS {
+        let r = random();
+        let slot = &mut blocks[(r % 128) as usize];
+        if let Some(b) = slot.take() {
+            free_block(b)?;
+            live -= 1;
+            continue;
+        }
+        // Mostly small, as kernel objects are; one in eight is large.
+        let limit = if r >> 8 & 7 == 0 { 5 * PAGE_SIZE } else { 2048 };
+        let size = (r >> 16) % limit + 1;
+        let align = 1 << (r >> 40 & 7);
+        let layout =
+            Layout::from_size_align(size as usize, align).map_err(|_| "bad test layout")?;
+        let ptr = heap::alloc(layout).map_err(|_| "allocation failed")?;
+        check(
+            (ptr.as_ptr() as usize).is_multiple_of(align),
+            "allocation not aligned",
+        )?;
+        let b = (ptr, layout, (r >> 48) as u8);
+        stamp_block(&b);
+        *slot = Some(b);
+        live += 1;
+        peak = peak.max(live);
+    }
+    for b in blocks.into_iter().flatten() {
+        free_block(b)?;
+    }
+    Ok(peak)
+}
+
+/// KOS-207's acceptance test: mixed sizes, ending with nothing live and
+/// the starting frame count.
+/// The first round starts with no page tables for the heap's areas and must
+/// give back every one it needs; the second shows nothing depends on what
+/// the first left behind.
+fn heap_stress(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    let heap_before = heap::stats();
+    for round in 1..=2 {
+        let (free, tables) = (frames::stats(), vm::tables_in_use());
+        let peak = stress_round()?;
+        let s = heap::stats();
+        let (free_after, tables_after) = (frames::stats(), vm::tables_in_use());
+        kprintln!(
+            "ktest: heap stress round {round}: peak {peak} live; free frames {} -> {}, page tables {tables} -> {tables_after}; {s}",
+            free.free_frames,
+            free_after.free_frames
+        );
+        check(
+            s.live == 0 && s.live_bytes == 0 && s.mapped == 0,
+            "allocations left at the end",
+        )?;
+        check(s == heap_before, "heap counters changed")?;
+        check(tables_after == tables, "empty page tables kept")?;
+        check(free_after == free, "not the starting frame counters")?;
+    }
+    Ok(())
+}
+
+/// Fill the heap to its cap: the next request fails, without a panic, and
+/// after everything is freed the heap works and the frames are back.
+fn heap_cap_and_recovery(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    let free = frames::stats();
+    let before = heap::stats();
+    check(before.cap >= 16 << 20, "cap below 16 MiB")?;
+    let mut blocks: Vec<Vec<u8>> = Vec::new();
+    let full = loop {
+        let mut one: Vec<u8> = Vec::new();
+        if blocks.try_reserve(1).is_err() || one.try_reserve_exact(65536).is_err() {
+            break heap::stats();
+        }
+        blocks.push(one);
+    };
+    kprintln!("ktest: heap full after {} blocks: {full}", blocks.len());
+    check(
+        full.mapped <= full.cap && full.mapped + 65536 > full.cap,
+        "did not stop at the cap",
+    )?;
+    check(
+        full.failures == before.failures + 1,
+        "the failure was not counted once",
+    )?;
+    drop(blocks);
+    drop(Box::new(1u64));
+    let after = heap::stats();
+    check(after.live == 0 && after.mapped == 0, "blocks left mapped")?;
+    check(frames::stats() == free, "not the starting frame counters")
+}
+
+/// The standard collections work on the kernel heap, growing included.
+fn heap_alloc_types(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    let live = heap::stats().live;
+    let mut v = Vec::new();
+    let mut m = BTreeMap::new();
+    for i in 0..3000u64 {
+        v.push(i * i);
+        m.insert(i ^ 0x2AA, i);
+    }
+    check(
+        v.iter().enumerate().all(|(i, &x)| x == (i * i) as u64),
+        "vector contents wrong",
+    )?;
+    check(
+        m.len() == 3000 && m.iter().all(|(k, v)| k ^ 0x2AA == *v),
+        "map contents wrong",
+    )?;
+    check(heap::stats().live > live, "the collections used no heap")?;
+    drop((v, m));
+    check(heap::stats().live == live, "the collections leaked")
+}
+
+/// Writing past a large allocation hits the unmapped page after it.
+#[allow(unsafe_code)]
+fn heap_overrun_faults(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    let layout = Layout::from_size_align(2 * PAGE_SIZE as usize, 16).map_err(|_| "bad layout")?;
+    let ptr = heap::alloc(layout).map_err(|_| "allocation failed")?;
+    stamp_block(&(ptr, layout, 0x5A));
+    let past = ptr.as_ptr().wrapping_add(layout.size());
+    kprintln!("ktest: writing past a large allocation at {past:p}");
+    // SAFETY: deliberately not: the byte is outside the allocation. The
+    // page is unmapped, so this raises a page fault, which ends the test.
+    unsafe { past.write_volatile(1) };
+    Err("the write past the allocation did not fault")
+}
+
+/// An infallible allocation above the cap panics.
+fn heap_box_out_of_memory(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    let v: Vec<u8> = Vec::with_capacity(heap::stats().cap as usize + 1);
+    core::hint::black_box(&v);
+    Err("an allocation above the cap succeeded")
+}
+
+/// The vector [`heap_alloc_in_handler`] raises; no device uses it.
+pub(crate) const HANDLER_VECTOR: u8 = 0xE0;
+
+/// Called by the interrupt dispatcher for [`HANDLER_VECTOR`].
+pub(crate) fn in_handler() {
+    kprintln!("ktest: allocating in an interrupt handler");
+    drop(Box::new(1u64));
+}
+
+/// Allocating in an interrupt handler panics in debug builds (ADR 0006),
+/// although the same allocation is fine outside it.
+#[allow(unsafe_code)]
+fn heap_alloc_in_handler(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    drop(Box::new(1u64));
+    // SAFETY: the IDT has a gate for every vector; this one runs
+    // `in_handler` and returns with all registers restored.
+    unsafe { core::arch::asm!("int {v}", v = const HANDLER_VECTOR) };
+    Err("the allocation in the handler did not panic")
 }

@@ -12,6 +12,7 @@ independence, the repository boundary and what may be claimed.
 | [0003](0003-boot-protocol.md) | Boot protocol and BootInfo v1 | KOS-006 | accepted |
 | [0004](0004-boot-strategy.md) | UEFI and BIOS boot strategy | KOS-007 | accepted |
 | [0005](0005-testing-and-evidence.md) | Testing and evidence | KOS-011 | proposed |
-| [0006](0006-memory.md) | Memory management | KOS-201 | proposed |
-| [0007](0007-capabilities.md) | Capability security model | KOS-301 | proposed |
-| [0008](0008-process-and-ipc-abi.md) | Process, syscall and IPC ABI v0 | KOS-302 | proposed |
+| [0006](0006-memory.md) | Memory management | KOS-201 | accepted |
+| [0007](0007-capabilities.md) | Capability security model | KOS-301 | accepted |
+| [0008](0008-process-and-ipc-abi.md) | Process, syscall and IPC ABI v0 | KOS-302 | accepted |
+| [0009](0009-drivers-and-hal.md) | Driver isolation, HAL and DMA trust | KOS-401 | accepted |

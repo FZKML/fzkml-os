@@ -17,7 +17,7 @@
 //! check run on their own IST stacks (see `cpu.rs`). In the test build an
 //! exception a test expects ends that test first (`ktest::on_fault`).
 
-use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 
 use crate::{cpu, kprintln};
 
@@ -267,7 +267,29 @@ pub(crate) fn name(vector: u64) -> &'static str {
     NAMES.get(vector as usize).copied().unwrap_or("unknown")
 }
 
+/// How many interrupt and exception handlers are running, one inside the
+/// other. One counter while there is one CPU; per-CPU with KOS-211.
+static DEPTH: AtomicU32 = AtomicU32::new(0);
+
+/// ADR 0006: no allocation in interrupt context. Every allocator entry
+/// point calls this; it panics in debug builds if a handler is running.
+#[track_caller]
+pub(crate) fn assert_not_in_handler(what: &str) {
+    debug_assert!(
+        DEPTH.load(Relaxed) == 0,
+        "{what} in interrupt context (ADR 0006)"
+    );
+}
+
+/// Count the handler, for [`assert_not_in_handler`]. An exception that ends
+/// in a panic never gets back here, so the panic path counts as a handler.
 extern "sysv64" fn dispatch(frame: &mut Frame) {
+    DEPTH.fetch_add(1, Relaxed);
+    handle(frame);
+    DEPTH.fetch_sub(1, Relaxed);
+}
+
+fn handle(frame: &mut Frame) {
     if frame.vector >= 32 {
         crate::irq::handle(frame.vector as u8);
         return;
