@@ -27,7 +27,9 @@ Host-side tools.
   contract says how this branch runs each lane (called, planned or separate);
   `--check-contract` holds it to the workflow files, and `ci-summary` fails a
   selected called lane that is missing, failed, cancelled or skipped, and
-  names every selected planned lane as a gap. `bootinfo_diff.py` compares
+  names every selected planned lane as a gap. Every lane is `called` today, so
+  `ci-summary` judges all of them, `os-kernel` included; `os-deps` and
+  `os-unsafe` run on every change. `bootinfo_diff.py` compares
   the BootInfo of the two boot paths and fails on a difference ADR 0003 does
   not expect (KOS-110). It also checks each path's memory map, with no
   tolerance, against the map the firmware reported.
