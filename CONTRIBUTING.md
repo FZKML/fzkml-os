@@ -112,16 +112,15 @@ python3 -I tools/governance/dco.py origin/main HEAD
 It starts failing when a maintainer sets the repository variable
 `DCO_ENFORCE` to `true`.
 
-**Why it waits.** Two things have to be settled before that switch:
+**Why it waits.** The switch is a maintainer decision. Two points bear on it:
 
-- **Earlier commits.** No commit in this repository so far carries a sign-off, because
-  none was certified by a person. Enforcement applies from the PR where it is
+- **Earlier commits.** No commit merged before the rule above was certified by a
+  person; the sign-off trailers some of them carry are an agent's. Enforcement applies from the PR where it is
   switched on.
 - **AI-assisted commits.** The maintainer certifies these by merging (above).
-  The check runs before the merge and cannot see that, and it implements
-  upstream's rule, which asks for a sign-off from every author and co-author.
-  So it still reports such commits as missing sign-offs. With `DCO_ENFORCE`
-  on it would block them, unless the check is changed first.
+  The check exempts the agent's co-author line and lists commits an agent
+  authored as certified by that merge, not as signed. Everyone else named in
+  a commit still needs a sign-off. Upstream has no such exemption.
 
 ## Security issues and conduct
 
