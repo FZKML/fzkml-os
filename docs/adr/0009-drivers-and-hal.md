@@ -1,7 +1,8 @@
 # ADR 0009: Driver isolation, HAL and DMA trust
 
-Status: proposed (KOS-401, [#63](https://github.com/FZKML/fzkml-os/issues/63)).
-Decision owner: maintainer. Approval: pending.
+Status: accepted (KOS-401, [#63](https://github.com/FZKML/fzkml-os/issues/63)).
+Decision owner: maintainer. Approval: given by the maintainer merging the pull
+request that set this line.
 
 Required review: maintainer approval. No independent reviewer has been
 appointed ([ADR 0001](0001-scope-and-independence.md), U1).
