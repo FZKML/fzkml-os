@@ -104,6 +104,8 @@ MAY_SKIP: dict[tuple[str, str], str] = {
 # Workflows that are not lanes: checks every pull request gets whatever it
 # changes, reported on their own. workflow file -> its job (check) names.
 SEPARATE_CHECKS: dict[str, tuple[str, ...]] = {
+    # KOS-710: on pull requests, only the seeded parser bugs.
+    "os-security.yml": ("seeded-bugs",),
     "governance.yml": ("registry", "dco"),
     # KOS-008: the human unsafe-review decision, kept apart from the
     # os-unsafe inventory check (docs/UNSAFE-POLICY.md). The advisory check
@@ -187,6 +189,12 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("tools/ci/fuzz-negative.sh", ("fuzz",)),
     ("tools/ci/os-image.sh", ("image",)),
     ("tools/ci/os-kernel.sh", ("kernel",)),
+    # Run by os-security.yml: seeded bugs on every pull request, the rest on
+    # its schedule.
+    ("tools/ci/fuzz-seeded.sh", ()),
+    ("tools/ci/fuzz-corpus.sh", ()),
+    ("tools/ci/test_fuzz_targets.py", ()),
+    ("tools/ci/inventory-diff.sh", ()),
     # Code that runs on the machine: kernel, loaders, drivers, services.
     ("kernel/*", ("build", "qemu", "image", "kernel", "unsafe", "repro")),
     ("boot/*", ("build", "qemu", "image", "kernel", "unsafe", "repro")),

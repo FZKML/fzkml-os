@@ -68,7 +68,8 @@ for t in "${targets[@]}"; do
   cargo deny --manifest-path "$dir/fuzz/Cargo.toml" --locked --config "$PWD/deny.toml" check
 
   step "fuzz $dir $name for ${budget}s"
-  corpus="$work/$name-corpus"
+  # FUZZ_CORPUS_DIR, if set, keeps the corpus between runs (KOS-710).
+  corpus="${FUZZ_CORPUS_DIR:-$work}/$name-corpus"
   artifacts="$work/$name-artifacts"
   mkdir -p "$corpus" "$artifacts"
   log="$out/$name.log"
