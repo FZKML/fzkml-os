@@ -35,6 +35,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Every fuzz target is in every list, and a kept corpus is restored
+        run: python3 -I -m unittest discover -s tools/ci -p 'test_fuzz_targets.py'
       - name: Install the pinned toolchains and cargo-fuzz
         run: |
           rustup toolchain install

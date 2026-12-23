@@ -27,18 +27,21 @@ public repository after 60 days without activity.
 A pull request that adds a parser of untrusted input adds, in the same
 change: its fuzz target, a line in `tools/ci/os-fuzz.sh`, a line in
 `tools/ci/fuzz-corpus.sh`, a seeded bug in `tools/ci/fuzz-seeded.sh`, and its
-row here.
+row here. `tools/ci/test_fuzz_targets.py` fails if a target is missing from
+any of these.
 
 ## The corpus
 
 - **Seeds** are committed next to each parser (`tests/corpus`,
   `tests/vectors`) and reviewed like code.
 - **The grown corpus** is kept as the artifact `untrusted-fuzz-corpus`, for
-  90 days. Each daily run starts from the last successful one on `main` and
-  drops the inputs that add no coverage. If it is lost, fuzzing starts again
-  from the seeds.
-- A failed run does not replace the corpus: the next run starts from the last
-  good one.
+  90 days. Each daily run starts from the last one kept on `main` and drops
+  the inputs that add no coverage. If every kept corpus has expired, fuzzing
+  starts again from the seeds and the summary says so.
+- A corpus is kept only after fuzzing and minimising both succeeded. A crash
+  leaves the last good one in place; a failure in another job, such as a new
+  advisory, does not stop it from growing.
+- A corpus that exists but cannot be downloaded fails the run.
 
 ## When a run finds a crash
 

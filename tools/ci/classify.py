@@ -179,6 +179,7 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     # its schedule.
     ("tools/ci/fuzz-seeded.sh", ()),
     ("tools/ci/fuzz-corpus.sh", ()),
+    ("tools/ci/test_fuzz_targets.py", ()),
     ("tools/ci/inventory-diff.sh", ()),
     # Code that runs on the machine: kernel, loaders, drivers, services.
     ("kernel/*", ("build", "qemu", "image", "kernel", "unsafe")),
