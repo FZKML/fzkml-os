@@ -1,0 +1,51 @@
+bootinfo-dump: begin 1
+bootinfo-dump: version 1
+bootinfo-dump: header_size 320
+bootinfo-dump: total_size 704
+bootinfo-dump: flags 0x00000007
+bootinfo-dump: boot_source 1
+bootinfo-dump: bootinfo_phys 0x0000000000600000
+bootinfo-dump: physmap_virt_base 0xffff800000000000
+bootinfo-dump: page_table_root_phys 0x0000000000601000
+bootinfo-dump: memory_map_count 14
+bootinfo-dump: memory_map_entry_size 24
+bootinfo-dump: kernel_phys_start 0x0000000000200000
+bootinfo-dump: kernel_virt_start 0xffffffff80000000
+bootinfo-dump: kernel_size 0x0000000000400000
+bootinfo-dump: kernel_entry_virt 0xffffffff80001000
+bootinfo-dump: stack_phys 0x0000000000607000
+bootinfo-dump: stack_size 0x0000000000010000
+bootinfo-dump: initramfs_phys 0x0000000000617000
+bootinfo-dump: initramfs_size 0x00000000000ff123
+bootinfo-dump: rsdp_phys 0x00000000000f6a20
+bootinfo-dump: rsdp 525344205054522046465a4b4d4c20020000ee07240000000001ee0700000000e6000000
+bootinfo-dump: rsdp_len 36
+bootinfo-dump: smbios_phys 0x00000000000f0000
+bootinfo-dump: fb_phys 0x0000000080000000
+bootinfo-dump: fb_size 0x0000000000300000
+bootinfo-dump: fb_width 1024
+bootinfo-dump: fb_height 768
+bootinfo-dump: fb_stride 4096
+bootinfo-dump: fb_format 1
+bootinfo-dump: firmware_vendor "EDK II"
+bootinfo-dump: firmware_revision 0x00010000
+bootinfo-dump: uefi_revision 0x00020046
+bootinfo-dump: loader_name "fzkml-loader-uefi 0.1.0"
+bootinfo-dump: cmdline "console=ttyS0"
+bootinfo-dump: entropy_flags 0x00000007
+bootinfo-dump: entropy_seed_len 32
+bootinfo-dump: map 0x0000000000000000 0x000000000009f000 Usable
+bootinfo-dump: map 0x00000000000e0000 0x0000000000020000 Reserved
+bootinfo-dump: map 0x0000000000100000 0x0000000000100000 LoaderReclaimable
+bootinfo-dump: map 0x0000000000200000 0x0000000000400000 KernelImage
+bootinfo-dump: map 0x0000000000600000 0x0000000000001000 BootInfo
+bootinfo-dump: map 0x0000000000601000 0x0000000000006000 BootStructures
+bootinfo-dump: map 0x0000000000607000 0x0000000000010000 BootStack
+bootinfo-dump: map 0x0000000000617000 0x0000000000100000 Initramfs
+bootinfo-dump: map 0x0000000000717000 0x00000000077c9000 Usable
+bootinfo-dump: map 0x0000000007ee0000 0x0000000000010000 AcpiReclaimable
+bootinfo-dump: map 0x0000000007ef0000 0x0000000000010000 AcpiNvs
+bootinfo-dump: map 0x0000000007f00000 0x0000000000100000 FirmwareRuntime
+bootinfo-dump: map 0x0000000080000000 0x0000000010000000 Reserved
+bootinfo-dump: map 0x0000000100000000 0x0000000040000000 Usable
+bootinfo-dump: end 49

@@ -9,8 +9,11 @@ publish.workspace = true
 description = "BootInfo v1 types and validator (ADR 0003), shared by the kernel and both loaders"
 
 [lib]
-# Host benchmarks are not used; doc tests run with the unit tests.
+# Host benchmarks are not used.
 bench = false
+# No doc examples: rustdoc would compile them outside the workspace lints,
+# which the unsafe audit refuses (docs/UNSAFE-POLICY.md).
+doctest = false
 
 [dependencies]
 # Ledger: compliance/dependencies.toml. Only `derive`; no `std`, no `alloc`.

@@ -1,0 +1,86 @@
+# KOS-008, advisory. The same gate as unsafe-review.yml, run on pull request
+# and review events so that a review shows its effect at once. It has no
+# authority: this file runs as the pull request has it, so a pull request
+# could edit it. Require the trusted `unsafe-review` check, never this one.
+# The gate still comes from the base commit when the base has one, and the
+# token is read-only. See docs/UNSAFE-POLICY.md.
+name: unsafe-review-advisory
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled, edited]
+  pull_request_review:
+    types: [submitted, edited, dismissed]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: unsafe-review-advisory-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  unsafe-review-advisory:
+    name: unsafe-review (advisory)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # The PR's files are data here: the gate and its decision filter come
+      # from the base commit, so a PR cannot change the rules it is judged
+      # by. Only the PR that first adds the gate (the base has none) runs
+      # its own copy; that PR needs a human review in any case.
+      - name: Take the gate from the base commit
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          files=(tools/ci/unsafe-review-gate.sh tools/ci/unsafe-review-decide.jq
+            tools/ci/unsafe-review-change.py)
+          from="$BASE_SHA"
+          for f in "${files[@]}"; do
+            git cat-file -e "$BASE_SHA:$f" 2>/dev/null || from="$HEAD_SHA"
+          done
+          mkdir -p "$RUNNER_TEMP/gate"
+          git archive "$from" "${files[@]}" | tar -x -C "$RUNNER_TEMP/gate"
+          if [[ "$from" == "$BASE_SHA" ]]; then
+            echo "Gate from the base commit ${BASE_SHA:0:7}."
+          else
+            echo "::warning::The base has no gate; running the PR's own copy (bootstrap)."
+          fi
+
+      # Report only until the repository variable UNSAFE_REVIEW_ENFORCE is
+      # "true" (a switch like DCO_ENFORCE, but separate). The verdict is still
+      # computed and written to the job summary; exit 1 (requirement not met)
+      # passes with a warning, any other failure fails. A green run in this
+      # mode does not mean the requirement is met; the trusted check decides.
+      - name: Require unsafe review when merging would change unsafe code
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          # Feedback only: the trusted run checks the inventory against the
+          # code with the base's audit.
+          AUDIT: skip
+          ENFORCE: ${{ vars.UNSAFE_REVIEW_ENFORCE == 'true' && 'true' || 'false' }}
+        run: |
+          status=0
+          bash "$RUNNER_TEMP/gate/tools/ci/unsafe-review-gate.sh" || status=$?
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          if [[ "$status" == 1 && "$ENFORCE" != true ]]; then exit 0; fi
+          exit "$status"
+
+      # A separate step: the gate may turn off workflow commands for its own step.
+      - name: Report only (UNSAFE_REVIEW_ENFORCE is not true)
+        if: steps.gate.outputs.status == '1' && vars.UNSAFE_REVIEW_ENFORCE != 'true'
+        run: |
+          echo "::warning::Unsafe review not met; reported only, not enforced (UNSAFE_REVIEW_ENFORCE is not true). See the job summary."
+          # shellcheck disable=SC2016 # the backticks are Markdown, not a command
+          printf '\n**Report only:** not enforced until the repository variable `UNSAFE_REVIEW_ENFORCE` is `true` (docs/UNSAFE-POLICY.md).\n' >> "$GITHUB_STEP_SUMMARY"
