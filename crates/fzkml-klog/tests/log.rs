@@ -27,7 +27,8 @@ fn a_reader_gets_everything_that_is_left() {
     let mut ring = Ring::<64>::new();
     let mut all = String::new();
     assert_eq!(read(&ring, 0, 8), (0, String::new()));
-    for i in 0..200 {
+    // Miri is slow, and 10 lines already fill the log more than twice.
+    for i in 0..if cfg!(miri) { 10 } else { 200 } {
         let line = format!("{i}{}\n", "x".repeat(i * 7 % 30));
         ring.write_str(&line).unwrap();
         all += &line;
