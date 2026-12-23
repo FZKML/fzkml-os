@@ -24,7 +24,7 @@ them are emulator runs.
 | `missing-kernel` | no `KERNEL.ELF` on the ESP | no `KERNEL.ELF` in the boot map |
 | `invalid-elf` | an ELF `fzkml-elf` rejects | the same ELF |
 | `stale-boot-map` | not applicable | kernel changed; initramfs changed |
-| `out-of-memory` | 48 MiB initramfs in 64 MiB of memory | 20 MiB of memory |
+| `out-of-memory` | 48 MiB initramfs in 64 MiB of memory | the same; 17 MiB of memory (no room for the files); 20 MiB (no room for the kernel image) |
 | `exit-boot-services` | **not tested**: OVMF does not refuse the call | not applicable |
 | `bootinfo` | no ACPI tables | **not tested**: SeaBIOS provides an RSDP even with QEMU's ACPI switched off |
 

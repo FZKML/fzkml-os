@@ -93,7 +93,7 @@ images=(
   "loader-no-initramfs|$disk_dir/kernel-qemu-test.elf|fzkml.test=banner|"
   "loader-big-initramfs|$disk_dir/kernel-qemu-test.elf|fzkml.test=banner|$disk_dir/big-initrd.img"
 )
-# With 64 MiB of memory, the UEFI loader cannot allocate this much.
+# With 64 MiB of memory, neither loader has room for this much.
 truncate -s 48M "$disk_dir/big-initrd.img"
 for i in "${images[@]}"; do
   IFS='|' read -r image kernel cmdline initrd <<<"$i"
@@ -149,6 +149,10 @@ cases=(
   "seabios-bios-loader-cmdline-not-utf8|fail|FZKML-LOADER-ERROR read-error: CMDLINE.TXT is not UTF-8|$(bd damaged/cmdline-not-utf8)"
   "seabios-bios-loader-cmdline-too-long|fail|FZKML-LOADER-ERROR read-error: CMDLINE.TXT is too long|$(bd damaged/cmdline-too-long)"
   "seabios-bios-loader-out-of-memory|fail|FZKML-LOADER-ERROR out-of-memory|$(bd loader-banner) --memory-mib 20"
+  # Stage 2 must refuse these before it copies: the kernel ends past 17 MiB,
+  # the initramfs past 64 MiB.
+  "seabios-bios-loader-kernel-past-ram|fail|out-of-memory: the files do not fit in usable memory|$(bd loader-banner) --memory-mib 17"
+  "seabios-bios-loader-initramfs-past-ram|fail|out-of-memory: the files do not fit in usable memory|$(bd loader-big-initramfs) --memory-mib 64"
   # No NX, then no long mode either: both stop in stage 2's real-mode code.
   "seabios-bios-loader-unsupported-cpu-no-nx|fail|FZKML-LOADER-ERROR unsupported-cpu|$(bd loader-banner) --cpu qemu64,-nx"
   "seabios-bios-loader-unsupported-cpu-32-bit|fail|FZKML-LOADER-ERROR unsupported-cpu|$(bd loader-banner) --cpu qemu32"

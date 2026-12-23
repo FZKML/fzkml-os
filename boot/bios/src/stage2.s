@@ -5,9 +5,10 @@
 # (INT 15h AX=2401h, then port 0x92, then checks), checks the CPU baseline,
 # collects E820, enters unreal mode, reads the kernel, initramfs and
 # command line by LBA through the bounce buffer at 0x70000 and copies them
-# to 16 MiB and up, builds identity page tables for the low 4 GiB at
-# 0x80000, enters long mode and calls `stage2_main` (Rust) with the
-# handoff block at 0x86000. No BIOS call is made after leaving real mode.
+# to 16 MiB and up, after checking that E820 reports usable memory there,
+# builds identity page tables for the low 4 GiB at 0x80000, enters long mode
+# and calls `stage2_main` (Rust) with the handoff block at 0x86000. No BIOS
+# call is made after leaving real mode.
 #
 # The code is linked at its linear address (0x10000 + offset) but runs
 # with CS = DS = ES = 0x1000, so data is addressed as `sym - B`.
@@ -131,6 +132,11 @@ load_record:
     testl   %ecx, %ecx
     jz      2f
     pushl   %ecx
+    call    check_room
+    popl    %ecx
+    movw    $(err_room - B), %si
+    jc      fail
+    pushl   %ecx
     call    read_file
     popl    %ecx
     movl    (dest - B), %eax
@@ -139,6 +145,46 @@ load_record:
     andl    $0xFFFFF000, %eax
     movl    %eax, (dest - B)
 2:
+    ret
+
+# CF clear when the ECX bytes at `dest`, in whole sectors as read_file
+# copies them, lie in one usable (type 1) E820 entry. Without this check a
+# file larger than the memory at 16 MiB would be copied over memory the
+# firmware reserved, or to where there is none. dest + ECX stays below
+# 4 GiB: three files of at most 512 MiB from 16 MiB up.
+# Clobbers EAX, EBX, ECX, EDX, ESI and EDI.
+check_room:
+    movl    (dest - B), %eax            # start
+    leal    511(%eax,%ecx), %edx
+    andl    $0xFFFFFE00, %edx           # end
+    movl    $HANDOFF, %ebx
+    movzwl  %fs:4(%ebx), %ecx           # number of entries
+    movl    $(HANDOFF + E820_OFF), %edi
+1:
+    testl   %ecx, %ecx
+    jz      3f
+    cmpl    $1, %fs:16(%edi)            # usable?
+    jne     2f
+    cmpl    $0, %fs:4(%edi)             # base at or above 4 GiB
+    jne     2f
+    movl    %fs:(%edi), %ebx
+    cmpl    %eax, %ebx                  # base above start
+    ja      2f
+    addl    %fs:8(%edi), %ebx           # entry end, low
+    movl    %fs:12(%edi), %esi
+    adcl    $0, %esi                    # entry end, high
+    jnz     4f                          # ends above 4 GiB
+    cmpl    %edx, %ebx
+    jae     4f
+2:
+    addl    $24, %edi
+    decl    %ecx
+    jmp     1b
+3:
+    stc
+    ret
+4:
+    clc
     ret
 
 # Read ECX bytes from LBA `rd_lba` to linear `dest` through the bounce
@@ -499,6 +545,7 @@ msg_crlf:    .asciz "\r\n"
 err_a20:     .asciz "a20: cannot enable the A20 line"
 err_cpu:     .asciz "unsupported-cpu: long mode, NX and PAE are required"
 err_e820:    .asciz "out-of-memory: no E820 memory map"
+err_room:    .asciz "out-of-memory: the files do not fit in usable memory at 16 MiB"
 err_missing: .asciz "missing-kernel: the boot map has no KERNEL.ELF"
 err_size:    .asciz "read-error: file larger than 512 MiB"
 err_read:    .asciz "read-error: INT 13h read failed"
