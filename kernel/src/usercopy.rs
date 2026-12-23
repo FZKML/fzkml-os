@@ -57,6 +57,11 @@ unsafe extern "sysv64" fn copy(dst: *mut u8, src: *const u8, len: u64) -> u64 {
     )
 }
 
+/// Keeps `copy` in a kernel that does not call it, as one without the tests
+/// does not yet: the page-fault handler refers to its labels all the same.
+#[used]
+static KEEP: unsafe extern "sysv64" fn(*mut u8, *const u8, u64) -> u64 = copy;
+
 // SAFETY: labels in `copy`, above; only their addresses are taken.
 #[allow(unsafe_code)]
 unsafe extern "C" {
