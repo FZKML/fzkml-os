@@ -398,7 +398,7 @@ if [[ "$mode" == report ]]; then
   echo "== By file: signed / all =="
   awk -F'\t' '{ all[$3]++; if ($1 != "unsigned") ok[$3]++ }
     END { for (f in all) printf "%4d / %-4d %s\n", ok[f], all[f], f }' "$work/status" |
-    LC_ALL=C sort -k4 | show
+    LC_ALL=C sort -b -k4 | show
   echo
   echo "== Every site: status, crate, file, item, kind, digest =="
   show <"$work/status"
