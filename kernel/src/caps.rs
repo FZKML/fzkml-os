@@ -5,21 +5,22 @@
 //! is complete when the call returns (ADR 0007, "Revocation guarantees"). It
 //! runs to completion without preemption (C4).
 //!
-//! Threads, memory regions and device objects cannot be created yet, and
-//! endpoints and notifications can be held and passed on but not used: those
-//! are KOS-306, KOS-307 and KOS-402. Such a call makes its capability checks
+//! Memory regions and device objects cannot be created yet, and endpoints and
+//! notifications can be held and passed on but not used: those are KOS-306,
+//! KOS-307 and KOS-402. Such a call makes its capability checks
 //! and then fails with `InvalidState`.
 
 // `init` will be the first process with capabilities (KOS-308).
 #![cfg_attr(not(feature = "qemu-test"), allow(dead_code))]
 
 use alloc::sync::Arc;
+use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 use fzkml_abi::{Error, IDENTIFY_ORIGINAL, ObjectType, Right, Syscall};
 use fzkml_cap::{Caps, KERNEL, NewProcess, ObjId, Refine};
 use fzkml_sync::SpinLock;
 
-use crate::process::{End, Process};
+use crate::process::{End, Process, Thread, UserEntry};
 use crate::vm::UserSpace;
 use crate::{frames, kprintln, sched};
 
@@ -27,6 +28,7 @@ use crate::{frames, kprintln, sched};
 #[derive(Debug)]
 pub(crate) enum Payload {
     Process(Arc<Process>),
+    Thread(Arc<Thread>),
     /// Nothing beside the tables: the kernel itself; an address space, which
     /// its process owns; and objects without a use yet.
     None,
@@ -74,19 +76,40 @@ pub(crate) fn adopt(process: &Arc<Process>, slot: u32, new: NewProcess) -> Resul
 
 /// An object is gone. The lock is held.
 fn ended(_: ObjectType, payload: Payload) {
-    if let Payload::Process(p) = payload {
-        p.end(End::Destroyed);
+    match payload {
+        Payload::Process(p) => p.end(End::Destroyed),
+        Payload::Thread(t) => {
+            t.end();
+            THREADS_ENDED.store(true, Relaxed);
+        }
+        Payload::None => {}
+    }
+}
+
+/// Threads were destroyed that have yet to end on their own stacks.
+static THREADS_ENDED: AtomicBool = AtomicBool::new(false);
+
+/// After a call that may have destroyed threads, with no lock held: let them
+/// end, so that their memory, and their process's, is free when the call
+/// returns. They have the highest priority, and nothing left to wait for.
+fn settle() {
+    if THREADS_ENDED.swap(false, Relaxed) {
+        sched::yield_now();
+        sched::reclaim();
     }
 }
 
 /// Take everything a process holds and pays for. It has ended or is about to.
 pub(crate) fn exit(id: ObjId) {
     with(|c| c.exit(id, &mut ended));
+    settle();
 }
 
 /// Destroy what the kernel's slot is the original of, or delete the copy.
 pub(crate) fn delete_kernel_slot(slot: u32) -> Result<(), Error> {
-    with(|c| c.delete(KERNEL, slot, &mut ended))
+    let result = with(|c| c.delete(KERNEL, slot, &mut ended));
+    settle();
+    result
 }
 
 /// Carry out a call for the running thread's process.
@@ -117,7 +140,11 @@ pub(crate) fn call(call: Syscall, a: &[u64; 6]) -> Result<[u64; 4], Error> {
             done(with(|c| c.copy(me, n[0], n[1], n[2], n[3], refine)))
         }
         Syscall::CapMove => done(with(|c| c.move_to(me, n[0], n[1], n[2]))),
-        Syscall::CapDelete => done(with(|c| c.delete(me, n[0], &mut ended))),
+        Syscall::CapDelete => {
+            let result = with(|c| c.delete(me, n[0], &mut ended));
+            settle();
+            done(result)
+        }
         Syscall::CapRevoke => done(with(|c| c.revoke(me, n[0]))),
         Syscall::CapIdentify => {
             let (cap, original) = with(|c| c.identify(me, n[0]))?;
@@ -131,6 +158,9 @@ pub(crate) fn call(call: Syscall, a: &[u64; 6]) -> Result<[u64; 4], Error> {
             ])
         }
         Syscall::ObjCreate => {
+            if n[1] == ObjectType::Thread as u32 {
+                return done(create_thread(me, a, &n));
+            }
             // An unknown type fails where a type that cannot be created does.
             let kind = match ObjectType::from_code(n[1]) {
                 Some(k @ (ObjectType::Endpoint | ObjectType::Notification)) => k,
@@ -153,14 +183,18 @@ pub(crate) fn call(call: Syscall, a: &[u64; 6]) -> Result<[u64; 4], Error> {
             let (state, cause, status) = p.status();
             Ok([state.code(), cause, status, 0])
         }
-        Syscall::ThreadConfigure
-        | Syscall::ThreadStart
-        | Syscall::ThreadSuspend
-        | Syscall::ThreadResume
-        | Syscall::ThreadSetPriority => {
-            need(ObjectType::Thread, Right::Control)?;
-            unusable
+        Syscall::ThreadConfigure => {
+            let entry = UserEntry {
+                rip: a[1],
+                rsp: a[2],
+                rdi: a[4],
+            };
+            done(thread(me, n[0])?.configure(entry, a[3]))
         }
+        Syscall::ThreadStart => done(thread(me, n[0])?.start()),
+        Syscall::ThreadSuspend => done(thread(me, n[0])?.suspend()),
+        Syscall::ThreadResume => done(thread(me, n[0])?.resume()),
+        Syscall::ThreadSetPriority => done(thread(me, n[0])?.set_priority(a[1] as u8)),
         Syscall::AsMap => {
             need(ObjectType::AddressSpace, Right::Control)?;
             with(|c| c.lookup(me, n[1], ObjectType::MemoryRegion, Right::Read))?;
@@ -216,6 +250,45 @@ fn process(id: ObjId) -> Option<Arc<Process>> {
     with(|c| match c.payload(id) {
         Some(Payload::Process(p)) => Some(Arc::clone(p)),
         _ => None,
+    })
+}
+
+/// The thread in a slot, for a call that needs `CONTROL`.
+fn thread(me: ObjId, slot: u32) -> Result<Arc<Thread>, Error> {
+    with(|c| {
+        let cap = c.lookup(me, slot, ObjectType::Thread, Right::Control)?;
+        match c.payload(cap.object) {
+            Some(Payload::Thread(t)) => Ok(Arc::clone(t)),
+            _ => Err(Error::InvalidState),
+        }
+    })
+}
+
+/// `obj_create` for a thread, which belongs to the process that pays.
+fn create_thread(me: ObjId, a: &[u64; 6], n: &[u32; 6]) -> Result<(), Error> {
+    // Before the lock: this may free a process.
+    sched::reclaim();
+    let priority = sched::priority(sched::current()).map_err(|_| Error::InvalidState)?;
+    with(|c| {
+        let owner = c
+            .lookup(me, n[0], ObjectType::Process, Right::Create)?
+            .object;
+        let id = c.create(me, n[0], ObjectType::Thread, n[2], a[3], Payload::None)?;
+        let thread = match c.payload(owner) {
+            Some(Payload::Process(p)) => Thread::new(p, "user", priority).ok(),
+            _ => None,
+        };
+        match (thread, c.payload_mut(id)) {
+            (Some(thread), Some(payload)) => {
+                *payload = Payload::Thread(thread);
+                Ok(())
+            }
+            // The thread table is full or there is no memory for a stack.
+            _ => {
+                c.delete(me, n[2], &mut ended)?;
+                Err(Error::QuotaExceeded)
+            }
+        }
     })
 }
 

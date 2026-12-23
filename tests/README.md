@@ -165,7 +165,11 @@ In the kernel:
 |---|---|
 | `caps.calls-from-ring3` | 35 calls from ring 3: slots the process was never granted are refused, and copy, mint, move, revoke, delete, identify, and the creation and killing of a child do what ADR 0007 says |
 | `caps.revoked-while-in-use` | A process that uses a capability all the time gets `EmptySlot` from the first call after the revocation |
-| `caps.teardown` | Killing a process with ten children empties their tables, and frames, heap and quota return to where they were |
+| `caps.threads-from-ring3` | 34 calls: every state and right the `thread_*` calls check |
+| `caps.thread-control` | A thread runs only while it is started and not suspended, restarts where it is reconfigured to, and a fault names the thread and stops the others |
+| `caps.kill-ends-threads` | When a kill returns, a running, a suspended and a never-started thread are gone |
+| `caps.thread-table-full` | With no room for another thread, creating one fails and leaves the slot empty |
+| `caps.teardown` | Killing a process with ten children and four threads empties their tables, and frames, heap and quota return to where they were |
 
 `tools/ci/os-kernel.sh` collects the `fzkml-caps:` lines into
 `capabilities.txt`: the evidence artifact.

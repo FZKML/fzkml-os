@@ -37,7 +37,7 @@ use fzkml_sync::{
     IrqSpinLock, assert_no_locks_held, held_lock_count, interrupts_enabled, without_interrupts,
 };
 
-use crate::process::Process;
+use crate::process::{Process, Thread};
 use crate::stack::{self, Stack};
 use crate::{apic, clock, cpu, diag, exceptions, irq, kprintln, vm};
 
@@ -68,8 +68,8 @@ struct Context {
     entry: AtomicUsize,
     arg: AtomicU64,
     name: IrqSpinLock<&'static str>,
-    /// The process it belongs to, if it is not a kernel thread's.
-    process: IrqSpinLock<Option<Arc<Process>>>,
+    /// Its side in `process.rs`, if it is not a kernel thread.
+    user: IrqSpinLock<Option<Arc<Thread>>>,
     /// The root of that process's address space, or 0 for the kernel's.
     space: AtomicU64,
 }
@@ -84,7 +84,7 @@ static CONTEXTS: [Context; MAX_THREADS] = [const {
         // lock-order: 81. A leaf, held to copy the name.
         name: IrqSpinLock::new(""),
         // lock-order: 82. A leaf. Taken by the fault handler.
-        process: IrqSpinLock::new(None),
+        user: IrqSpinLock::new(None),
         space: AtomicU64::new(0),
     }
 }; MAX_THREADS];
@@ -244,8 +244,8 @@ pub(crate) fn reclaim() {
         stack::free(c.stack());
         // The last thread of a process whose supervisor is done with it
         // takes the process along, so drop this with no lock held.
-        let process = c.process.lock().take();
-        drop(process);
+        let user = c.user.lock().take();
+        drop(user);
         if let Err(e) = SCHED.lock().release(id) {
             panic!("sched: releasing thread {id}: {e:?}");
         }
@@ -268,19 +268,21 @@ pub(crate) fn spawn(
     entry: fn(u64),
     arg: u64,
 ) -> Result<ThreadId, SpawnError> {
-    spawn_in(None, name, priority, entry, arg)
+    exceptions::assert_not_in_handler("thread creation");
+    reclaim();
+    let id = create(name, priority, entry, arg)?;
+    expect(start_thread(id));
+    Ok(id)
 }
 
-/// [`spawn`] a thread that runs in the address space of `process`.
-pub(crate) fn spawn_in(
-    process: Option<&Arc<Process>>,
+/// The part of [`spawn`] before the thread can run: [`start_thread`] it or
+/// [`discard`] it.
+pub(crate) fn create(
     name: &'static str,
     priority: u8,
     entry: fn(u64),
     arg: u64,
 ) -> Result<ThreadId, SpawnError> {
-    exceptions::assert_not_in_handler("thread creation");
-    reclaim();
     let id = match SCHED.lock().create(CPU, priority) {
         Ok(id) => id,
         Err(_) => return Err(SpawnError::TooManyThreads),
@@ -292,14 +294,30 @@ pub(crate) fn spawn_in(
             return Err(SpawnError::Stack(e));
         }
     }
-    if let Some(p) = process {
-        let c = &CONTEXTS[id.index()];
-        c.space.store(p.space().root(), Relaxed);
-        *c.process.lock() = Some(Arc::clone(p));
-    }
-    expect(SCHED.lock().start(id));
-    resched();
     Ok(id)
+}
+
+/// Make a created thread run in the address space of `user`'s process.
+pub(crate) fn attach(id: ThreadId, user: Arc<Thread>) {
+    let c = &CONTEXTS[id.index()];
+    c.space.store(user.process().space().root(), Relaxed);
+    *c.user.lock() = Some(user);
+}
+
+/// Let a created thread run.
+pub(crate) fn start_thread(id: ThreadId) -> Result<(), Error> {
+    SCHED.lock().start(id)?;
+    resched();
+    Ok(())
+}
+
+/// Free a created thread that was never started.
+pub(crate) fn discard(id: ThreadId) {
+    let c = &CONTEXTS[id.index()];
+    let (stack, user) = (c.stack(), c.user.lock().take());
+    expect(SCHED.lock().release(id));
+    stack::free(stack);
+    drop(user);
 }
 
 /// For calls on a thread this module knows to be in the right state.
@@ -394,11 +412,20 @@ pub(crate) fn counters(id: ThreadId) -> Result<Counters, Error> {
     SCHED.lock().counters(id)
 }
 
-/// Call `f` with the running thread's process, if it has one. `f` runs with
-/// a leaf lock held: it may take no lock but a process's.
+/// Call `f` with the running thread's user side, if it has one. `f` runs with
+/// a leaf lock held: it may take no lock but a process's and a thread's.
+pub(crate) fn with_thread<R>(f: impl FnOnce(&Thread) -> R) -> Option<R> {
+    let user = CONTEXTS[current().index()].user.lock();
+    user.as_deref().map(f)
+}
+
+/// [`with_thread`], for its process.
 pub(crate) fn with_process<R>(f: impl FnOnce(&Process) -> R) -> Option<R> {
-    let process = CONTEXTS[current().index()].process.lock();
-    process.as_deref().map(f)
+    with_thread(|t| f(t.process()))
+}
+
+pub(crate) fn priority(id: ThreadId) -> Result<u8, Error> {
+    SCHED.lock().priority(id)
 }
 
 /// Threads in the table, the boot and idle threads included.

@@ -332,6 +332,15 @@ impl<T> Caps<T> {
             .flatten()
     }
 
+    /// [`payload`](Self::payload), to change it.
+    #[must_use]
+    pub fn payload_mut(&mut self, id: ObjId) -> Option<&mut T> {
+        if !self.exists(id) {
+            return None;
+        }
+        self.object_mut(id.index).payload.as_mut()
+    }
+
     /// The process `id`, if it exists and was not torn down.
     fn live(&self, id: ObjId) -> Result<u32, Error> {
         let live = self.exists(id) && self.object(id.index).table.as_ref().is_some_and(|t| t.live);

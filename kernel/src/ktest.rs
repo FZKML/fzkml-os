@@ -404,6 +404,30 @@ pub(crate) static TESTS: &[Test] = &[
         run: caps_revoked_while_in_use,
     },
     Test {
+        name: "caps.threads-from-ring3",
+        expect: Expect::Pass,
+        suite: true,
+        run: caps_threads_from_ring3,
+    },
+    Test {
+        name: "caps.thread-control",
+        expect: Expect::Pass,
+        suite: true,
+        run: caps_thread_control,
+    },
+    Test {
+        name: "caps.kill-ends-threads",
+        expect: Expect::Pass,
+        suite: true,
+        run: caps_kill_ends_threads,
+    },
+    Test {
+        name: "caps.thread-table-full",
+        expect: Expect::Pass,
+        suite: true,
+        run: caps_thread_table_full,
+    },
+    Test {
         name: "caps.teardown",
         expect: Expect::Pass,
         suite: true,
@@ -2316,7 +2340,9 @@ fn user_copy(_: &BootInfo<'_>) -> Result<(), &'static str> {
     COPY_RESULT.store(0, Relaxed);
     scheduled(|| {
         let (p, _) = user_process(b"hello")?;
-        let t = sched::spawn_in(Some(&p), "copy", 100, in_process, 0).map_err(|_| "no thread")?;
+        let t = sched::create("copy", 100, in_process, 0).map_err(|_| "no thread")?;
+        process::Thread::adopt(&p, t);
+        sched::start_thread(t).map_err(|_| "not started")?;
         sched::join(t).map_err(|_| "join refused")?;
         let r = COPY_RESULT.load(Relaxed);
         kprintln!("ktest: user copy result {r}");
@@ -2610,6 +2636,41 @@ fn clear_test_slots() {
     caps::with(|c| c.assert_invariants());
 }
 
+/// The status and results a call should give.
+type Returned = (fzkml_abi::Error, [u64; 4]);
+
+/// Compare what calls left in the registers with what they should have.
+fn check_calls(cases: &[(CallRegs, Returned)], got: &[CallRegs]) -> Result<(), &'static str> {
+    check(cases.len() == got.len(), "calls missing")?;
+    for ((call, (status, results)), g) in cases.iter().zip(got) {
+        let nr = fzkml_abi::Syscall::from_code(call[0]).ok_or("bad test")?;
+        let mut want = *call;
+        want[0] = status.code();
+        let n = nr.result_count();
+        want[1..=n].copy_from_slice(&results[..n]);
+        kprintln!(
+            "fzkml-caps: {} {:x?}: {}",
+            nr.name(),
+            &call[1..],
+            status.name()
+        );
+        if *g != want {
+            kprintln!("ktest: expected {want:x?}, got {g:x?}");
+            return Err("a capability call returned something else");
+        }
+    }
+    Ok(())
+}
+
+/// [`caps::adopt`] a process for a test, and give it itself in slot 1 with
+/// `CREATE` and `COPY`.
+fn adopt_with_self(p: &Arc<process::Process>) -> Result<fzkml_cap::ObjId, &'static str> {
+    let id = caps::adopt(p, TEST_SLOT, TEST_PROCESS).map_err(|_| "not adopted")?;
+    let rights = Right::Create.bit() | Right::Copy.bit();
+    caps::with(|c| c.grant(TEST_SLOT, (id, 1), rights)).map_err(|_| "not granted")?;
+    Ok(id)
+}
+
 /// A process uses what it holds as ADR 0007 says, and nothing it was not
 /// given.
 fn caps_calls_from_ring3(info: &BootInfo<'_>) -> Result<(), &'static str> {
@@ -2627,7 +2688,6 @@ fn caps_calls_from_ring3(info: &BootInfo<'_>) -> Result<(), &'static str> {
     let ok = (Error::Ok, [0; 4]);
     // The call and a0 to a5; the status and results. Slot 1 holds the
     // process itself, with CREATE and COPY.
-    type Returned = (Error, [u64; 4]);
     let cases: [(CallRegs, Returned); 35] = [
         ([6, 1, 0, 0, 0, 0, 0], (Error::Ok, [1, own, 0, 0])),
         // Slots it was never granted.
@@ -2677,24 +2737,7 @@ fn caps_calls_from_ring3(info: &BootInfo<'_>) -> Result<(), &'static str> {
             let id = caps::adopt(p, TEST_SLOT, TEST_PROCESS).map_err(|_| "not adopted")?;
             caps::with(|c| c.grant(TEST_SLOT, (id, 1), own as u32)).map_err(|_| "not granted")
         })?;
-        for ((call, (status, results)), g) in cases.iter().zip(&got) {
-            let nr = fzkml_abi::Syscall::from_code(call[0]).ok_or("bad test")?;
-            let mut want = *call;
-            want[0] = status.code();
-            let n = nr.result_count();
-            want[1..=n].copy_from_slice(&results[..n]);
-            kprintln!(
-                "fzkml-caps: {} {:x?}: {}",
-                nr.name(),
-                &call[1..],
-                status.name()
-            );
-            if *g != want {
-                kprintln!("ktest: expected {want:x?}, got {g:x?}");
-                return Err("a capability call returned something else");
-            }
-        }
-        Ok(())
+        check_calls(&cases, &got)
     });
     clear_test_slots();
     result
@@ -2764,6 +2807,18 @@ fn teardown_round(info: &BootInfo<'_>, exact: bool) -> Result<(), &'static str> 
             calls.push([17, 1, 2, slot, slot + 1, 1 << 15, 16]);
             calls.push([1, 2, slot, 5, 1 << 3, 0, 0]);
         }
+        // Threads: one never started, one running, one suspended, and one in
+        // a child, which faults because nothing is mapped there.
+        for slot in 24..27 {
+            calls.push([16, 1, 3, slot, 0, 0, 0]);
+        }
+        calls.push([16, 3, 3, 27, 0, 0, 0]);
+        for slot in 25..28 {
+            calls.push([24, slot, COUNTER, COUNTER_STACK, 0, USER_DATA + 0xF80, 0]);
+            calls.push([25, slot, 0, 0, 0, 0, 0]);
+        }
+        calls.push([29, 0, 0, 0, 0, 0, 0]);
+        calls.push([26, 26, 0, 0, 0, 0, 0]);
         let mut child = None;
         let got = user_calls_with(info, &calls, &mut |p| {
             let id = caps::adopt(p, TEST_SLOT, TEST_PROCESS).map_err(|_| "not adopted")?;
@@ -2793,4 +2848,212 @@ fn teardown_round(info: &BootInfo<'_>, exact: bool) -> Result<(), &'static str> 
     kprintln!("fzkml-caps: teardown: {before:?} -> {after:?}");
     check(after.2 == before.2, "quota leaked")?;
     check(!exact || after == before, "memory leaked")
+}
+
+/// Program 20, which counts at the address in RDI for ever, and a stack for
+/// it below program 21's.
+const COUNTER: u64 = USER_CODE + 20 * 128;
+const COUNTER_STACK: u64 = USER_STACK + 0x800 - 8;
+
+/// Thread objects from ring 3: every rule of ADR 0008, "Threads".
+fn caps_threads_from_ring3(info: &BootInfo<'_>) -> Result<(), &'static str> {
+    use fzkml_abi::{Error, IDENTIFY_ORIGINAL};
+    let e = |e: Error| (e, [0; 4]);
+    let ok = e(Error::Ok);
+    let copy = u64::from(Right::Copy.bit());
+    let all = u64::from(ObjectType::Thread.defined_rights());
+    let (sp, data) = (COUNTER_STACK, USER_DATA + 0xF80);
+    let start = |slot| [25, slot, 0, 0, 0, 0, 0];
+    let suspend = |slot| [26, slot, 0, 0, 0, 0, 0];
+    let resume = |slot| [27, slot, 0, 0, 0, 0, 0];
+    let configure = |slot, rip, rsp, ipc| [24, slot, rip, rsp, ipc, data, 0];
+    let cases: [(CallRegs, Returned); 34] = [
+        ([16, 1, 3, 3, 1, 0, 0], e(Error::InvalidArgument)),
+        ([16, 1, 3, 1, 0, 0, 0], e(Error::SlotOccupied)),
+        ([16, 1, 3, 3, 0, 0, 0], ok),
+        (
+            [6, 3, 0, 0, 0, 0, 0],
+            (Error::Ok, [3, all | IDENTIFY_ORIGINAL, 0, 0]),
+        ),
+        // Created, and not configured.
+        (start(3), e(Error::InvalidState)),
+        (suspend(3), e(Error::InvalidState)),
+        (resume(3), e(Error::InvalidState)),
+        (configure(3, COUNTER, sp, 8), e(Error::InvalidArgument)),
+        (
+            configure(3, u64::MAX << 47, sp, 0),
+            e(Error::InvalidAddress),
+        ),
+        (configure(3, COUNTER, 1 << 47, 0), e(Error::InvalidAddress)),
+        (configure(3, 0, sp, 0), e(Error::InvalidAddress)),
+        (configure(3, COUNTER, sp, USER_DATA), ok),
+        // Slots without a thread, and a copy without CONTROL.
+        (start(1), e(Error::WrongType)),
+        (start(5), e(Error::EmptySlot)),
+        (start(32), e(Error::InvalidSlot)),
+        ([1, 3, 0, 4, copy, 0, 0], ok),
+        (start(4), e(Error::InsufficientRights)),
+        // The caller's own priority is 100.
+        ([28, 3, 101, 0, 0, 0, 0], e(Error::InsufficientRights)),
+        ([28, 3, 256, 0, 0, 0, 0], e(Error::InvalidArgument)),
+        ([28, 3, 99, 0, 0, 0, 0], ok),
+        ([28, 3, 100, 0, 0, 0, 0], ok),
+        // Started.
+        (start(3), ok),
+        ([29, 0, 0, 0, 0, 0, 0], ok),
+        (start(3), e(Error::InvalidState)),
+        (resume(3), e(Error::InvalidState)),
+        (configure(3, COUNTER, sp, 0), e(Error::InvalidState)),
+        (suspend(3), ok),
+        (suspend(3), e(Error::InvalidState)),
+        (configure(3, COUNTER, sp, 0), ok),
+        (resume(3), ok),
+        ([29, 0, 0, 0, 0, 0, 0], ok),
+        // Destroyed while it runs, and its copy with it.
+        ([4, 3, 0, 0, 0, 0, 0], ok),
+        (suspend(3), e(Error::EmptySlot)),
+        (suspend(4), e(Error::EmptySlot)),
+    ];
+    let result = scheduled(|| {
+        let calls = cases.map(|c| c.0);
+        let got = user_calls_with(info, &calls, &mut |p| adopt_with_self(p).map(|_| ()))?;
+        check_calls(&cases, &got)
+    });
+    clear_test_slots();
+    result
+}
+
+/// A thread runs exactly while it is started and not suspended, starts again
+/// where it is configured to, and a fault names the thread and stops them all.
+fn caps_thread_control(info: &BootInfo<'_>) -> Result<(), &'static str> {
+    scheduled(|| {
+        let threads = sched::threads();
+        let (p, data) = user_process(&[])?;
+        let count = |n: u64| read_frame(info, data, 32 * n);
+        // Counts in its own part of the data page, on its own part of the
+        // stack page.
+        let at = |program: u64, n: u64| process::UserEntry {
+            rip: USER_CODE + program * 128,
+            rsp: USER_STACK + 256 * (n + 1) - 8,
+            rdi: USER_DATA + 256 * n,
+        };
+        let new = || process::Thread::new(&p, "user", 100).map_err(|_| "no thread");
+        let failed = |_| "a thread call failed";
+        let (a, b, c) = (new()?, new()?, new()?);
+        a.configure(at(20, 0), 0).map_err(failed)?;
+        b.configure(at(20, 1), 0).map_err(failed)?;
+        c.configure(at(14, 2), 0).map_err(failed)?;
+        a.start().map_err(failed)?;
+        b.start().map_err(failed)?;
+        sched::sleep_ns(60 * MS);
+        check(count(0) > 0 && count(1) > 0, "a thread did not run")?;
+
+        a.suspend().map_err(failed)?;
+        let before = [count(0), count(1)];
+        sched::sleep_ns(60 * MS);
+        check(count(0) == before[0], "ran while suspended")?;
+        check(count(1) > before[1], "the other thread stopped too")?;
+        a.resume().map_err(failed)?;
+        sched::sleep_ns(60 * MS);
+        check(count(0) > before[0], "did not go on after the resume")?;
+
+        a.suspend().map_err(failed)?;
+        a.configure(at(20, 3), 0).map_err(failed)?;
+        let before = count(0);
+        a.resume().map_err(failed)?;
+        sched::sleep_ns(60 * MS);
+        check(count(0) == before, "went on where it was")?;
+        check(count(3) > 0, "did not start where it was configured to")?;
+
+        // One of the two is suspended when the third faults.
+        a.suspend().map_err(failed)?;
+        c.start().map_err(failed)?;
+        let process::End::Fault(r) = p.wait() else {
+            return Err("no fault report");
+        };
+        kprintln!("fzkml-caps: vector {} in thread {}", r[1], r[5]);
+        check(r[1] == 6 && r[5] == 2, "wrong thread in the report")?;
+        let before = [count(1), count(3)];
+        sched::sleep_ns(60 * MS);
+        check([count(1), count(3)] == before, "ran on after the fault")?;
+        check(a.resume().is_err(), "resumed in a faulted process")?;
+        for t in [a, b, c] {
+            t.end();
+        }
+        sched::sleep_ns(20 * MS);
+        sched::reclaim();
+        check(sched::threads() == threads, "threads left")
+    })
+}
+
+/// When a kill returns, every thread the process had is gone, whatever it was
+/// doing.
+fn caps_kill_ends_threads(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    let result = scheduled(|| {
+        sched::reclaim();
+        let threads = sched::threads();
+        let (p, _) = user_process(&[])?;
+        adopt_with_self(&p)?;
+        let mut made = Vec::new();
+        for i in 0..3u64 {
+            let t = process::Thread::new(&p, "user", 100).map_err(|_| "no thread")?;
+            let (payload, slot) = (
+                caps::Payload::Thread(Arc::clone(&t)),
+                TEST_SLOT + 2 + i as u32,
+            );
+            caps::with(|c| c.create(KERNEL, TEST_SLOT, ObjectType::Thread, slot, 0, payload))
+                .map_err(|_| "no thread object")?;
+            let entry = process::UserEntry {
+                rip: COUNTER,
+                rsp: USER_STACK + 256 * (i + 1) - 8,
+                rdi: USER_DATA + 256 * i,
+            };
+            t.configure(entry, 0).map_err(|_| "not configured")?;
+            made.push(t);
+        }
+        // One runs, one is suspended, and one was never started.
+        for t in &made[..2] {
+            t.start().map_err(|_| "not started")?;
+        }
+        sched::sleep_ns(30 * MS);
+        made[1].suspend().map_err(|_| "not suspended")?;
+        sched::sleep_ns(30 * MS);
+        check(sched::threads() == threads + 3, "a thread ended early")?;
+        p.kill();
+        let left = sched::threads() - threads;
+        kprintln!("fzkml-caps: {left} of 3 threads left when the kill returned");
+        check(left == 0, "a thread outlived the kill")
+    });
+    clear_test_slots();
+    result
+}
+
+/// With no room for another thread, creating one fails and changes nothing.
+fn caps_thread_table_full(info: &BootInfo<'_>) -> Result<(), &'static str> {
+    use fzkml_abi::Error;
+    let cases: [(CallRegs, Returned); 2] = [
+        ([16, 1, 3, 3, 0, 0, 0], (Error::QuotaExceeded, [0; 4])),
+        ([6, 3, 0, 0, 0, 0, 0], (Error::EmptySlot, [0; 4])),
+    ];
+    let result = scheduled(|| {
+        let mut others = Vec::new();
+        let got = user_calls_with(info, &cases.map(|c| c.0), &mut |p| {
+            adopt_with_self(p)?;
+            let (other, _) = user_process(&[])?;
+            while let Ok(t) = process::Thread::new(&other, "user", 1) {
+                others.push(t);
+            }
+            // Room for the caller's own.
+            others.pop().ok_or("no thread at all")?.end();
+            Ok(())
+        });
+        kprintln!("ktest: {} more threads filled the table", others.len());
+        for t in &others {
+            t.end();
+        }
+        check(others.len() > 200, "full too early")?;
+        check_calls(&cases, &got?)
+    });
+    clear_test_slots();
+    result
 }

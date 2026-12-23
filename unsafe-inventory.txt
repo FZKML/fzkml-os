@@ -152,7 +152,7 @@ fzkml-kernel	kernel/src/main.rs	_start	unsafe-attr:no_mangle	54425dc6ad4e
 fzkml-kernel	kernel/src/main.rs	boot_info_bytes	unsafe-block	7cfe4a60d892
 fzkml-kernel	kernel/src/main.rs	boot_info_bytes	unsafe-block	f55f9e7b3521
 fzkml-kernel	kernel/src/platform.rs	<impl PhysMemory for Firmware<'_>>::read	unsafe-block	0a359fd3bb01
-fzkml-kernel	kernel/src/process.rs	user_thread	unsafe-block	e011f7b962b2
+fzkml-kernel	kernel/src/process.rs	before_user	unsafe-block	e011f7b962b2
 fzkml-kernel	kernel/src/sched.rs	entry_from	unsafe-block	42a7ae1512c2
 fzkml-kernel	kernel/src/sched.rs	prepare	unsafe-block	b7406dbf0e62
 fzkml-kernel	kernel/src/sched.rs	switch	unsafe-block	4724c5e6efc3
