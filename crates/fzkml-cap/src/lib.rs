@@ -12,6 +12,8 @@
 extern crate alloc;
 
 mod check;
+#[cfg(kani)]
+mod proofs;
 mod teardown;
 
 use alloc::vec::Vec;

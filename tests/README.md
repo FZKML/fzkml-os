@@ -150,6 +150,9 @@ lifetime, and is tested on the host:
 - `rights_never_increase_exhaustively` tries every type, every set of rights a
   source can have and every set that can be asked for, which covers one copy
   completely, and so by induction any number of them;
+- two Kani proofs (`src/proofs.rs`) say the same of rights, badges and windows
+  for every possible value. CI does not run them; `cargo kani -p fzkml-cap`
+  does, and was last run with Kani 0.69.0;
 - one case for each row of ADR 0007's failure tables, each with later rows
   failing too, to check the order, and each leaving the state unchanged;
 - processes that end with children, with objects paid for elsewhere, and with
