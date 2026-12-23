@@ -49,6 +49,8 @@ under `Limits::KERNEL` and a lower-half, unaligned profile, and checks the
 properties in `src/fuzz.rs`. The `os-fuzz` workflow runs it, with the
 BootInfo validator's target, for 120 seconds per target on every PR and
 push to `main`, and 900 seconds weekly (`tools/ci/os-fuzz.sh`).
+`tools/ci/fuzz-negative.sh` plants a crash in this target and checks that
+the job would fail and keep the reproducer.
 
 ```bash
 cd crates/fzkml-elf

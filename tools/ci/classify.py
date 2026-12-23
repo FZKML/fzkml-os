@@ -170,6 +170,7 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("tools/ci/deps-tool-negative.sh", ("deps",)),
     ("tools/ci/unsafe-*", ("unsafe",)),
     ("tools/ci/os-fuzz.sh", ("fuzz",)),
+    ("tools/ci/fuzz-negative.sh", ("fuzz",)),
     ("tools/ci/os-image.sh", ("image",)),
     ("tools/ci/os-kernel.sh", ("kernel",)),
     # Code that runs on the machine: kernel, loaders, drivers, services.
