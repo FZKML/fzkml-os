@@ -1,7 +1,8 @@
 # ADR 0003: Boot protocol and BootInfo v1
 
-Status: proposed (KOS-006, [#7](https://github.com/FZKML/fzkml-os/issues/7)).
-Decision owner: maintainer. Approval: pending.
+Status: accepted (KOS-006, [#7](https://github.com/FZKML/fzkml-os/issues/7)).
+Decision owner: maintainer. Approval: given by the maintainer merging the pull
+request that set this line.
 
 Required review: the maintainer, plus the owners of Session A (boot and
 platform) and Session B (kernel core), since both sides implement this

@@ -383,6 +383,17 @@ class Contract(unittest.TestCase):
         self.edit("governance.yml", "  dco:\n", "  dco-renamed:\n")
         self.assertError("governance.yml has no job 'dco'")
 
+    def test_the_trusted_check_runs_from_the_base_branch_only(self):
+        want = "unsafe-review.yml must run on pull_request_target only"
+        self.edit("unsafe-review.yml", "  pull_request_target:\n", "  pull_request:\n")
+        self.assertError(want)
+        self.edit("unsafe-review.yml", "  pull_request:\n", "  push:\n  pull_request_target:\n")
+        self.assertError(want)
+
+    def test_the_advisory_check_runs_on_pull_requests(self):
+        self.edit("unsafe-review-advisory.yml", "  pull_request:\n", "  workflow_dispatch:\n")
+        self.assertError("unsafe-review-advisory.yml does not run on pull requests")
+
     def test_malformed_contract_entries(self):
         for lane, entry, fragment in [
             ("fuzz", {"state": "maybe", "workflow": "os-fuzz.yml"}, "unknown state 'maybe'"),
