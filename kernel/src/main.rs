@@ -5,7 +5,8 @@
 //! BootInfo with `fzkml-boot-info` before reading anything from it, reports
 //! what the loader handed over, checks that no loader reservation overlaps
 //! usable memory, builds the frame allocator and prints its statistics
-//! (KOS-203, ADR 0006), requires an initramfs (KOS-107), and halts.
+//! (KOS-203, ADR 0006), requires an initramfs (KOS-107), and starts `init`
+//! from it (KOS-308).
 //!
 //! The `qemu-test` feature adds the harness's conventions (ADR 0005): the
 //! kernel ends the run through `isa-debug-exit`, and the command line
@@ -39,12 +40,14 @@ mod fb;
 mod font;
 mod frames;
 mod heap;
+mod init;
 mod ipc;
 mod irq;
 #[cfg(feature = "qemu-test")]
 mod ktest;
 mod platform;
 mod process;
+mod region;
 mod sched;
 mod serial;
 mod stack;
@@ -230,8 +233,7 @@ extern "sysv64" fn kernel_main(boot_info: u64) -> ! {
         kprintln!("FZKML-KERNEL-ERROR sched: {e}");
         arch::halt()
     }
-    kprintln!("kernel: nothing more to do; idle");
-    sched::exit()
+    init::run(&info)
 }
 
 /// The first loader reservation (kernel image, BootInfo, page-table root,

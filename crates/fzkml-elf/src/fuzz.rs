@@ -13,12 +13,13 @@ pub const USER_LIKE: Limits = Limits {
     require_page_aligned: false,
     vaddr_min: 0x1000,
     vaddr_max: 0x0000_7FFF_FFFF_FFFF,
+    process: true,
 };
 
-/// Parse `data` under both profiles; panic if an accepted image breaks a
+/// Parse `data` under each profile; panic if an accepted image breaks a
 /// property every accepted image must have.
 pub fn run(data: &[u8]) {
-    for limits in [Limits::KERNEL, USER_LIKE] {
+    for limits in [Limits::KERNEL, Limits::PROCESS, USER_LIKE] {
         let Ok(elf) = parse(data, &limits) else {
             let e = parse(data, &limits).err();
             assert!(e.is_some_and(|e| ElfError::from_code(e.code()) == Some(e)));

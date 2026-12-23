@@ -34,6 +34,10 @@ pub const PT_LOAD: u32 = 1;
 pub const PT_DYNAMIC: u32 = 2;
 /// `p_type`: program interpreter.
 pub const PT_INTERP: u32 = 3;
+/// `p_type`: thread-local storage.
+pub const PT_TLS: u32 = 7;
+/// `p_type`: whether the stack is executable (GNU).
+pub const PT_GNU_STACK: u32 = 0x6474_E551;
 /// `p_flags`: execute.
 pub const PF_X: u32 = 1;
 /// `p_flags`: write.
@@ -58,6 +62,9 @@ pub struct Limits {
     pub vaddr_min: u64,
     /// Highest virtual address a segment may use (inclusive).
     pub vaddr_max: u64,
+    /// The further rules of ADR 0008 for a process: no `PT_TLS`, and no
+    /// `PT_GNU_STACK` that asks for an executable stack.
+    pub process: bool,
 }
 
 impl Limits {
@@ -72,6 +79,21 @@ impl Limits {
         require_page_aligned: true,
         vaddr_min: 0xFFFF_FFFF_8000_0000,
         vaddr_max: u64::MAX,
+        process: false,
+    };
+
+    /// The rules of ADR 0008 for a process's image, with the user range of
+    /// ADR 0006. The counts and sizes are bounds this crate chooses for
+    /// `init`.
+    pub const PROCESS: Limits = Limits {
+        max_file_size: 64 << 20,
+        max_program_headers: 64,
+        max_load_segments: 16,
+        max_total_memsz: 64 << 20,
+        require_page_aligned: true,
+        vaddr_min: 0x1_0000,
+        vaddr_max: 0x7FFF_FFFF_EFFF,
+        process: true,
     };
 }
 
@@ -126,11 +148,15 @@ pub enum ElfError {
     MemoryTooLarge = 19,
     /// `e_entry` is not inside an executable `PT_LOAD` segment.
     BadEntry = 20,
+    /// [`Limits::process`] is set and there is a `PT_TLS` segment.
+    ThreadLocalStorage = 21,
+    /// [`Limits::process`] is set and `PT_GNU_STACK` has the execute flag.
+    ExecutableStack = 22,
 }
 
 impl ElfError {
     /// Every error, in code order.
-    pub const ALL: [ElfError; 20] = [
+    pub const ALL: [ElfError; 22] = [
         ElfError::TooShort,
         ElfError::FileTooLarge,
         ElfError::BadMagic,
@@ -151,6 +177,8 @@ impl ElfError {
         ElfError::WritableAndExecutable,
         ElfError::MemoryTooLarge,
         ElfError::BadEntry,
+        ElfError::ThreadLocalStorage,
+        ElfError::ExecutableStack,
     ];
 
     /// The numeric code, 1–20.
@@ -181,12 +209,14 @@ impl ElfError {
             ElfError::WritableAndExecutable => "WritableAndExecutable",
             ElfError::MemoryTooLarge => "MemoryTooLarge",
             ElfError::BadEntry => "BadEntry",
+            ElfError::ThreadLocalStorage => "ThreadLocalStorage",
+            ElfError::ExecutableStack => "ExecutableStack",
         }
     }
 
     /// The error with this code, or `None`.
     pub const fn from_code(code: u32) -> Option<Self> {
-        if code >= 1 && code <= 20 {
+        if code >= 1 && code as usize <= Self::ALL.len() {
             Some(Self::ALL[(code - 1) as usize])
         } else {
             None
@@ -466,6 +496,19 @@ pub fn parse<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Elf<'a>, ElfError> 
             && u128::from(entry) < p.vaddr_end()
     }) {
         return Err(E::BadEntry);
+    }
+    // 21, 22: what a process may not ask for.
+    let any = |kind, flags| {
+        limits.process
+            && elf
+                .program_headers()
+                .any(|p| p.p_type == kind && p.p_flags & flags == flags)
+    };
+    if any(PT_TLS, 0) {
+        return Err(E::ThreadLocalStorage);
+    }
+    if any(PT_GNU_STACK, PF_X) {
+        return Err(E::ExecutableStack);
     }
     Ok(elf)
 }

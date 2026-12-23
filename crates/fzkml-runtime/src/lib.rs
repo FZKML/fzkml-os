@@ -18,7 +18,6 @@
 //!   the [`Context`]; creating one needs `unsafe`.
 //! - **A fixed heap,** part of the image's zeroed data, so it counts against the
 //!   process's memory from the start and cannot grow.
-//! - **No loader.** Creating, filling and starting a child is for KOS-310.
 //! - **Soft-float,** like the kernel (ADR 0008, A1).
 #![no_std]
 
@@ -27,6 +26,7 @@ pub mod buddy;
 mod heap;
 pub mod ipc;
 mod log;
+pub mod spawn;
 pub mod start;
 pub mod sys;
 
@@ -45,19 +45,20 @@ pub const BAD_START_STATUS: u64 = 102;
 /// The well-known slots (ADR 0008, "StartInfo").
 pub mod slots {
     use crate::Slot;
+    use crate::abi::slot;
 
     /// The process itself.
-    pub const PROCESS: Slot = Slot(1);
+    pub const PROCESS: Slot = Slot(slot::PROCESS);
     /// Its address space.
-    pub const ADDRESS_SPACE: Slot = Slot(2);
+    pub const ADDRESS_SPACE: Slot = Slot(slot::ADDRESS_SPACE);
     /// Its first thread.
-    pub const THREAD: Slot = Slot(3);
+    pub const THREAD: Slot = Slot(slot::THREAD);
     /// The kernel's log.
-    pub const LOG: Slot = Slot(4);
+    pub const LOG: Slot = Slot(slot::LOG);
     /// An endpoint to its supervisor.
-    pub const SUPERVISOR: Slot = Slot(5);
-    /// The first one a creator assigns freely.
-    pub const FIRST_FREE: Slot = Slot(16);
+    pub const SUPERVISOR: Slot = Slot(slot::SUPERVISOR);
+    /// The first one a creator assigns freely. For `init`, the initramfs.
+    pub const FIRST_FREE: Slot = Slot(slot::FIRST_DESCRIBED);
 }
 
 /// What `main` gets.
@@ -69,6 +70,10 @@ pub struct Context {
     pub ipc: ipc::Ipc,
     /// The kernel's log, if the creator granted it.
     pub log: Log,
+    /// To start other processes, if slots 1 and 2 allow it.
+    pub spawner: spawn::Spawner,
+    /// `init` only: the initramfs, with zeroes behind it up to a whole page.
+    pub initramfs: Option<&'static [u8]>,
 }
 
 /// The type of `main`.

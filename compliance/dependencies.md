@@ -33,17 +33,21 @@ A crate in more than one class is counted once per class.
 | `fzkml-runtime` | `guest` | `x86_64-unknown-none` |
 | `fzkml-test-echo` | `guest-test` | `x86_64-unknown-none` |
 | `fzkml-test-hello` | `guest-test` | `x86_64-unknown-none` |
+| `fzkml-test-runtime-init` | `guest-test` | `x86_64-unknown-none` |
+| `fzkml-maps` | `guest` | `x86_64-unknown-none` |
 | `fzkml-syscall` | `guest` | `x86_64-unknown-none` |
 | `fzkml-sched` | `guest` | `x86_64-unknown-none` |
 | `fzkml-abi` | `guest` | `x86_64-unknown-none` |
 | `fzkml-allocator` | `guest` | `x86_64-unknown-none` |
 | `fzkml-memory` | `guest` | `x86_64-unknown-none` |
+| `fzkml-cpio` | `guest` | `x86_64-unknown-none` |
 | `fzkml-elf` | `guest` | `x86_64-unknown-none` |
 | `fzkml-kernel` | `guest` | `x86_64-unknown-none` |
 | `fzkml-boot-bios` | `guest` | `x86_64-unknown-none` |
 | `fzkml-sync` | `guest` | `x86_64-unknown-none` |
 | `fzkml-boot-uefi` | `guest` | `x86_64-unknown-uefi` |
 | `fzkml-test-stub-efi` | `guest-test` | `x86_64-unknown-uefi` |
+| `fzkml-test-stub-init` | `guest-test` | `x86_64-unknown-none` |
 | `fzkml-test-stub-boot` | `guest-test` | `x86_64-unknown-uefi` |
 | `fzkml-qemu` | `host-tool` | `x86_64-unknown-linux-gnu` |
 | `fzkml-mkimage` | `host-tool` | `x86_64-unknown-linux-gnu` |
@@ -65,12 +69,12 @@ that added its ledger entry.
 | `serde` | 1.0.228 | `fzkml-qemu` | Derive serialisation for evidence records. | KOS-011 (#12) |
 | `rustc-demangle` | 0.1.28 | `fzkml-symbolize` | Demangle the kernel's v0 symbol names when symbolising a panic backtrace (KOS-210). Host tool only; no dependencies of its own. | KOS-210 (#41) |
 | `serde_json` | 1.0.157 | `fzkml-deps-ledger`, `fzkml-mkimage`, `fzkml-qemu`, `fzkml-unsafe-audit` | Read `cargo metadata` and pins.json; write evidence records. | KOS-011 (#12); raised from 1.0.145 in KOS-009 (#10) for RUSTSEC-2026-0649 and RUSTSEC-2026-0650 |
-| `sha2` | 0.10.9 | `fzkml-boot-bios`, `fzkml-boot-uefi`, `fzkml-mkimage`, `fzkml-qemu`, `fzkml-unsafe-audit` | SHA-256 of boot images and firmware; digests of unsafe sites; the image manifest and boot map. In the loaders (guest class, ADR 0004): the `kernel-sha256` line, and in the BIOS loader the boot-map check (`stale-boot-map`), with default features off and `force-soft`, because the soft-float UEFI target cannot use its SIMD backends. | KOS-011 (#12); guest use KOS-104 (#21) and KOS-106 (#23) |
+| `sha2` | 0.10.9 | `fzkml-boot-bios`, `fzkml-boot-uefi`, `fzkml-kernel`, `fzkml-mkimage`, `fzkml-qemu`, `fzkml-unsafe-audit` | SHA-256 of boot images and firmware; digests of unsafe sites; the image manifest and boot map. In the loaders (guest class, ADR 0004): the `kernel-sha256` line, and in the BIOS loader the boot-map check (`stale-boot-map`), with default features off and `force-soft`, because the soft-float UEFI target cannot use its SIMD backends. The kernel uses it the same way for the digest of the initramfs, `initramfs: sha256`. | KOS-011 (#12); guest use KOS-104 (#21), KOS-106 (#23) and KOS-308 (#51) |
 | `spin` | 0.12.3 | `fzkml-sync` | Spin mutex behind fzkml-sync's plain SpinLock. default-features = false, only `spin_mutex`: no lock_api, no std. The first third-party crate in the guest class. | KOS-208 (#39) |
 | `syn` | 2.0.119 | `fzkml-unsafe-audit` | Parse workspace Rust source to inventory unsafe sites. | KOS-008 (#9) |
 | `toml` | 1.2.3 | `fzkml-deps-ledger`, `fzkml-unsafe-audit` | Read Cargo.toml manifests, the unsafe allow-list and this ledger. | KOS-008 (#9) |
 | `uefi` | 0.42.0 | `fzkml-boot-uefi` | UEFI loader (ADR 0004, step 1): entry point, boot-services wrappers for allocation, the simple file system, GOP, EFI_RNG_PROTOCOL and the configuration table. Default features off (no alloc, logger or panic handler). Brings uefi-raw, uefi-macros, ucs2, uguid, ptr_meta, bit_field, log and bitflags. Not used for ExitBootServices: its wrapper resets the machine through runtime services on failure, which ADR 0004 forbids. ADR 0004 asks for its unsafe code to be read on admission; see the KOS-104 PR for what was read. | KOS-104 (#21) |
-| `zerocopy` | 0.8.66 | `fzkml-abi`, `fzkml-boot-bios`, `fzkml-boot-info`, `fzkml-boot-uefi`, `fzkml-runtime`, `fzkml-test-stub-boot` | BootInfo v1 layout types read from bytes at any address without unsafe code (ADR 0003). Feature `derive` only; default features off. First crate in the guest class. zerocopy itself contains unsafe code, and its derives generate the trait impls that our crate would otherwise need unsafe code for; that is the trust being admitted. The kernel-boot test stub (KOS-103) uses it, default features off, only to cast its scratch pages to memory-map entries. fzkml-abi (KOS-302) uses it for the IPC buffer and StartInfo layouts of ADR 0008, and fzkml-runtime (KOS-309) to read StartInfo. | KOS-101 (#18) |
+| `zerocopy` | 0.8.66 | `fzkml-abi`, `fzkml-boot-bios`, `fzkml-boot-info`, `fzkml-boot-uefi`, `fzkml-kernel`, `fzkml-runtime`, `fzkml-test-stub-boot` | BootInfo v1 layout types read from bytes at any address without unsafe code (ADR 0003). Feature `derive` only; default features off. First crate in the guest class. zerocopy itself contains unsafe code, and its derives generate the trait impls that our crate would otherwise need unsafe code for; that is the trust being admitted. The kernel-boot test stub (KOS-103) uses it, default features off, only to cast its scratch pages to memory-map entries. fzkml-abi (KOS-302) uses it for the IPC buffer and StartInfo layouts of ADR 0008, and the kernel (KOS-308), default features off, to write StartInfo out as bytes, and fzkml-runtime (KOS-309) to read and write it. | KOS-101 (#18) |
 
 ## Every third-party crate
 

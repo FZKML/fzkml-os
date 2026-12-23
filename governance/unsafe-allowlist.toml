@@ -50,6 +50,13 @@ scope = "UEFI boot-services calls, firmware table reads, control registers, page
 admitted = "KOS-103"
 
 [[crate]]
+name = "fzkml-test-stub-init"
+path = "tests/stubs/init"
+owner = "Session B (kernel core)"
+scope = "Entry symbol, the syscall instruction and reads of its own memory, for the ring 3 program that checks how the kernel starts init. Test-only; never part of a release image."
+admitted = "KOS-308"
+
+[[crate]]
 name = "fzkml-boot-uefi"
 path = "boot/uefi"
 owner = "Session A (boot and platform)"
@@ -74,5 +81,5 @@ admitted = "KOS-208"
 name = "fzkml-runtime"
 path = "crates/fzkml-runtime"
 owner = "Session C (portability and FZKML services)"
-scope = "User-space runtime, so that services need no unsafe code: the syscall instruction and its wrappers, the process entry point and reading StartInfo, the thread's IPC buffer, the static that names a service's main (found by user.ld), and the global allocator over a fixed piece of the image."
+scope = "User-space runtime, so that services need no unsafe code: the syscall instruction and its wrappers, the process entry point and reading StartInfo, the thread's IPC buffer, filling a child process's memory, mapping the initramfs in init, the static that names a service's main (found by user.ld), and the global allocator over a fixed piece of the image."
 admitted = "KOS-309"

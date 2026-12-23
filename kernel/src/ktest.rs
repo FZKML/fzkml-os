@@ -470,10 +470,34 @@ pub(crate) static TESTS: &[Test] = &[
         run: ipc_million_messages,
     },
     Test {
-        name: "runtime.hello-echo",
+        name: "shm.shared-and-revoked",
         expect: Expect::Pass,
-        suite: false,
-        run: runtime_hello_echo,
+        suite: true,
+        run: shm_shared_and_revoked,
+    },
+    Test {
+        name: "shm.calls-from-ring3",
+        expect: Expect::Pass,
+        suite: true,
+        run: shm_calls_from_ring3,
+    },
+    Test {
+        name: "shm.partial-unmap",
+        expect: Expect::Pass,
+        suite: true,
+        run: shm_partial_unmap,
+    },
+    Test {
+        name: "shm.memory-comes-back",
+        expect: Expect::Pass,
+        suite: true,
+        run: shm_memory_comes_back,
+    },
+    Test {
+        name: "shm.ipc-buffer-revoked",
+        expect: Expect::Pass,
+        suite: true,
+        run: shm_ipc_buffer_revoked,
     },
     Test {
         name: "selftest.should-panic",
@@ -2184,6 +2208,34 @@ mod user_programs {
         "    mov [rbx + 8], rax",
         "    inc qword ptr [rbx]",
         "2:  jmp 2b",
+        ".org fzkml_user_start + 31 * 128", // 31: count in the shared page
+        "2:  inc rax",
+        "    mov [0x800000], rax",
+        "    jmp 2b",
+        ".org fzkml_user_start + 32 * 128", // 32: read the shared page until told to write to it
+        "2:  mov rax, [0x800000]",
+        "    mov [rdi], rax",
+        "    cmp qword ptr [rdi + 24], 0",
+        "    je 2b",
+        "    mov [0x800000], rax",
+        "    ud2",
+        ".org fzkml_user_start + 33 * 128", // 33: call the shared page
+        "    mov eax, 0x800000",
+        "    call rax",
+        "    mov [rdi], rax",
+        "    ud2",
+        ".org fzkml_user_start + 34 * 128", // 34: read the shared page, unmap it, read it again
+        "    mov rbx, rdi",
+        "    mov rax, [0x800000]",
+        "    mov edi, 2",
+        "    mov esi, 0x800000",
+        "    mov edx, 1",
+        "    mov eax, 33",
+        "    syscall",
+        "    inc rax",
+        "    mov [rbx], rax",
+        "    mov rax, [0x800000]",
+        "    ud2",
         "fzkml_user_end:",
         ".popsection",
     );
@@ -2205,13 +2257,15 @@ fn user_code() -> &'static [u8] {
     unsafe { core::slice::from_raw_parts(start, len) }
 }
 
-/// A process with a code, a data and a stack page; returns it and the frame
+/// A process with its code, a data and a stack page; returns it and the frame
 /// of its data page, which starts with `data`.
 fn user_process(data: &[u8]) -> Result<(Arc<process::Process>, u64), &'static str> {
     use fzkml_paging::Flags;
     let space = vm::UserSpace::new().ok_or("no address space")?;
     let map = |v, f, c: &[u8]| space.map(v, f, c).map_err(|_| "user mapping failed");
-    map(USER_CODE, Flags::READ_EXECUTE, user_code())?;
+    for (i, page) in user_code().chunks(PAGE_SIZE as usize).enumerate() {
+        map(USER_CODE + i as u64 * PAGE_SIZE, Flags::READ_EXECUTE, page)?;
+    }
     let data = map(USER_DATA, Flags::READ_WRITE, data)?;
     map(USER_STACK, Flags::READ_WRITE, &[])?;
     Ok((process::Process::new(space), data))
@@ -2483,7 +2537,7 @@ fn user_wx_walk(_: &BootInfo<'_>) -> Result<(), &'static str> {
         shared += u64::from(m.flags.user != low);
     });
     kprintln!("ktest: {user} user leaves; {wx} writable+executable; {shared} on the wrong side");
-    check(user == 3, "not three user pages")?;
+    check(user == 4, "not four user pages")?;
     check(wx == 0, "a leaf is writable and executable")?;
     check(shared == 0, "a page is reachable from the wrong ring")?;
     let refused = |virt, flags| p.space().map(virt, flags, &[]).is_err();
@@ -2575,11 +2629,7 @@ fn user_calls_batches(
         let (p, data) = user_process(&page)?;
         prepare(&p)?;
         let buffer = match &head {
-            Some(_) => {
-                let rw = fzkml_paging::Flags::READ_WRITE;
-                let at = p.space().map(USER_BUFFER, rw, &[]);
-                Some(at.map_err(|_| "no IPC buffer")?)
-            }
+            Some(_) => Some(ipc_buffer(TEST_SLOT, &[])?),
             None => None,
         };
         let t = start_program_with(&p, 21, if buffer.is_some() { USER_BUFFER } else { 0 })?;
@@ -2777,7 +2827,7 @@ const TEST_PROCESS: NewProcess = NewProcess {
 
 /// Destroy what the tests put in the kernel's slots.
 fn clear_test_slots() {
-    for slot in TEST_SLOT..TEST_SLOT + 5 {
+    for slot in TEST_SLOT..TEST_SLOT + 16 {
         // Some are empty.
         let _ = caps::delete_kernel_slot(slot);
     }
@@ -3216,6 +3266,21 @@ struct Peer {
     buffer: u64,
 }
 
+/// Map an IPC buffer with these contents into the process whose original is in
+/// the kernel's `slot`. Its region is in `slot + 8`. Returns its frame.
+#[allow(unsafe_code)]
+fn ipc_buffer(slot: u32, contents: &[u8]) -> Result<u64, &'static str> {
+    let region = slot + 8;
+    // A test before may have left one.
+    let _ = caps::delete_kernel_slot(region);
+    let frame = caps::create_kernel_region(region, 1).map_err(|_| "no region")?;
+    // SAFETY: the region is new, and nothing maps it yet.
+    unsafe { frames::fill(frame, contents) };
+    let a = [slot + 1, region, USER_BUFFER as u32, 0, 1, 3].map(u64::from);
+    caps::call_as(KERNEL, fzkml_abi::Syscall::AsMap, &a).map_err(|_| "no IPC buffer")?;
+    Ok(frame)
+}
+
 /// A process with a table, charged to the kernel, with its original in `slot`,
 /// a copy of the endpoint in the kernel's slot `TEST_SLOT + 4` in its slot 1,
 /// and `word` in the fourth word of its data.
@@ -3233,11 +3298,8 @@ fn ipc_peer_with(
     message: &[u8],
 ) -> Result<Peer, &'static str> {
     let (process, data) = user_process(page)?;
-    let buffer = process
-        .space()
-        .map(USER_BUFFER, fzkml_paging::Flags::READ_WRITE, message)
-        .map_err(|_| "no IPC buffer")?;
     let id = caps::adopt(&process, slot, TEST_PROCESS).map_err(|_| "not adopted")?;
+    let buffer = ipc_buffer(slot, message)?;
     caps::with(|c| c.grant(TEST_SLOT + 4, (id, 1), rights)).map_err(|_| "not granted")?;
     Ok(Peer {
         process,
@@ -3525,150 +3587,6 @@ fn ipc_exchange(info: &BootInfo<'_>, calls: u64) -> Result<(), &'static str> {
     result
 }
 
-// --- KOS-309: services built on fzkml-runtime --------------------------------
-
-/// The two test services, or nothing if this kernel was built without them.
-static HELLO: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/hello.elf"));
-static ECHO: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/echo.elf"));
-
-const SERVICE_STACK: u64 = 0x1000_0000;
-const SERVICE_STACK_SIZE: u64 = 64 << 10;
-const SERVICE_BUFFER: u64 = 0x1100_0000;
-const SERVICE_START: u64 = 0x1200_0000;
-
-/// A process with this image, as ADR 0008 has a creator make one: its
-/// original in the kernel's `slot`, the test endpoint with `rights` in its slot
-/// 16, and `args`. Loading services for real is for KOS-308.
-fn service(
-    image: &[u8],
-    slot: u32,
-    rights: u32,
-    args: &[u8],
-) -> Result<Arc<process::Process>, &'static str> {
-    use fzkml_paging::Flags;
-    let limits = fzkml_elf::Limits {
-        max_file_size: 16 << 20,
-        max_program_headers: 16,
-        max_load_segments: 8,
-        max_total_memsz: 16 << 20,
-        require_page_aligned: true,
-        vaddr_min: vm::USER_START,
-        vaddr_max: SERVICE_STACK - PAGE_SIZE,
-    };
-    let elf = fzkml_elf::parse(image, &limits).map_err(|e| e.name())?;
-    let space = vm::UserSpace::new().ok_or("no address space")?;
-    let map = |v, f, c: &[u8]| space.map(v, f, c).map_err(|_| "service mapping failed");
-    for s in elf.load_segments() {
-        let flags = match (s.writable(), s.executable()) {
-            (false, true) => Flags::READ_EXECUTE,
-            (true, false) => Flags::READ_WRITE,
-            (false, false) => Flags::READ,
-            (true, true) => return Err("writable and executable"),
-        };
-        let mut chunks = s.data.chunks(PAGE_SIZE as usize);
-        for page in 0..s.header.p_memsz.div_ceil(PAGE_SIZE) {
-            let contents = chunks.next().unwrap_or(&[]);
-            map(s.header.p_vaddr + page * PAGE_SIZE, flags, contents)?;
-        }
-    }
-    for page in 0..SERVICE_STACK_SIZE / PAGE_SIZE {
-        map(SERVICE_STACK + page * PAGE_SIZE, Flags::READ_WRITE, &[])?;
-    }
-    map(SERVICE_BUFFER, Flags::READ_WRITE, &[])?;
-    map(SERVICE_START, Flags::READ, &start_info(rights, args))?;
-    let process = process::Process::new(space);
-    let id = caps::adopt(&process, slot, TEST_PROCESS).map_err(|_| "not adopted")?;
-    caps::with(|c| c.grant(TEST_SLOT + 4, (id, 16), rights)).map_err(|_| "not granted")?;
-    let entry = process::UserEntry {
-        rip: elf.entry(),
-        rsp: SERVICE_STACK + SERVICE_STACK_SIZE - 8,
-        rdi: SERVICE_START,
-    };
-    process
-        .start("service", 100, entry, SERVICE_BUFFER)
-        .map_err(|_| "service not started")?;
-    Ok(process)
-}
-
-/// StartInfo (ADR 0008) with one entry, for the endpoint in slot 16.
-fn start_info(rights: u32, args: &[u8]) -> Vec<u8> {
-    let u32s = |v: &[u32]| v.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<u8>>();
-    let u64s = |v: &[u64]| v.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<u8>>();
-    let len = args.len() as u32;
-    [
-        fzkml_abi::START_MAGIC.to_vec(),
-        u32s(&[fzkml_abi::ABI_VERSION, 96 + len, 0, TEST_PROCESS.slots]),
-        u64s(&[SERVICE_BUFFER, SERVICE_STACK, SERVICE_STACK_SIZE]),
-        u32s(&[64, 1, 96, len]),
-        u32s(&[16, ObjectType::Endpoint.code(), rights, 0]),
-        u64s(&[0, 0]),
-        args.to_vec(),
-    ]
-    .concat()
-}
-
-/// `hello` and `echo` are separate processes and exchange messages. `hello`
-/// runs out of heap, in a way it can handle and then in one that ends it, and
-/// `echo` keeps answering (KOS-309's acceptance test).
-fn runtime_hello_echo(_: &BootInfo<'_>) -> Result<(), &'static str> {
-    use process::End;
-    check(
-        !HELLO.is_empty() && !ECHO.is_empty(),
-        "built without services",
-    )?;
-    let result = scheduled(|| {
-        // Free frames after each `hello`. The first one also grows the
-        // kernel's heap and tables, which stay.
-        let mut free = Vec::with_capacity(3);
-        caps::create_kernel_queue(ObjectType::Endpoint, TEST_SLOT + 4)
-            .map_err(|_| "no endpoint")?;
-        let echo = service(ECHO, TEST_SLOT, Right::Receive.bit(), b"")?;
-        for (args, want) in [
-            (&b""[..], None),
-            (b"oom", Some(End::Exited(101))),
-            (b"", None),
-        ] {
-            let hello = service(HELLO, TEST_SLOT + 2, Right::Send.bit(), args)?;
-            let end = hello.wait();
-            let name = core::str::from_utf8(args).unwrap_or("?");
-            kprintln!(
-                "fzkml-runtime: hello({name}) ended: {end:x?}; echo {:?}",
-                echo.state()
-            );
-            match (want, end) {
-                (Some(want), end) => check(end == want, "wrong end")?,
-                // The low half counts the 8 KiB pieces its heap held.
-                (None, End::Exited(s)) => {
-                    check(
-                        s >> 16 == 0x4F4B && (16..32).contains(&(s & 0xFFFF)),
-                        "hello failed",
-                    )?;
-                }
-                _ => return Err("hello did not exit"),
-            }
-            check(
-                echo.state() == fzkml_abi::ProcessState::Running,
-                "echo ended",
-            )?;
-            let _ = caps::delete_kernel_slot(TEST_SLOT + 2);
-            let _ = caps::delete_kernel_slot(TEST_SLOT + 3);
-            drop(hello);
-            sched::reclaim();
-            free.push(frames::stats().free_frames);
-        }
-        kprintln!("fzkml-runtime: free frames after each hello: {free:?}");
-        check(free[1] == free[0] && free[2] == free[0], "frames leaked")?;
-        // Without its endpoint `echo` ends by itself.
-        let _ = caps::delete_kernel_slot(TEST_SLOT + 4);
-        let end = echo.wait();
-        kprintln!("fzkml-runtime: echo ended: {end:x?}");
-        check(end == End::Exited(2), "echo did not notice")?;
-        Ok(())
-    });
-    clear_test_slots();
-    result
-}
-
 /// Print the latencies program 28 counted: bucket `4 b + q` is for those with
 /// `b` as the highest set bit and `q` as the two below it.
 fn ipc_latency(info: &BootInfo<'_>, data: u64) {
@@ -3763,6 +3681,427 @@ fn ipc_capability_transfer(info: &BootInfo<'_>) -> Result<(), &'static str> {
         }
         receiver.process.kill();
         sender.process.kill();
+        Ok(())
+    });
+    clear_test_slots();
+    result
+}
+
+// --- KOS-307: shared memory ------------------------------------------------
+
+/// Where the tests map shared memory; programs 31 to 33 use it.
+const USER_SHARED: u64 = 0x80_0000;
+
+/// A process with a table, with its original in the kernel's `slot`, that
+/// holds its own address space in slot 2 and, in slot 1, the region in the
+/// kernel's slot `TEST_SLOT + 4` with `rights`.
+fn shm_peer(slot: u32, rights: u32) -> Result<Peer, &'static str> {
+    let (process, data) = user_process(&[])?;
+    let id = caps::adopt(&process, slot, TEST_PROCESS).map_err(|_| "not adopted")?;
+    let control = Right::Control.bit();
+    caps::with(|c| c.grant(TEST_SLOT + 4, (id, 1), rights)).map_err(|_| "region not granted")?;
+    caps::with(|c| c.grant(slot + 1, (id, 2), control)).map_err(|_| "space not granted")?;
+    Ok(Peer {
+        process,
+        id,
+        data,
+        buffer: 0,
+    })
+}
+
+impl Peer {
+    /// `as_map` with what the process holds: page `offset` and on, of the
+    /// region in slot 1.
+    fn map(&self, virt: u64, offset: u64, pages: u64, access: u32) -> Result<(), fzkml_abi::Error> {
+        let a = [2, 1, virt, offset, pages, u64::from(access)];
+        caps::call_as(self.id, fzkml_abi::Syscall::AsMap, &a).map(|_| ())
+    }
+
+    fn unmap(&self, virt: u64, pages: u64) -> Result<(), fzkml_abi::Error> {
+        let a = [2, virt, pages, 0, 0, 0];
+        caps::call_as(self.id, fzkml_abi::Syscall::AsUnmap, &a).map(|_| ())
+    }
+
+    fn maps(&self, virt: u64) -> bool {
+        self.process.space().translate(virt).is_some()
+    }
+
+    /// Wait for the process to fault; its vector, error code and CR2.
+    fn faulted(&self) -> Result<[u64; 3], &'static str> {
+        match self.process.wait() {
+            process::End::Fault(r) => Ok([r[1], r[2], r[4]]),
+            _ => Err("the process did not fault"),
+        }
+    }
+}
+
+const R: u32 = Right::Read.bit();
+const W: u32 = Right::Write.bit();
+const X: u32 = Right::Execute.bit();
+
+/// KOS-307's acceptance test: a writer and a reader share a region, the
+/// reader's write faults, and after a revocation both mappings fault.
+fn shm_shared_and_revoked(info: &BootInfo<'_>) -> Result<(), &'static str> {
+    use fzkml_abi::Error;
+    // Page faults: present 1, write 2, user 4.
+    let page_fault = |error| [14, error, USER_SHARED];
+    let result = scheduled(|| {
+        let region = TEST_SLOT + 4;
+        let frame = caps::create_kernel_region(region, 1).map_err(|_| "no region")?;
+        let writer = shm_peer(TEST_SLOT, R | W)?;
+        let reader = shm_peer(TEST_SLOT + 2, R)?;
+        let bold = shm_peer(TEST_SLOT + 5, R)?;
+        for (p, access) in [(&writer, R | W), (&reader, R), (&bold, R)] {
+            p.map(USER_SHARED, 0, 1, access).map_err(|_| "not mapped")?;
+        }
+        let refused = reader.map(USER_SHARED + PAGE_SIZE, 0, 1, R | W);
+        check(
+            refused == Err(Error::InsufficientRights),
+            "a reader may map it writable",
+        )?;
+        let threads = [
+            start_program(&writer.process, 31)?,
+            start_program(&reader.process, 32)?,
+            start_program(&bold.process, 32)?,
+        ];
+        sched::sleep_ns(100 * MS);
+        let (wrote, read) = (read_frame(info, frame, 0), read_frame(info, reader.data, 0));
+        kprintln!("fzkml-shm: the writer counted to {wrote}, the reader saw {read}");
+        check(wrote > 0 && read > 0 && read <= wrote, "nothing was shared")?;
+
+        // The bold one writes, and only that one ends.
+        let page = reader_flag(&bold)?;
+        page.write(3, 1);
+        let r = bold.faulted()?;
+        kprintln!("fzkml-shm: the reader's write: {r:x?}");
+        check(r == page_fault(7), "wrong fault for the reader's write")?;
+        let before = read_frame(info, reader.data, 0);
+        sched::sleep_ns(100 * MS);
+        check(
+            read_frame(info, reader.data, 0) > before,
+            "the others stopped",
+        )?;
+
+        caps::revoke_kernel_slot(region).map_err(|_| "not revoked")?;
+        let last = read_frame(info, frame, 0);
+        let (w, r) = (writer.faulted()?, reader.faulted()?);
+        kprintln!("fzkml-shm: after revocation: writer {w:x?}, reader {r:x?}");
+        check(w == page_fault(6), "wrong fault for the writer")?;
+        check(r == page_fault(4), "wrong fault for the reader")?;
+        check(
+            read_frame(info, frame, 0) == last,
+            "written to after the revocation",
+        )?;
+        check(
+            [&writer, &reader, &bold]
+                .iter()
+                .all(|p| !p.maps(USER_SHARED)),
+            "still mapped",
+        )?;
+        for p in [&writer, &reader, &bold] {
+            p.process.kill();
+        }
+        for t in threads {
+            sched::join(t).map_err(|_| "join refused")?;
+        }
+        Ok(())
+    });
+    clear_test_slots();
+    result
+}
+
+/// The data page of a peer, for the test to write to.
+#[allow(unsafe_code)]
+fn reader_flag(p: &Peer) -> Result<frames::SharedPage, &'static str> {
+    check(
+        p.process.space().translate(USER_DATA).map(|m| m.phys) == Some(p.data),
+        "the data page moved",
+    )?;
+    // SAFETY: a frame of the process, which `p` keeps.
+    Ok(unsafe { frames::SharedPage::new(p.data) })
+}
+
+/// `obj_create`, `as_map` and `as_unmap` from ring 3, with what each refuses.
+fn shm_calls_from_ring3(info: &BootInfo<'_>) -> Result<(), &'static str> {
+    use fzkml_abi::Error;
+    const A: u64 = USER_SHARED;
+    const TOP: u64 = 0x7FFF_FFFF_F000;
+    let e = |e: Error| (e, [0; 4]);
+    let ok = e(Error::Ok);
+    let (r, w, x) = (u64::from(R), u64::from(W), u64::from(X));
+    let copy = u64::from(Right::Copy.bit());
+    let map = |region, virt, offset, n, access| [32, 2, region, virt, offset, n, access];
+    // Slot 1 is the process, 2 its address space.
+    let cases: [(CallRegs, Returned); 32] = [
+        ([16, 1, 6, 3, 0, 0, 0], e(Error::InvalidArgument)),
+        ([16, 1, 6, 3, 1 << 40, 0, 0], e(Error::QuotaExceeded)),
+        ([16, 1, 6, 3, u64::MAX, 0, 0], e(Error::QuotaExceeded)),
+        ([16, 1, 6, 3, 4, 0, 0], ok),
+        (
+            [6, 3, 0, 0, 0, 0, 0],
+            (Error::Ok, [6, 0x47 | 1 << 32, 0, 4]),
+        ),
+        // Pages 1 and 2 of it, without WRITE and EXECUTE.
+        ([2, 3, 0, 4, r | copy, 1, 2], ok),
+        (map(9, A, 0, 1, r), e(Error::EmptySlot)),
+        (map(1, A, 0, 1, r), e(Error::WrongType)),
+        ([32, 3, 3, A, 0, 1, r], e(Error::WrongType)),
+        (map(4, A, 0, 1, r | w), e(Error::InsufficientRights)),
+        (map(4, A, 0, 1, r | x), e(Error::InsufficientRights)),
+        (map(4, A, 0, 3, r), e(Error::WindowNotSubset)),
+        (map(4, A, 1, u64::MAX, r), e(Error::WindowNotSubset)),
+        (map(4, A, 0, 0, r), e(Error::WindowNotSubset)),
+        (map(3, A, 0, 1, r | w | x), e(Error::InvalidArgument)),
+        (map(3, A, 0, 1, w), e(Error::InvalidArgument)),
+        (map(3, A, 0, 1, 0), e(Error::InvalidArgument)),
+        (map(3, A, 0, 1, r | 8), e(Error::InvalidArgument)),
+        (map(3, A + 8, 0, 1, r), e(Error::InvalidArgument)),
+        (map(3, 0, 0, 1, r), e(Error::InvalidArgument)),
+        (map(3, TOP - 4096, 0, 2, r), e(Error::InvalidArgument)),
+        (
+            map(3, 0xFFFF_8000_0000_0000, 0, 1, r),
+            e(Error::InvalidArgument),
+        ),
+        (map(3, USER_DATA - 4096, 0, 2, r), e(Error::AlreadyMapped)),
+        (map(3, TOP - 4096, 0, 1, r | w), ok),
+        (map(4, A, 0, 2, r), ok),
+        (map(3, A + 4096, 0, 1, r), e(Error::AlreadyMapped)),
+        ([33, 2, A, 0, 0, 0, 0], e(Error::InvalidArgument)),
+        ([33, 2, A + 1, 1, 0, 0, 0], e(Error::InvalidArgument)),
+        ([33, 2, A, u64::MAX, 0, 0, 0], e(Error::InvalidArgument)),
+        // Nothing, and then what is there, in one range.
+        ([33, 2, A + 0x10_0000, 512, 0, 0, 0], ok),
+        ([33, 2, A, 0x4000_0000, 0, 0, 0], ok),
+        (map(3, A, 0, 4, r | x), ok),
+    ];
+    let result = scheduled(|| {
+        let got = user_calls_with(info, &cases.map(|c| c.0), &mut |p| {
+            let id = adopt_with_self(p)?;
+            let control = Right::Control.bit();
+            caps::with(|c| c.grant(TEST_SLOT + 1, (id, 2), control)).map_err(|_| "not granted")
+        })?;
+        check_calls(&cases, &got)
+    });
+    clear_test_slots();
+    result
+}
+
+/// What is unmapped goes, and nothing else; the rest still goes with the
+/// capability it was mapped through, wherever that has moved.
+fn shm_partial_unmap(info: &BootInfo<'_>) -> Result<(), &'static str> {
+    use fzkml_abi::Error;
+    const A: u64 = USER_SHARED;
+    let result = scheduled(|| {
+        let region = TEST_SLOT + 4;
+        caps::create_kernel_region(region, 8).map_err(|_| "no region")?;
+        let p = shm_peer(TEST_SLOT, R | X)?;
+        let q = shm_peer(TEST_SLOT + 2, R)?;
+        let used = || caps::with(|c| c.quota(p.id)).map(|q| q.1).unwrap_or(0);
+        let start = used();
+        let failed = |_| "refused";
+        p.map(A, 0, 8, R).map_err(failed)?;
+        q.map(A, 0, 8, R).map_err(failed)?;
+        // One page table and one record.
+        check(used() == start + PAGE_SIZE + 64, "wrong charge")?;
+        let frames: [_; 8] =
+            core::array::from_fn(|i| p.process.space().translate(A + i as u64 * PAGE_SIZE));
+        p.unmap(A + 3 * PAGE_SIZE, 2).map_err(failed)?;
+        check(used() == start + PAGE_SIZE + 128, "a hole needs a record")?;
+        let there =
+            |p: &Peer| -> [bool; 8] { core::array::from_fn(|i| p.maps(A + i as u64 * PAGE_SIZE)) };
+        let hole = [true, true, true, false, false, true, true, true];
+        check(there(&p) == hole, "wrong pages went")?;
+        check(there(&q) == [true; 8], "another process lost pages")?;
+        // The hole takes another page of the region.
+        p.map(A + 3 * PAGE_SIZE, 6, 1, R | X).map_err(failed)?;
+        let m = p.process.space().translate(A + 3 * PAGE_SIZE);
+        check(
+            m.zip(frames[6]).is_some_and(|(a, b)| a.phys == b.phys),
+            "the wrong frame",
+        )?;
+
+        // Moved, the capability still is the one they were mapped through.
+        caps::with(|c| c.move_to(p.id, 1, 0, 7)).map_err(failed)?;
+        check(there(&p)[0], "a move unmapped it")?;
+        caps::call_as(p.id, fzkml_abi::Syscall::CapDelete, &[7, 0, 0, 0, 0, 0]).map_err(failed)?;
+        check(there(&p) == [false; 8], "deleted, but still mapped")?;
+        check(there(&q) == [true; 8], "a sibling's mapping went")?;
+        check(p.map(A, 0, 1, R) == Err(Error::EmptySlot), "still usable")?;
+        // The records are used again.
+        caps::with(|c| c.grant(region, (p.id, 1), R)).map_err(failed)?;
+        p.map(A, 0, 1, R).map_err(failed)?;
+        check(
+            used() == start + PAGE_SIZE + 128 + 64,
+            "wrong charge at the end",
+        )?;
+
+        // Through a window, page 0 is the first in the window.
+        let window = fzkml_cap::Refine::Window(5, 2);
+        let rights = R | Right::Copy.bit();
+        caps::with(|c| c.copy(KERNEL, region, 0, TEST_SLOT + 5, rights, window)).map_err(failed)?;
+        caps::with(|c| c.grant(TEST_SLOT + 5, (p.id, 8), R)).map_err(failed)?;
+        let a = [2, 8, A + PAGE_SIZE, 1, 1, u64::from(R)];
+        caps::call_as(p.id, fzkml_abi::Syscall::AsMap, &a).map_err(failed)?;
+        let m = p.process.space().translate(A + PAGE_SIZE);
+        check(
+            m.zip(frames[6]).is_some_and(|(a, b)| a.phys == b.phys),
+            "the wrong frame through a window",
+        )?;
+
+        // A thread that unmaps what it has just used cannot use it any more.
+        let t = start_program(&p.process, 34)?;
+        let r = p.faulted()?;
+        sched::join(t).map_err(|_| "join refused")?;
+        check(read_frame(info, p.data, 0) == 1, "as_unmap failed")?;
+        check(r == [14, 4, A], "used after it was unmapped")?;
+
+        // Pages that are not a region's belong to the address space, and are
+        // no IPC buffer.
+        let own = q.process.space();
+        check(own.can_write(USER_DATA, 4096), "no data page")?;
+        check(
+            own.shared_page(USER_DATA).is_none(),
+            "an IPC buffer of its own",
+        )?;
+        let t = start_program(&q.process, 33)?;
+        q.faulted()?;
+        sched::join(t).map_err(|_| "join refused")?;
+        let free = frames::stats().free_frames;
+        q.unmap(USER_DATA, 1).map_err(failed)?;
+        check(frames::stats().free_frames == free + 1, "not freed")?;
+        check(read_frame(info, q.data, 3) == 0, "not erased")?;
+        for p in [&p, &q] {
+            p.process.kill();
+        }
+        Ok(())
+    });
+    clear_test_slots();
+    result
+}
+
+/// Regions of many sizes, destroyed while mapped, by their owner's end too,
+/// leave no frame behind and nothing in the frames.
+fn shm_memory_comes_back(info: &BootInfo<'_>) -> Result<(), &'static str> {
+    use fzkml_abi::Error;
+    const A: u64 = USER_SHARED;
+    let result = scheduled(|| {
+        let round = |pages: u64| -> Result<(), &'static str> {
+            let slot = TEST_SLOT + 4;
+            let failed = |_| "refused";
+            let first = caps::create_kernel_region(slot, pages).map_err(failed)?;
+            let quota = NewProcess {
+                quota: 16 << 20,
+                slots: 32,
+            };
+            // Code in shared memory: `mov eax, 7; ret`.
+            #[allow(unsafe_code)]
+            // SAFETY: the region is new, and nothing maps it yet.
+            unsafe {
+                frames::fill(first, &[0xB8, 7, 0, 0, 0, 0xC3]);
+            }
+            let (process, data) = user_process(&[])?;
+            let id = caps::adopt(&process, TEST_SLOT, quota).map_err(failed)?;
+            caps::with(|c| {
+                c.grant(slot, (id, 1), R | X)?;
+                c.grant(TEST_SLOT + 1, (id, 2), Right::Control.bit())?;
+                c.grant(TEST_SLOT, (id, 3), Right::Create.bit())
+            })
+            .map_err(failed)?;
+            let p = Peer {
+                process,
+                id,
+                data,
+                buffer: 0,
+            };
+            p.map(A, 0, pages, R | X).map_err(failed)?;
+            let t = start_program(&p.process, 33)?;
+            p.faulted()?;
+            sched::join(t).map_err(|_| "join refused")?;
+            check(read_frame(info, p.data, 0) == 7, "shared code did not run")?;
+            // One of its own, which it pays for, mapped far away.
+            let own = [3, 6, 4, pages, 0, 0];
+            caps::call_as(id, fzkml_abi::Syscall::ObjCreate, &own).map_err(failed)?;
+            let far = [2, 4, 5 << 39, 0, pages, u64::from(R | W)];
+            caps::call_as(id, fzkml_abi::Syscall::AsMap, &far).map_err(failed)?;
+            let m = p.process.space().translate(5 << 39).ok_or("not mapped")?;
+            check(
+                (0..512).all(|w| read_frame(info, m.phys, w) == 0),
+                "not zeroed",
+            )?;
+            #[allow(unsafe_code)]
+            // SAFETY: a frame of the region, which only this test uses.
+            unsafe {
+                frames::SharedPage::new(m.phys).write(5, 0x5EC2E7);
+            }
+            // The first is destroyed while mapped, the second with its owner.
+            caps::delete_kernel_slot(slot).map_err(failed)?;
+            check(!p.maps(A) && p.maps(5 << 39), "wrong pages went")?;
+            p.process.kill();
+            check(!p.maps(5 << 39), "mapped in a dead process")?;
+            check(read_frame(info, m.phys, 5) != 0x5EC2E7, "not erased")?;
+            check(
+                p.map(A, 0, 1, R) == Err(Error::InvalidArgument),
+                "a dead caller",
+            )
+        };
+        // The first round grows the tables of the kernel.
+        round(1)?;
+        clear_test_slots();
+        sched::reclaim();
+        let free = frames::stats().free_frames;
+        for pages in [1, 2, 3, 511, 1500] {
+            round(pages)?;
+            clear_test_slots();
+            sched::reclaim();
+            let now = frames::stats().free_frames;
+            if now != free {
+                kprintln!("ktest: {pages} pages: {free} free frames before, {now} after");
+                return Err("memory leaked");
+            }
+        }
+        Ok(())
+    });
+    clear_test_slots();
+    result
+}
+
+/// A thread whose IPC buffer is unmapped while it waits gets an error, and its
+/// partner goes on waiting (ADR 0008).
+fn ipc_buffer_revoked_while(received: bool) -> Result<(u64, bool), &'static str> {
+    let ep = ObjectType::Endpoint.defined_rights();
+    caps::create_kernel_queue(ObjectType::Endpoint, TEST_SLOT + 4).map_err(|_| "no endpoint")?;
+    let waiter = ipc_peer(TEST_SLOT, ep, 0)?;
+    let other = ipc_peer(TEST_SLOT + 2, ep, 1)?;
+    // 30 receives; 28 calls.
+    let (first, second) = if received { (30, 28) } else { (28, 30) };
+    let a = waiter.run(first)?;
+    sched::sleep_ns(20 * MS);
+    caps::delete_kernel_slot(TEST_SLOT + 8).map_err(|_| "no region")?;
+    let b = other.run(second)?;
+    sched::sleep_ns(50 * MS);
+    let status = reader_flag(&waiter)?.read(1);
+    let waits = other.process.state() == fzkml_abi::ProcessState::Running
+        && reader_flag(&other)?.read(0) == 0;
+    for t in [a, b] {
+        t.end();
+    }
+    waiter.process.kill();
+    other.process.kill();
+    clear_test_slots();
+    Ok((status, waits))
+}
+
+fn shm_ipc_buffer_revoked(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    let result = scheduled(|| {
+        for received in [true, false] {
+            let (status, waits) = ipc_buffer_revoked_while(received)?;
+            kprintln!("fzkml-shm: IPC buffer gone while waiting: {status}, partner waits: {waits}");
+            check(
+                status == fzkml_abi::Error::InvalidAddress.code(),
+                "wrong error",
+            )?;
+            check(waits, "the partner did not go on waiting")?;
+        }
         Ok(())
     });
     clear_test_slots();

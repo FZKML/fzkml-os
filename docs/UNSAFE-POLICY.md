@@ -40,8 +40,9 @@ assembly is covered by the same rule.
 | `fzkml-boot-uefi` | `boot/uefi/` | UEFI loader: firmware calls, control registers, page-table switch and the jump to the kernel |
 | `fzkml-boot-bios` | `boot/bios/` | BIOS loader: real-mode and long-mode assembly, physical memory at fixed addresses, control registers, page-table switch and the jump to the kernel |
 | `fzkml-test-stub-boot` | `tests/stubs/kernel-boot/` | UEFI calls, control registers, page-table switch and the jump to the kernel, for the QEMU stub that boots the kernel skeleton; test-only, superseded by the loader (KOS-104) |
+| `fzkml-test-stub-init` | `tests/stubs/init/` | Entry symbol, the `syscall` instruction and reads of its own memory, for the ring 3 program that checks how the kernel starts `init` (KOS-308); test-only |
 | `fzkml-sync` | `crates/fzkml-sync/` | Lock primitives (`Send`/`Sync` impls, `UnsafeCell` access) and interrupt masking (`pushfq`, `cli`, `sti`); admitted in KOS-208 |
-| `fzkml-runtime` | `crates/fzkml-runtime/` | User-space runtime (KOS-309): the `syscall` instruction, the process entry point, StartInfo, the IPC buffer and the global allocator, so that services stay unsafe-free |
+| `fzkml-runtime` | `crates/fzkml-runtime/` | User-space runtime (KOS-309): the `syscall` instruction, the process entry point, StartInfo, the IPC buffer, filling a child process's memory, mapping the initramfs in `init`, and the global allocator, so that services stay unsafe-free |
 
 ### Expected to join, each by its own reviewed PR
 

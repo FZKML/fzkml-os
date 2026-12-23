@@ -14,6 +14,7 @@ doctest = false
 
 [dependencies]
 fzkml-abi = { path = "../fzkml-abi" }
+fzkml-elf = { path = "../fzkml-elf" }
 # Ledger: compliance/dependencies.toml. The version fzkml-abi uses.
 zerocopy = { version = "=0.8.66", default-features = false, features = ["derive"] }
 

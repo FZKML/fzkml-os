@@ -157,11 +157,18 @@ pub(crate) fn with<R>(f: impl FnOnce(&mut Frames<'_>) -> R) -> Option<R> {
 
 /// One 4 KiB frame, zeroed through the physmap, for page tables and stacks
 /// (KOS-205). `None` before [`init`] or when memory is exhausted.
-#[allow(unsafe_code)]
 pub(crate) fn alloc_zeroed() -> Option<u64> {
-    let phys = with(|f| f.alloc.allocate(0).ok())??;
-    // SAFETY: the frame was just allocated, so nothing else uses it.
-    unsafe { zero(phys) };
+    alloc_block_zeroed(0)
+}
+
+/// `2^order` adjacent frames, zeroed. The lock is not held while they are.
+#[allow(unsafe_code)]
+pub(crate) fn alloc_block_zeroed(order: u8) -> Option<u64> {
+    let phys = with(|f| f.alloc.allocate(order).ok())??;
+    for i in 0..1 << order {
+        // SAFETY: the block was just allocated, so nothing else uses it.
+        unsafe { zero(phys + i * PAGE_SIZE) };
+    }
     Some(phys)
 }
 
@@ -189,9 +196,22 @@ unsafe fn zero(phys: u64) {
 /// mapping of it but the physmap's is in use.
 #[allow(unsafe_code)]
 pub(crate) unsafe fn free_erased(phys: u64) {
-    // SAFETY: the caller owns the frame and is done with it.
-    unsafe { zero(phys) };
-    free(phys, 0);
+    // SAFETY: as this function's.
+    unsafe { free_block_erased(phys, 0) };
+}
+
+/// [`free_erased`] for a block of `2^order` frames.
+///
+/// # Safety
+///
+/// As for [`free_erased`].
+#[allow(unsafe_code)]
+pub(crate) unsafe fn free_block_erased(phys: u64, order: u8) {
+    for i in 0..1 << order {
+        // SAFETY: the caller owns the block and is done with it.
+        unsafe { zero(phys + i * PAGE_SIZE) };
+    }
+    free(phys, order);
 }
 
 /// Copy `bytes` to the start of the frame at `phys`, which must have been

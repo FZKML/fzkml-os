@@ -19,13 +19,19 @@ fzkml-acpi = { path = "../crates/fzkml-acpi" }
 fzkml-allocator = { path = "../crates/fzkml-allocator" }
 fzkml-boot-info = { path = "../crates/fzkml-boot-info" }
 fzkml-cap = { path = "../crates/fzkml-cap" }
+fzkml-cpio = { path = "../crates/fzkml-cpio" }
 fzkml-elf = { path = "../crates/fzkml-elf" }
 fzkml-ipc = { path = "../crates/fzkml-ipc" }
+fzkml-maps = { path = "../crates/fzkml-maps" }
 fzkml-memory = { path = "../crates/fzkml-memory" }
 fzkml-paging = { path = "../crates/fzkml-paging" }
 fzkml-sched = { path = "../crates/fzkml-sched" }
 fzkml-sync = { path = "../crates/fzkml-sync" }
 fzkml-syscall = { path = "../crates/fzkml-syscall" }
+# `force-soft`: the kernel is soft-float, and LLVM cannot lower sha2's SIMD
+# backends for it.
+sha2 = { version = "=0.10.9", default-features = false, features = ["force-soft"] }
+zerocopy = { version = "=0.8.66", default-features = false }
 
 [[bin]]
 name = "fzkml-kernel"

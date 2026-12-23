@@ -24,8 +24,11 @@
 #    programs' fault reports into OUT_DIR/user-faults.txt (KOS-303) and what
 #    their system calls returned into OUT_DIR/syscalls.txt (KOS-304),
 #    and their capability calls into OUT_DIR/capabilities.txt (KOS-305),
-#    and IPC results and latencies into OUT_DIR/ipc-latency.txt (KOS-306).
-#    How the services on fzkml-runtime ended: OUT_DIR/runtime.txt (KOS-309).
+#    and IPC results and latencies into OUT_DIR/ipc-latency.txt (KOS-306),
+#    and what shared memory did into OUT_DIR/shared-memory.txt (KOS-307).
+# 6. `init` started from an initramfs on both boot paths, and the initramfs
+#    images the kernel must reject, into OUT_DIR/init.txt (KOS-308). One
+#    `init` starts services on fzkml-runtime (KOS-309).
 #
 # Evidence records and serial logs go to OUT_DIR. The script fails if any
 # case differs from its expectation or a record fails validation.
@@ -58,6 +61,8 @@ cargo "+$nightly" miri test --locked -p fzkml-sched --test policy -- --skip rand
 cargo "+$nightly" miri test --locked -p fzkml-syscall --test dispatch -- --skip fuzz_corpus
 cargo "+$nightly" miri test --locked -p fzkml-cap --test model -- --skip exhaustively
 cargo "+$nightly" miri test --locked -p fzkml-ipc --test model
+cargo "+$nightly" miri test --locked -p fzkml-maps --test model
+cargo "+$nightly" miri test --locked -p fzkml-cpio --test archive -- --skip fuzz_target
 cargo "+$nightly" miri test --locked -p fzkml-paging --test model -- --skip random_operations
 MIRIFLAGS="-Zmiri-disable-isolation" cargo "+$nightly" miri test --locked -p fzkml-acpi --lib --test tables -- --skip fuzz_target
 
@@ -65,10 +70,6 @@ step "build the kernel, both loaders and the test images"
 FZKML_SOURCE_REV="$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)"
 export FZKML_SOURCE_REV
 cargo build -p fzkml-qemu -p fzkml-mkimage -p fzkml-symbolize --locked
-# The services the runtime.* tests run are part of the test kernel (KOS-309).
-cargo build --release -p fzkml-test-hello -p fzkml-test-echo --target x86_64-unknown-none --locked
-export FZKML_TEST_HELLO="$PWD/target/x86_64-unknown-none/release/fzkml-test-hello"
-export FZKML_TEST_ECHO="$PWD/target/x86_64-unknown-none/release/fzkml-test-echo"
 cargo build -p fzkml-kernel --target x86_64-unknown-none --features qemu-test --locked
 cargo build -p fzkml-boot-uefi --target x86_64-unknown-uefi --features qemu-test --locked
 cargo build -p fzkml-boot-bios --target x86_64-unknown-none --features qemu-test --locked
@@ -97,7 +98,6 @@ images=(
   "sched-spawn-irq|fzkml.ktest=sched.spawn-in-handler-panics"
   "sched-block-irq|fzkml.ktest=sched.block-in-handler-panics"
   "sched-overflow|fzkml.ktest=sched.thread-stack-overflow"
-  "runtime|fzkml.ktest=runtime.hello-echo"
   "selftest-fail|fzkml.ktest=selftest.fail"
 )
 for i in "${images[@]}"; do
@@ -129,7 +129,6 @@ for fw in ovmf seabios; do
     "$fw-ktest-sched-spawn-irq|pass|panicked as expected: thread creation in interrupt context (ADR 0006)|sched-spawn-irq"
     "$fw-ktest-sched-block-irq|pass|panicked as expected: blocking in interrupt context (ADR 0006)|sched-block-irq"
     "$fw-ktest-sched-overflow|pass|fzkml-test: ktest.sched.thread-stack-overflow pass|sched-overflow"
-    "$fw-ktest-runtime|pass|fzkml-test: ktest.runtime.hello-echo pass|runtime"
     "$fw-ktest-selftest-fail|fail|fzkml-test: ktest.selftest.fail fail|selftest-fail"
   )
 done
@@ -190,11 +189,90 @@ for fw in ovmf seabios; do
 done
 cat "$ipc"
 
-step "services on fzkml-runtime (KOS-309)"
-runtime="$out/runtime.txt"
-grep -H '^fzkml-runtime: ' "$out"/{ovmf,seabios}-ktest-runtime/serial.log \
-  | sed 's|.*/\([a-z]*\)-ktest-runtime/serial.log:|\1: |' > "$runtime" || failed=1
-cat "$runtime"
+step "init from the initramfs (KOS-308)"
+# image | line the serial log must contain | command line | mkimage arguments
+# The test init checks what ADR 0008 promises it and exits with 42.
+cargo build --release -p fzkml-test-stub-init --target x86_64-unknown-none --locked
+init=target/x86_64-unknown-none/release/fzkml-test-stub-init
+elves=crates/fzkml-elf/tests/corpus
+# An `init` on fzkml-runtime that starts other processes (KOS-309). It exits
+# with 777 if they all end as they should.
+cargo build --release -p fzkml-test-hello -p fzkml-test-echo \
+  -p fzkml-test-runtime-init --target x86_64-unknown-none --locked
+services=target/x86_64-unknown-none/release/fzkml-test
+boots=(
+  "good|INIT-EXIT exit 42 0x0|console=ttyS0|--file init=$init --file etc/motd=README.md"
+  "junk-behind|INIT-EXIT exit 42 0x0||--file init=$init"
+  "runtime|INIT-EXIT exit 777 0x0||--file init=$services-runtime-init --file echo=$services-echo --file hello=$services-hello"
+  "null|INIT-EXIT exception 14 0x4|init=null|--file init=$init"
+  "guard|INIT-EXIT exception 14 0x4|init=guard|--file init=$init"
+  "start-info|INIT-EXIT exception 14 0x4|init=start|--file init=$init"
+  "text|INIT-EXIT exception 14 0x4|init=text|--file init=$init"
+  "wx|FZKML-KERNEL-ERROR init: ELF-REJECT 18 WritableAndExecutable||--file init=$elves/bad-18-process-rwx.elf"
+  "tls|FZKML-KERNEL-ERROR init: ELF-REJECT 21 ThreadLocalStorage||--file init=$elves/bad-21-tls.elf"
+  "kernel-half|FZKML-KERNEL-ERROR init: ELF-REJECT 15 SegmentOutsideWindow||--file init=$elves/valid-kernel.elf"
+  "not-elf|FZKML-KERNEL-ERROR init: ELF-REJECT 3 BadMagic||--file init=README.md"
+  "missing|FZKML-KERNEL-ERROR init: initramfs: it has no file init||--file other=$init"
+  "cut-off|FZKML-KERNEL-ERROR init: initramfs: Truncated||--initrd $work/cut-off.cpio"
+)
+started="$out/init.txt"
+: > "$started"
+for b in "${boots[@]}"; do
+  IFS='|' read -r image line cmdline args <<<"$b"
+  printf '%s\n' "$cmdline" > "$work/init-cmdline.txt"
+  read -ra args <<<"$args"
+  archive="$work/$image.cpio"
+  [[ "${args[0]}" == --file ]] && args+=(--initramfs-out "$archive")
+  target/debug/fzkml-mkimage --loader-efi "$loader" --kernel "$kernel" \
+    "${args[@]}" --cmdline "$work/init-cmdline.txt" \
+    --bios-stage1 target/x86_64-unknown-none/debug/fzkml-bios-stage1 \
+    --bios-stage2 "$stage2" \
+    --out "$work/init.img" --manifest "$out/inputs/init-$image-manifest.json"
+  # The BIOS loader reads whole sectors, so this reaches memory behind the
+  # archive. The kernel must clear it before `init` sees that page.
+  if [[ "$image" == junk-behind ]]; then
+    python3 -I - "$out/inputs/init-$image-manifest.json" "$work/init.img" <<'PY'
+import json, sys
+files = json.load(open(sys.argv[1]))["files"]
+f = next(f for f in files if f["path"].endswith("INITRD.IMG"))
+slack = -f["bytes"] % 512
+assert slack, "the archive ends with its sector"
+with open(sys.argv[2], "r+b") as disk:
+    disk.seek(f["first_lba"] * 512 + f["bytes"])
+    disk.write(b"J" * slack)
+PY
+  fi
+  # The last image is the first one's archive without its end.
+  [[ "$image" == good ]] && head -c 4096 "$archive" > "$work/cut-off.cpio"
+  sha="$(sha256sum "$archive" | cut -d' ' -f1)"
+  for fw in ovmf seabios; do
+    name="$fw-init-$image"
+    l="$loader"
+    [[ "$fw" == seabios ]] && l="$stage2"
+    # Without `init` there is nothing to do: every one of these ends the run
+    # with the failure value.
+    "$harness" run --name "$name" --expect fail --out "$out/$name" \
+      --payload kernel --firmware "$fw" --disk "$work/init.img" \
+      --artifact "kernel=$kernel" --artifact "loader=$l" \
+      --artifact "initramfs=$archive" || failed=1
+    log="$out/$name/serial.log"
+    # What the kernel loaded is what mkimage made and the record names.
+    for want in "initramfs: sha256 $sha" "$line"; do
+      if ! grep -qF -- "$want" "$log"; then
+        echo "$name: serial log lacks: $want" >&2
+        failed=1
+      fi
+    done
+    if grep -qF -- "fzkml-panic:" "$log"; then
+      echo "$name: the kernel panicked" >&2
+      failed=1
+    fi
+    grep -hE '^(initramfs: sha256|init: |INIT-EXIT|FZKML-KERNEL-ERROR)' "$log" |
+      sed "s/^/$fw $image: /" >> "$started" || true
+    records+=("$out/$name/record.json")
+  done
+done
+cat "$started"
 
 step "validate records"
 "$harness" validate "${records[@]}" || failed=1
@@ -312,6 +390,21 @@ for fw in ovmf seabios; do
   grep '^fzkml-syscall: ' "$log" | sed "s/^/$fw: /" >> "$calls" || true
 done
 cat "$calls"
+
+step "shared memory (KOS-307)"
+# The evidence for KOS-307: what the writer and the reader saw, and how each
+# faulted, on each boot path. The tests compare the words.
+shared="$out/shared-memory.txt"
+: > "$shared"
+for fw in ovmf seabios; do
+  log="$out/$fw-ktest-suite/serial.log"
+  if ! grep -q '^fzkml-shm: after revocation: ' "$log"; then
+    echo "$fw: the suite log lacks the shared-memory faults" >&2
+    failed=1
+  fi
+  grep '^fzkml-shm: ' "$log" | sed "s/^/$fw: /" >> "$shared" || true
+done
+cat "$shared"
 
 step "capabilities (KOS-305)"
 # The evidence for KOS-305: what a process could do with the slots it holds and

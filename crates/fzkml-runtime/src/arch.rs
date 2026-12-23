@@ -72,11 +72,12 @@ impl Buffer {
 mod entry {
     use core::ptr::NonNull;
 
-    use fzkml_abi::{IpcBuffer, ObjectType, Right, StartInfoHeader};
+    use fzkml_abi::{IpcBuffer, ObjectType, Right, START_FLAG_INIT, StartInfoHeader};
 
     use super::Buffer;
     use crate::ipc::Ipc;
     use crate::log::Log;
+    use crate::spawn::{self, Spawner};
     use crate::start::{StartError, StartInfo, total_size};
     use crate::{BAD_START_STATUS, Context, Main, PANIC_STATUS, slots, sys};
 
@@ -138,6 +139,10 @@ mod entry {
             .filter(|c| c.object_type == ObjectType::KernelLog.code())
             .filter(|c| c.rights & Right::Write.bit() != 0)
             .map(|_| slots::LOG);
+        let init = start.header().flags & START_FLAG_INIT != 0;
+        // SAFETY: a creator sets this flag for `init` only, whose slot 16 has
+        // the initramfs. ADR 0008: nobody gets `WRITE` for it.
+        let initramfs = init.then(|| unsafe { spawn::map_archive() });
         // SAFETY: `user.ld` puts one static there, `service!`'s, which is a
         // `Main`, and refuses to link without it.
         let main = unsafe { __fzkml_service };
@@ -145,6 +150,8 @@ mod entry {
             start,
             ipc: Ipc::new(buffer),
             log: Log::new(log),
+            spawner: Spawner::new(),
+            initramfs: initramfs.and_then(Result::ok),
         })
     }
 

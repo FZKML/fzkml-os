@@ -201,26 +201,46 @@ In the kernel:
 `ipc-latency.txt`: the evidence artifact. The latencies are QEMU's, with software
 emulation, and say nothing about a real machine.
 
+## Shared memory (KOS-307)
+
+`crates/fzkml-maps` records which capability each mapping was made through. Its
+host tests compare it with a model under random operations.
+
+In the kernel:
+
+| Test | Checks |
+|---|---|
+| `shm.shared-and-revoked` | A writer and two readers share a page; a reader's write faults, alone; after a revocation the others fault too, and nothing more is written |
+| `shm.calls-from-ring3` | 32 calls: creating, mapping and unmapping, with what each refuses |
+| `shm.partial-unmap` | A hole in a mapping, its charges, and that the rest goes with the capability after that was moved; a window; a thread that unmaps what it uses |
+| `shm.memory-comes-back` | Regions of 1 to 1,500 pages, destroyed while mapped, leave no frame behind and nothing in the frames |
+| `shm.ipc-buffer-revoked` | A thread whose IPC buffer is unmapped while it waits gets `InvalidAddress`, and its partner goes on waiting |
+
+`tools/ci/os-kernel.sh` collects the `fzkml-shm:` lines into
+`shared-memory.txt`: the evidence artifact.
+
 ## Services on `fzkml-runtime` (KOS-309)
 
-`services/hello` and `services/echo` are ordinary services: no unsafe code, linked
-with `crates/fzkml-runtime/user.ld`. `os-kernel.sh` builds them into the test
-kernel, and `runtime.hello-echo` runs them, in a boot of its own:
+`services/init`, `services/echo` and `services/hello` are ordinary programs: no
+unsafe code, linked with `crates/fzkml-runtime/user.ld`. `os-kernel.sh` puts them in
+an initramfs. The kernel starts `init`, which loads the others from there with
+`spawn` as separate processes, and exits with 777 if all of this holds:
 
-- they are separate processes, and `hello` checks what `echo` sends back;
+- a child whose quota is too small, or whose file is not an ELF image, is refused,
+  and the slots set aside for it can be used again;
 - `hello` fills its 256 KiB heap until an allocation is refused, and then talks to
-  `echo` again;
+  `echo` again, checking what comes back;
 - a second `hello` allocates in a way that cannot fail gracefully. It panics and
   ends with status 101, and `echo` keeps answering a third one;
-- each `hello` gives back every frame it used;
-- `echo` ends by itself when its endpoint goes.
+- each end arrives as an EXIT report with the right badge and status;
+- `echo` runs until `init` destroys it.
 
-The test loads the images itself, until the kernel can start one from the initramfs
-(KOS-308). The panic message is lost, because the kernel has no `KernelLog`
-capability to give yet.
+Any other status is the number of the check that failed. The panic message is lost:
+the children get no `KernelLog`, whose calls the kernel does not have yet.
 
-The crate's host tests cover the heap's bookkeeping against a model, StartInfo and
-messages. `os-kernel.sh` writes `runtime.txt`: the evidence artifact.
+The crate's host tests cover the heap's bookkeeping against a model, StartInfo in
+both directions, and messages. The `runtime` lines of `init.txt` are the evidence
+artifact.
 
 ## Symbolising a kernel backtrace (KOS-210)
 

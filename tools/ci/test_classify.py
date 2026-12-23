@@ -40,6 +40,7 @@ class Rules(unittest.TestCase):
 
     def test_parser_crate_adds_fuzz(self):
         self.assertIn("fuzz", on(classify.classify(["crates/fzkml-elf/src/lib.rs"])))
+        self.assertIn("fuzz", on(classify.classify(["crates/fzkml-cpio/src/lib.rs"])))
         self.assertNotIn("fuzz", on(classify.classify(["crates/fzkml-sync/src/lib.rs"])))
 
     def test_crate_manifest_adds_deps(self):

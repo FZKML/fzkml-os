@@ -6,6 +6,7 @@ Shared libraries. Most are `no_std`; each says whether it needs `alloc`.
 |---|---|---|---|---|
 | [`fzkml-boot-info`](fzkml-boot-info) | KOS-101 | yes | no | no |
 | [`fzkml-elf`](fzkml-elf) | KOS-102 | yes | no | no |
+| [`fzkml-cpio`](fzkml-cpio) | KOS-308 | yes | no | no |
 | [`fzkml-memory`](fzkml-memory) | KOS-203 | yes | no | no |
 | [`fzkml-abi`](fzkml-abi) | KOS-302 | yes | no | no |
 | [`fzkml-sync`](fzkml-sync) | KOS-208 | yes | no | yes (allow-listed) |
@@ -16,6 +17,7 @@ Shared libraries. Most are `no_std`; each says whether it needs `alloc`.
 | [`fzkml-syscall`](fzkml-syscall) | KOS-304 | yes | no | no |
 | [`fzkml-cap`](fzkml-cap) | KOS-305 | yes | no | no |
 | [`fzkml-ipc`](fzkml-ipc) | KOS-306 | yes | no | no |
+| [`fzkml-maps`](fzkml-maps) | KOS-307 | yes | no | no |
 | [`fzkml-runtime`](fzkml-runtime) | KOS-309 | yes | no | yes (allow-listed) |
 
 Planned: `fzkml-hal` (KOS-401).
