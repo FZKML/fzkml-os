@@ -21,7 +21,7 @@
 #![cfg_attr(not(feature = "qemu-test"), allow(dead_code))]
 
 use core::arch::x86_64::{__cpuid, _rdtsc};
-use core::sync::atomic::{AtomicU8, AtomicU64, Ordering::Relaxed};
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering::Relaxed};
 
 use crate::arch::{inb, outb};
 use crate::{apic, devmap};
@@ -37,6 +37,8 @@ const SOURCE_HPET: u8 = 2;
 static SOURCE: AtomicU8 = AtomicU8::new(SOURCE_NONE);
 static HPET_VIRT: AtomicU64 = AtomicU64::new(0);
 static HPET_HZ: AtomicU64 = AtomicU64::new(0);
+/// The HPET main counter is 64 bits wide (capabilities bit 13).
+static HPET_64: AtomicBool = AtomicBool::new(false);
 static TSC_HZ: AtomicU64 = AtomicU64::new(0);
 static LAPIC_TIMER_HZ: AtomicU64 = AtomicU64::new(0);
 /// Source ticks at [`init`].
@@ -72,6 +74,18 @@ fn hpet_counter() -> u64 {
     hpet_read(0xF0)
 }
 
+/// HPET ticks from `start` to `now`, two reads of the main counter, which
+/// is 64 bits wide if `wide` and 32 bits wide otherwise. A 32-bit counter
+/// wraps every 2^32 ticks (about 43 s at 100 MHz, 5 min at 14.318 MHz), and
+/// a 64-bit read of it has an upper half that is zero or undefined, so only
+/// the low 32 bits of the difference count. Without the mask, a wrap during
+/// calibration reads as about 2^64 ticks: the wait ends at once and the TSC
+/// and local APIC timer rates come out wrong.
+pub(crate) fn hpet_ticks_between(start: u64, now: u64, wide: bool) -> u64 {
+    let ticks = now.wrapping_sub(start);
+    if wide { ticks } else { ticks & 0xFFFF_FFFF }
+}
+
 /// What [`init`] measured, for the boot log and the tests.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Summary {
@@ -97,6 +111,7 @@ pub(crate) fn init(hpet_phys: Option<u64>) -> Result<Summary, &'static str> {
         }
         HPET_HZ.store(1_000_000_000_000_000 / period_fs, Relaxed);
         hpet_64 = caps & (1 << 13) != 0;
+        HPET_64.store(hpet_64, Relaxed);
         // Main counter on, legacy replacement routing off.
         let config = hpet_read(0x10);
         hpet_write(0x10, (config & !2) | 1);
@@ -165,14 +180,15 @@ pub(crate) fn init(hpet_phys: Option<u64>) -> Result<Summary, &'static str> {
 fn wait_reference(ms: u64) -> u64 {
     let hpet_hz = HPET_HZ.load(Relaxed);
     if hpet_hz != 0 {
+        let wide = HPET_64.load(Relaxed);
         let ticks = hpet_hz * ms / 1000;
         let start = hpet_counter();
-        let mut now = start;
-        while now.wrapping_sub(start) < ticks {
+        let mut elapsed = 0;
+        while elapsed < ticks {
             core::hint::spin_loop();
-            now = hpet_counter();
+            elapsed = hpet_ticks_between(start, hpet_counter(), wide);
         }
-        return (u128::from(now.wrapping_sub(start)) * 1_000_000_000 / u128::from(hpet_hz)) as u64;
+        return (u128::from(elapsed) * 1_000_000_000 / u128::from(hpet_hz)) as u64;
     }
     pit_wait_ms(ms)
 }
