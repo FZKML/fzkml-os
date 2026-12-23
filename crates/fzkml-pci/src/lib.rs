@@ -6,8 +6,8 @@
 //! every walk is bounded, every offset is checked, and a value that makes no
 //! sense is an [`Error`] for that device, not a guess.
 //!
-//! Not here: finding the window (`fzkml-acpi`), choosing a driver, and
-//! programming MSI, which needs the kernel's `Irq` objects (KOS-402).
+//! Not here: finding the window (`fzkml-acpi`), choosing a driver, and the
+//! kernel's `Irq` objects, whose messages [`Msix::entry`] encodes (KOS-402).
 #![no_std]
 
 pub mod fuzz;
@@ -26,7 +26,18 @@ const COMMAND_BUS_MASTER: u32 = 1 << 2;
 const COMMAND_INTX_DISABLE: u32 = 1 << 10;
 const STATUS_CAPABILITIES: u32 = 1 << (16 + 4);
 const CAPABILITY_MSI: u8 = 0x05;
+const CAPABILITY_EXPRESS: u8 = 0x10;
 const CAPABILITY_MSIX: u8 = 0x11;
+
+// The PCI Express capability: device capabilities, then control and status.
+const EXPRESS_CAPABILITIES: u16 = 4;
+const EXPRESS_CONTROL: u16 = 8;
+const FUNCTION_RESET_SUPPORTED: u32 = 1 << 28;
+const FUNCTION_RESET: u32 = 1 << 15;
+const TRANSACTIONS_PENDING: u32 = 1 << (16 + 5);
+
+const MSIX_FUNCTION_MASK: u32 = 1 << (16 + 14);
+const MSIX_ENABLE: u32 = 1 << (16 + 15);
 
 /// Where a function is. `device` is below 32 and `function` below 8.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -87,6 +98,53 @@ impl Window {
     }
 }
 
+/// The two 32-bit ports of the older way into configuration space, `0xCF8`
+/// and `0xCFC`. Nothing else may use them at the same time.
+pub trait Ports {
+    /// Write the address port, `0xCF8`.
+    fn select(&mut self, value: u32);
+    /// Read the data port, `0xCFC`.
+    fn read(&mut self) -> u32;
+    /// Write the data port, `0xCFC`.
+    fn write(&mut self, value: u32);
+}
+
+/// Configuration space through the ports, for a machine without an MCFG
+/// table. It reaches the first 256 bytes of each function, which hold
+/// everything this crate uses; anything past them reads as all ones, and a
+/// write there does nothing.
+#[derive(Debug)]
+pub struct PortConfig<P>(pub P);
+
+/// What to write to `0xCF8` to reach a register; `None` if the ports cannot.
+#[must_use]
+pub fn port_address(at: Address, register: u16) -> Option<u32> {
+    let ok = at.device < 32 && at.function < 8 && register.is_multiple_of(4) && register < 256;
+    ok.then(|| {
+        1 << 31
+            | u32::from(at.bus) << 16
+            | u32::from(at.device) << 11
+            | u32::from(at.function) << 8
+            | u32::from(register)
+    })
+}
+
+impl<P: Ports> ConfigSpace for PortConfig<P> {
+    fn read32(&mut self, at: Address, offset: u16) -> u32 {
+        port_address(at, offset).map_or(u32::MAX, |a| {
+            self.0.select(a);
+            self.0.read()
+        })
+    }
+
+    fn write32(&mut self, at: Address, offset: u16, value: u32) {
+        if let Some(a) = port_address(at, offset) {
+            self.0.select(a);
+            self.0.write(value);
+        }
+    }
+}
+
 /// Why a function's configuration space was refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -104,8 +162,15 @@ pub enum Error {
     BarType(u8),
     /// A size that is not a power of two, or an address not aligned to it.
     BarSize(u8),
-    /// Address decoding or bus mastering could not be switched off.
+    /// Address decoding, bus mastering or MSI-X could not be switched.
     Command,
+    /// The function does not answer: it was removed, or never there.
+    Gone,
+    /// The function cannot be reset by itself.
+    NoReset,
+    /// The function still has transactions pending, or did not come back
+    /// from its reset, in the time allowed.
+    Busy,
 }
 
 impl core::fmt::Display for Error {
@@ -117,7 +182,10 @@ impl core::fmt::Display for Error {
             Error::MsixTable => write!(f, "the MSI-X table does not fit in a memory BAR"),
             Error::BarType(i) => write!(f, "BAR {i} has a reserved type"),
             Error::BarSize(i) => write!(f, "BAR {i} has a size or address that is not valid"),
-            Error::Command => write!(f, "the command register does not change"),
+            Error::Command => write!(f, "a control register does not change"),
+            Error::Gone => write!(f, "the function does not answer"),
+            Error::NoReset => write!(f, "the function cannot be reset by itself"),
+            Error::Busy => write!(f, "the function did not become idle in time"),
         }
     }
 }
@@ -281,6 +349,21 @@ impl Bar {
     }
 }
 
+/// Whether a function answers at all.
+fn present(space: &mut dyn ConfigSpace, at: Address) -> bool {
+    space.read32(at, 0x00) & 0xFFFF != 0xFFFF
+}
+
+/// The verdict on a change just made: a function that is gone answers with
+/// all ones, which can look right or wrong.
+fn verdict(space: &mut dyn ConfigSpace, at: Address, right: bool) -> Result<(), Error> {
+    match (present(space, at), right) {
+        (false, _) => Err(Error::Gone),
+        (true, false) => Err(Error::Command),
+        (true, true) => Ok(()),
+    }
+}
+
 /// Change bits of the command register, and say whether they changed.
 fn command(space: &mut dyn ConfigSpace, at: Address, clear: u32, set: u32) -> bool {
     // The status register is the upper half of this word, and writing a one
@@ -303,10 +386,8 @@ pub fn quiesce(space: &mut dyn ConfigSpace, f: &Function) -> Result<(), Error> {
     };
     // Interrupt Disable is optional in old devices, so only clearing counts.
     command(space, f.at, clear, COMMAND_INTX_DISABLE);
-    if bus_master(space, f.at) && clear != 0 {
-        return Err(Error::Command);
-    }
-    Ok(())
+    let off = !bus_master(space, f.at);
+    verdict(space, f.at, off || clear == 0)
 }
 
 /// Whether a function may read and write memory by itself now.
@@ -316,11 +397,8 @@ pub fn bus_master(space: &mut dyn ConfigSpace, at: Address) -> bool {
 
 /// Let a function reach memory, just before its driver starts.
 pub fn allow_bus_master(space: &mut dyn ConfigSpace, at: Address) -> Result<(), Error> {
-    if command(space, at, 0, COMMAND_BUS_MASTER) {
-        Ok(())
-    } else {
-        Err(Error::Command)
-    }
+    let on = command(space, at, 0, COMMAND_BUS_MASTER);
+    verdict(space, at, on)
 }
 
 /// Read a function's base address registers and measure each range.
@@ -354,6 +432,11 @@ pub fn bars(space: &mut dyn ConfigSpace, f: &Function) -> Result<[Option<Bar>; M
         }
     }
     space.write32(f.at, COMMAND, before);
+    // One that vanished meanwhile answered with all ones, which can look
+    // like ranges.
+    if !present(space, f.at) {
+        return Err(Error::Gone);
+    }
     result.map(|()| found)
 }
 
@@ -385,6 +468,9 @@ fn bar(
     }
     let wrong = Err(Error::BarSize(index));
     let (kind, address, size) = if low & 1 != 0 {
+        if mask & 0xFFFC == 0 {
+            return wrong;
+        }
         // The upper half of an I/O register may be fixed at zero.
         let size = (!(mask & !0x3 | 0xFFFF_0000)).wrapping_add(1);
         (Space::Io, u64::from(low & !0x3), u64::from(size))
@@ -402,6 +488,9 @@ fn bar(
             let high = probe_high(space, f.at, register + 4);
             address |= u64::from(high.0) << 32;
             mask64 |= u64::from(high.1) << 32;
+        } else if mask64 == 0 {
+            // No address bit can be written: it answers nowhere.
+            return wrong;
         } else {
             mask64 |= 0xFFFF_FFFF_0000_0000;
         }
@@ -483,6 +572,123 @@ impl Msix {
         )?;
         Ok((place(self.table_bar, self.table_offset, bytes)?, bytes))
     }
+
+    /// The four words of an unmasked table entry that sends this message, in
+    /// the form ADR 0009 gives `base` of an MSI `Irq`: the address in the low
+    /// 32 bits, the data in the high ones. Write the last word last. Anyone
+    /// who can write the table can make the device write anywhere.
+    #[must_use]
+    pub fn entry(message: u64) -> [u32; 4] {
+        [message as u32, 0, (message >> 32) as u32, 0]
+    }
+
+    /// Switch the function to MSI-X, or back. Entries keep their own masks.
+    /// Its messages are writes to memory, so they also need bus mastering.
+    pub fn enable(&self, space: &mut dyn ConfigSpace, at: Address, on: bool) -> Result<(), Error> {
+        let register = u16::from(self.offset);
+        let old = space.read32(at, register) & !(MSIX_ENABLE | MSIX_FUNCTION_MASK);
+        let want = if on { MSIX_ENABLE } else { 0 };
+        space.write32(at, register, old | want);
+        let new = space.read32(at, register);
+        verdict(space, at, new & (MSIX_ENABLE | MSIX_FUNCTION_MASK) == want)
+    }
+}
+
+/// How long [`reset`] waits for transactions to finish, in milliseconds.
+pub const IDLE_MS: u32 = 100;
+/// How long a function has after a reset before it must answer (PCI Express
+/// 6.6.2), in milliseconds.
+pub const RESET_MS: u32 = 100;
+/// How long [`reset`] waits after that, in milliseconds.
+pub const RETURN_MS: u32 = 1000;
+
+/// Stop one function and reset it, whatever its driver left it doing: step 2
+/// of ADR 0009's "Crash and restart".
+///
+/// Bus mastering goes off, pending transactions get [`IDLE_MS`] to finish,
+/// and the function is reset by itself (function-level reset). Its base
+/// address registers are put back, since a reset clears them. It comes back
+/// with bus mastering, MSI-X and legacy interrupts off, and decoding as it
+/// was. `sleep` waits for that many milliseconds.
+///
+/// **Only after `Ok` is the function's DMA memory free of it.** After any
+/// error it must be treated as still writing there: ADR 0009, step 3.
+pub fn reset(
+    space: &mut dyn ConfigSpace,
+    f: &Function,
+    sleep: &mut dyn FnMut(u32),
+) -> Result<(), Error> {
+    quiesce(space, f)?;
+    let mut express = None;
+    let walked = capabilities(space, f, &mut |_, id, offset| {
+        if id == CAPABILITY_EXPRESS && express.is_none() {
+            if u16::from(offset) + EXPRESS_CONTROL + 4 > 256 {
+                return Err(Error::CapabilityLength(offset));
+            }
+            express = Some(u16::from(offset));
+        }
+        Ok(())
+    });
+    if !present(space, f.at) {
+        return Err(Error::Gone);
+    }
+    walked?;
+    // A bridge's reset would reach every device behind it.
+    let express = express
+        .filter(|_| f.bridge.is_none())
+        .ok_or(Error::NoReset)?;
+    if space.read32(f.at, express + EXPRESS_CAPABILITIES) & FUNCTION_RESET_SUPPORTED == 0 {
+        return Err(Error::NoReset);
+    }
+
+    let mut waited = 0;
+    while space.read32(f.at, express + EXPRESS_CONTROL) & TRANSACTIONS_PENDING != 0 {
+        if waited == IDLE_MS {
+            return Err(if present(space, f.at) {
+                Error::Busy
+            } else {
+                Error::Gone
+            });
+        }
+        sleep(1);
+        waited += 1;
+    }
+
+    let command = space.read32(f.at, COMMAND) & 0xFFFF;
+    let mut addresses = [0; MAX_BARS];
+    let registers = || (0..f.bar_registers).map(|i| 0x10 + u16::from(i) * 4);
+    for (a, register) in addresses.iter_mut().zip(registers()) {
+        *a = space.read32(f.at, register);
+    }
+    if !present(space, f.at) {
+        return Err(Error::Gone);
+    }
+    // The status half clears where a one is written, so it is zero here.
+    let control = space.read32(f.at, express + EXPRESS_CONTROL) & 0xFFFF;
+    space.write32(f.at, express + EXPRESS_CONTROL, control | FUNCTION_RESET);
+    sleep(RESET_MS);
+    let mut waited = 0;
+    while !present(space, f.at) {
+        if waited == RETURN_MS {
+            return Err(Error::Busy);
+        }
+        sleep(10);
+        waited += 10;
+    }
+    // A reset clears this register, Interrupt Disable included, which
+    // `quiesce` set. One that kept it was not reset.
+    let kept = space.read32(f.at, COMMAND) & command;
+    verdict(space, f.at, kept == 0)?;
+    for (a, register) in addresses.iter().zip(registers()) {
+        space.write32(f.at, register, *a);
+    }
+    space.write32(f.at, COMMAND, command);
+    let same = addresses
+        .iter()
+        .zip(registers())
+        .all(|(a, register)| space.read32(f.at, register) == *a);
+    let off = !bus_master(space, f.at);
+    verdict(space, f.at, same && off)
 }
 
 /// How a function can interrupt. ADR 0009 uses MSI-X or MSI, and polls a

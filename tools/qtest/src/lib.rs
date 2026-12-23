@@ -15,7 +15,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-use fzkml_pci::{Address, Bar, ConfigSpace, Function, Space, Window, bars, enumerate};
+use fzkml_pci::{Address, Bar, ConfigSpace, Function, Ports, Space, Window, bars, enumerate};
 use serde_json::{Value, json};
 
 /// Where [`Machine::start`] puts the configuration-space window.
@@ -335,6 +335,22 @@ impl ConfigSpace for Machine {
     fn write32(&mut self, at: Address, offset: u16, value: u32) {
         let register = WHOLE.offset(at, offset).expect("a register in the window");
         self.store(ECAM + register, 4, value.into());
+    }
+}
+
+/// The same, through the two older ports.
+impl Ports for &mut Machine {
+    fn select(&mut self, value: u32) {
+        self.command(&format!("outl 0xcf8 {value:#x}"));
+    }
+
+    fn read(&mut self) -> u32 {
+        let reply = self.command("inl 0xcfc");
+        u32::from_str_radix(reply.trim_start_matches("0x"), 16).expect("qtest answers in hex")
+    }
+
+    fn write(&mut self, value: u32) {
+        self.command(&format!("outl 0xcfc {value:#x}"));
     }
 }
 
