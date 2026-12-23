@@ -177,5 +177,7 @@ against 1.0.145.
 - **The crates.io index and rustup distribution servers.** These are trusted
   to serve what `Cargo.lock` checksums and the rustup channel manifest name.
 - **Ubuntu packages beyond the three pinned ones,** and the GitHub-hosted
-  runner image. Builds are not reproducible across runner images yet
-  (KOS-704).
+  runner image. `os-repro` builds the kernel, loaders and disk image on two
+  runner images and compares every byte
+  ([REPRODUCIBLE-BUILDS.md](REPRODUCIBLE-BUILDS.md), KOS-704); host tools are
+  not compared.
