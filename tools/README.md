@@ -31,8 +31,7 @@ Host-side tools.
   `ci-summary` judges all of them, `os-kernel` included; `os-deps` and
   `os-unsafe` run on every change. `bootinfo_diff.py` compares
   the BootInfo of the two boot paths and fails on a difference ADR 0003 does
-  not expect (KOS-110). `damage_image.py` writes the damaged disk images
-  `os-qemu.sh` expects the loaders to refuse (KOS-104, KOS-106).
+  not expect (KOS-110).
 - `fixtures/`: `boot_info_vectors.py` writes and checks the BootInfo v1
   golden fixtures in `crates/fzkml-boot-info/tests/vectors/` (KOS-101), by
   hand from ADR 0003's offsets. `elf_corpus.py` does the same for the
@@ -42,6 +41,8 @@ Host-side tools.
   `compare_baseline.py` compares a fresh hosted baseline with the stored one
   by meaning (timing ignored; result, counts, tests, commit and toolchain
   must match).
+- `ci/damage_image.py`: writes the damaged disk images `os-qemu.sh` expects
+  the loaders to refuse (KOS-104, KOS-106).
 - `ci/fuzz-seeded.sh`, `ci/fuzz-corpus.sh` and `ci/inventory-diff.sh`: the
   daily `os-security` run (KOS-710, `docs/FUZZING.md`).
 - `porting/`: `verifier-matrix.sh` regenerates the command outputs behind
