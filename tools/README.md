@@ -34,6 +34,8 @@ Host-side tools.
   golden fixtures in `crates/fzkml-boot-info/tests/vectors/` (KOS-101), by
   hand from ADR 0003's offsets. `elf_corpus.py` does the same for the
   `fzkml-elf` corpus in `crates/fzkml-elf/tests/corpus/` (KOS-102).
+  `pci_snapshot.py` records PCI configuration space and QEMU's own device
+  list for the `fzkml-pci` tests (KOS-403).
 - `fixtures/pilot-a1/`: import, verification and hosted baseline for the
   pilot-a1 fixtures (KOS-012); see `fixtures/pilot-a1/README.md`.
   `compare_baseline.py` compares a fresh hosted baseline with the stored one
