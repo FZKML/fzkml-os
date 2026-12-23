@@ -21,7 +21,8 @@ summary="${GITHUB_STEP_SUMMARY:-/dev/null}"
 targets="fzkml-boot-info validate
 fzkml-elf parse
 fzkml-acpi tables
-fzkml-syscall dispatch"
+fzkml-syscall dispatch
+fzkml-cpio cpio"
 
 count() { find "$1" -type f | wc -l; }
 
