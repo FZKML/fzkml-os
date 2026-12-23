@@ -72,6 +72,12 @@ pub(crate) static TESTS: &[Test] = &[
         run: cmdline_selects_ktest,
     },
     Test {
+        name: "boot-info.dump",
+        expect: Expect::Pass,
+        suite: true,
+        run: boot_info_dump,
+    },
+    Test {
         name: "arch.pit-wait",
         expect: Expect::Pass,
         suite: true,
@@ -386,6 +392,13 @@ fn cmdline_selects_ktest(info: &BootInfo<'_>) -> Result<(), &'static str> {
             .any(|w| w == "fzkml.test=ktest" || w.starts_with("fzkml.ktest=")),
         "command line does not select ktest",
     )
+}
+
+/// Print BootInfo in the canonical text form (KOS-110). `os-kernel` compares
+/// the dumps of the two boot paths with `tools/ci/bootinfo_diff.py`. Serial
+/// only: the dump is for that tool, not for the screen.
+fn boot_info_dump(info: &BootInfo<'_>) -> Result<(), &'static str> {
+    fzkml_boot_info::dump(info, &mut serial::Serial).map_err(|_| "writing the dump failed")
 }
 
 /// The PIT busy-wait returns.
