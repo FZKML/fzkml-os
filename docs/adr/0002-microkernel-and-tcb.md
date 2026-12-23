@@ -1,11 +1,11 @@
 # ADR 0002: Microkernel architecture and trusted computing base
 
-Status: proposed (KOS-005, [#6](https://github.com/FZKML/fzkml-os/issues/6)).
-Decision owner: maintainer. Approval: pending.
+Status: accepted (KOS-005, [#6](https://github.com/FZKML/fzkml-os/issues/6)).
+Decision owner: maintainer. Approval: given by the maintainer merging the pull
+request that set this line.
 
 Scope and claims: [ADR 0001](0001-scope-and-independence.md) (KOS-002,
-[#3](https://github.com/FZKML/fzkml-os/issues/3)), proposed in
-[#116](https://github.com/FZKML/fzkml-os/pull/116). Every claim this ADR
+[#3](https://github.com/FZKML/fzkml-os/issues/3)). Every claim this ADR
 allows (isolation, TCB) is read against ADR 0001 D4. If ADR 0001 changes the
 scope (for example, by rejecting the separate repository), this ADR is
 revisited.

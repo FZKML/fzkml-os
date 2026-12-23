@@ -34,10 +34,11 @@ repository owns, what it consumes from
 - **Required checks.** CI must pass. A failing check is fixed, not skipped. A test is never
   disabled to get green.
 - **Unsafe code.** Unsafe code follows the unsafe policy (KOS-008,
-  `docs/UNSAFE-POLICY.md`): the `unsafe-review` label and a second reviewer.
+  `docs/UNSAFE-POLICY.md`): the `unsafe-review` label and a maintainer's
+  signed sign-off. Reviews count too only when `[review] count_reviews` is
+  true, which it is not while agents act with the maintainer's account.
 - **Dependencies.** New dependencies follow the dependency policy and ledger
-  (KOS-009, `docs/DEPENDENCY-POLICY.md` and `compliance/`). Both policies
-  arrive with FZKML/fzkml-os#113.
+  (KOS-009, `docs/DEPENDENCY-POLICY.md` and `compliance/`).
 - **Hardware claims.** Hardware results need retained evidence (ADR 0005). A QEMU result is
   never reported as a hardware result.
 
