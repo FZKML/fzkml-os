@@ -102,6 +102,12 @@ pub extern "sysv64" fn _start(boot_info: *const u8) -> ! {
         h.physmap_virt_base.get() + h.stack_phys.get() + h.stack_size.get(),
     );
     report(&info);
+    // ADR 0003 has the loader turn these on. W^X means nothing without them.
+    let on = cpu::features();
+    if !(on.nx && on.wp) {
+        kprintln!("FZKML-KERNEL-ERROR cpu: no-execute or write-protect is off");
+        arch::exit_qemu(EXIT_FAIL)
+    }
     if let Some((what, start, len)) = reservation_overlapping_usable(&info) {
         kprintln!(
             "FZKML-KERNEL-ERROR reservation-overlap: {what} {start:#x}+{len:#x} overlaps usable memory"
