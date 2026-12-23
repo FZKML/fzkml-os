@@ -87,8 +87,8 @@ run, so the serial logs' own digests are not expected to match.
 
 | Path | Result |
 |---|---|
-| UEFI cold boot on the reference board (KOS-111, [#28](https://github.com/FZKML/fzkml-os/issues/28)) | **None.** No reference board has been bought or measured (KOS-003, [#4](https://github.com/FZKML/fzkml-os/issues/4)) |
-| Legacy BIOS boot (KOS-112, [#29](https://github.com/FZKML/fzkml-os/issues/29)) | **None.** Same reason |
+| UEFI cold boot on the reference board (KOS-111, [#28](https://github.com/FZKML/fzkml-os/issues/28)) | **None.** The board (Supermicro X11SCL-IF) arrived on 2026-12-23; nothing has been measured or booted on it yet (KOS-003, [#4](https://github.com/FZKML/fzkml-os/issues/4)) |
+| Legacy BIOS boot (KOS-112, [#29](https://github.com/FZKML/fzkml-os/issues/29)) | **None.** Same reason; whether the board can boot this way is not confirmed either |
 
 ## BootInfo v1
 
