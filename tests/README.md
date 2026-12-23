@@ -65,7 +65,7 @@ In the kernel, after the switch to its own tables:
 
 | Test | Checks |
 |---|---|
-| `vm.map-unmap-round-trip` | A 4 KiB heap-slot mapping reads back through its physmap alias, unmaps, and leaves the frame allocator's counts unchanged |
+| `vm.map-unmap-round-trip` | A 4 KiB heap-slot mapping reads back through its physmap alias, unmaps, gives back the page tables it needed, and leaves the frame allocator's counts unchanged |
 | `vm.wx-walk` | A walk of every leaf finds none writable and executable, and none executable outside the kernel's text |
 | `vm.guard-page-faults` | Touching the guard page under a kernel stack raises #PF (own boot) |
 | `vm.write-text-faults` | Writing the kernel's text raises #PF (own boot) |
