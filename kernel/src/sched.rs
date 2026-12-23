@@ -367,6 +367,17 @@ pub(crate) fn park(deadline_ns: Option<u64>) -> Unparked {
     }
 }
 
+/// [`park`], but let `to` run first, for the rest of this thread's turn, if
+/// it is as important.
+pub(crate) fn park_for(to: Option<ThreadId>, deadline_ns: Option<u64>) -> Unparked {
+    without_interrupts(|| {
+        if let Some(to) = to {
+            SCHED.lock().hand_over(CPU, to);
+        }
+        park(deadline_ns)
+    })
+}
+
 /// Block the running thread; returns whether the deadline ended it.
 fn block(wait: Wait, deadline: u64) -> bool {
     exceptions::assert_not_in_handler("blocking");
@@ -412,6 +423,11 @@ pub(crate) fn counters(id: ThreadId) -> Result<Counters, Error> {
     SCHED.lock().counters(id)
 }
 
+/// The running thread's user side, to keep.
+pub(crate) fn current_user() -> Option<Arc<Thread>> {
+    CONTEXTS[current().index()].user.lock().clone()
+}
+
 /// Call `f` with the running thread's user side, if it has one. `f` runs with
 /// a leaf lock held: it may take no lock but a process's and a thread's.
 pub(crate) fn with_thread<R>(f: impl FnOnce(&Thread) -> R) -> Option<R> {
@@ -441,7 +457,7 @@ pub(crate) fn tick() {
 
 /// Switch now if a thread of higher priority became ready, where that is
 /// allowed; otherwise the next interrupt that finds it allowed does it.
-fn resched() {
+pub(crate) fn resched() {
     if interrupts_enabled() && !exceptions::in_handler() {
         without_interrupts(preempt);
     }

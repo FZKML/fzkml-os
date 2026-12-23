@@ -177,6 +177,30 @@ In the kernel:
 `tools/ci/os-kernel.sh` collects the `fzkml-caps:` lines into
 `capabilities.txt`: the evidence artifact.
 
+## IPC (KOS-306)
+
+`crates/fzkml-ipc` decides who meets whom and what each call returns. Its host
+tests cover queues, replies, timeouts, transfer of capabilities, revocation,
+death on either side and reports, and `random_traffic_loses_nothing` checks
+random traffic between eight threads that also time out and die: every message
+its sender was told is sent arrived once, unchanged. `FZKML_PROPTEST_CASES` sets
+how many runs.
+
+In the kernel:
+
+| Test | Checks |
+|---|---|
+| `ipc.calls-from-ring3` | 26 calls: timeouts, rights, notifications |
+| `ipc.reports` | A supervisor receives the FAULT and EXIT reports of a child on its fault endpoint |
+| `ipc.wakeups` | Killing the server, revoking the capability, destroying the endpoint and suspending the client each end the client's call with the right error |
+| `ipc.capability-transfer` | A full message with a copied and a moved capability arrives in another process, and nothing else in its buffer changes |
+| `ipc.round-trips` | Two processes make 10,000 calls without loss |
+| `ipc.million-messages` | The same with a million, by an optimised kernel, outside the suite |
+
+`tools/ci/os-kernel.sh` collects the `fzkml-ipc:` lines, latencies included, into
+`ipc-latency.txt`: the evidence artifact. The latencies are QEMU's, with software
+emulation, and say nothing about a real machine.
+
 ## Symbolising a kernel backtrace (KOS-210)
 
 A panic or fatal exception prints `fzkml-diag: build-id ...` and

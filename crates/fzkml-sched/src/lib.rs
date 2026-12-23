@@ -400,6 +400,27 @@ impl<const THREADS: usize, const CPUS: usize> Scheduler<THREADS, CPUS> {
         true
     }
 
+    /// Let `to` run next, for the rest of the running thread's turn, if it is
+    /// ready and has the same priority. For a thread that is about to block
+    /// until `to` has done something for it. The two together get one turn, so
+    /// however often they do this, others of their priority get theirs.
+    pub fn hand_over(&mut self, cpu: usize, to: ThreadId) {
+        let Some(me) = self.slots.get(usize::from(self.cpus[cpu].current)) else {
+            return;
+        };
+        let (priority, slice) = (me.priority, me.slice);
+        let t = &self.slots[to.index()];
+        if self.state(to) == Ok(State::Ready)
+            && usize::from(t.cpu) == cpu
+            && t.priority == priority
+            && slice > 0
+        {
+            self.unqueue_ready(to.index);
+            self.slots[to.index()].slice = slice;
+            self.queue_ready(to.index, true);
+        }
+    }
+
     /// Whether the running thread's last [`block`](Self::block) ended by its
     /// deadline.
     pub fn timed_out(&self, cpu: usize) -> bool {

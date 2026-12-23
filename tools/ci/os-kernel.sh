@@ -23,7 +23,8 @@
 #    threads' progress into OUT_DIR/sched-progress.txt (KOS-209), and the user
 #    programs' fault reports into OUT_DIR/user-faults.txt (KOS-303) and what
 #    their system calls returned into OUT_DIR/syscalls.txt (KOS-304),
-#    and their capability calls into OUT_DIR/capabilities.txt (KOS-305).
+#    and their capability calls into OUT_DIR/capabilities.txt (KOS-305),
+#    and IPC results and latencies into OUT_DIR/ipc-latency.txt (KOS-306).
 #
 # Evidence records and serial logs go to OUT_DIR. The script fails if any
 # case differs from its expectation or a record fails validation.
@@ -55,6 +56,7 @@ cargo "+$nightly" miri test --locked -p fzkml-allocator --test heap -- --skip ra
 cargo "+$nightly" miri test --locked -p fzkml-sched --test policy -- --skip random_operations
 cargo "+$nightly" miri test --locked -p fzkml-syscall --test dispatch -- --skip fuzz_corpus
 cargo "+$nightly" miri test --locked -p fzkml-cap --test model -- --skip exhaustively
+cargo "+$nightly" miri test --locked -p fzkml-ipc --test model
 cargo "+$nightly" miri test --locked -p fzkml-paging --test model -- --skip random_operations
 MIRIFLAGS="-Zmiri-disable-isolation" cargo "+$nightly" miri test --locked -p fzkml-acpi --lib --test tables -- --skip fuzz_target
 
@@ -148,6 +150,38 @@ for c in "${cases[@]}"; do
   fi
   records+=("$out/$name/record.json")
 done
+
+step "a million IPC round trips (KOS-306)"
+# With an optimised kernel: latencies of the other would say little, and the
+# run would take ten times as long. The loaders are the ones built above.
+cargo build --release -p fzkml-kernel --target x86_64-unknown-none --features qemu-test --locked
+fast="$work/kernel-release.elf"
+cp target/x86_64-unknown-none/release/fzkml-kernel "$fast"
+printf 'fzkml.ktest=ipc.million-messages\n' > "$work/ipc-cmdline.txt"
+target/debug/fzkml-mkimage --loader-efi "$loader" --kernel "$fast" \
+  --initrd "$work/initrd.img" --cmdline "$work/ipc-cmdline.txt" \
+  --bios-stage1 target/x86_64-unknown-none/debug/fzkml-bios-stage1 \
+  --bios-stage2 "$stage2" \
+  --out "$work/ipc.img" --manifest "$out/inputs/ipc-manifest.json"
+ipc="$out/ipc-latency.txt"
+: > "$ipc"
+for fw in ovmf seabios; do
+  name="$fw-ktest-ipc-million"
+  l="$loader"
+  [[ "$fw" == seabios ]] && l="$stage2"
+  "$harness" run --name "$name" --expect pass --out "$out/$name" \
+    --timeout-secs 600 --payload kernel --firmware "$fw" --disk "$work/ipc.img" \
+    --artifact "kernel=$fast" --artifact "loader=$l" || failed=1
+  log="$out/$name/serial.log"
+  if ! grep -q '^fzkml-ipc: 1000000 calls answered, 1000000 served' "$log"; then
+    echo "$name: the million messages did not all arrive" >&2
+    failed=1
+  fi
+  # What unblocks a client is in the suite's log.
+  grep -h '^fzkml-ipc: ' "$out/$fw-ktest-suite/serial.log" "$log" | sed "s/^/$fw: /" >> "$ipc" || true
+  records+=("$out/$name/record.json")
+done
+cat "$ipc"
 
 step "validate records"
 "$harness" validate "${records[@]}" || failed=1

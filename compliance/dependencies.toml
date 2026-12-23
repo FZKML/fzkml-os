@@ -33,6 +33,11 @@ role = "guest"
 target = "x86_64-unknown-none"
 
 [[workspace]]
+name = "fzkml-ipc"
+role = "guest"
+target = "x86_64-unknown-none"
+
+[[workspace]]
 name = "fzkml-syscall"
 role = "guest"
 target = "x86_64-unknown-none"

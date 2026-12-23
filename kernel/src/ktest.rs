@@ -434,6 +434,42 @@ pub(crate) static TESTS: &[Test] = &[
         run: caps_teardown,
     },
     Test {
+        name: "ipc.calls-from-ring3",
+        expect: Expect::Pass,
+        suite: true,
+        run: ipc_calls_from_ring3,
+    },
+    Test {
+        name: "ipc.reports",
+        expect: Expect::Pass,
+        suite: true,
+        run: ipc_reports,
+    },
+    Test {
+        name: "ipc.wakeups",
+        expect: Expect::Pass,
+        suite: true,
+        run: ipc_wakeups,
+    },
+    Test {
+        name: "ipc.capability-transfer",
+        expect: Expect::Pass,
+        suite: true,
+        run: ipc_capability_transfer,
+    },
+    Test {
+        name: "ipc.round-trips",
+        expect: Expect::Pass,
+        suite: true,
+        run: ipc_round_trips,
+    },
+    Test {
+        name: "ipc.million-messages",
+        expect: Expect::Pass,
+        suite: false,
+        run: ipc_million_messages,
+    },
+    Test {
         name: "selftest.should-panic",
         expect: Expect::Panic,
         suite: false,
@@ -2078,6 +2114,70 @@ mod user_programs {
         "    jmp 2b",
         "3:  mov [r15 + 8], rax",
         "    ud2",
+        ".org fzkml_user_start + 27 * 128", // 27: reply to every call with its word plus one
+        "    mov rbx, rdi",
+        "    lea r15, [rdi + 0x1000]", // the IPC buffer
+        "    mov edi, 1",
+        "    mov rsi, -1",
+        "    mov eax, 42",
+        "2:  syscall",
+        "    test rax, rax",
+        "    jne 3f",
+        "    inc qword ptr [rbx]",
+        "    inc qword ptr [r15 + 0x100]",
+        "    mov eax, 44",
+        "    jmp 2b",
+        "3:  mov [rbx + 8], rax",
+        "    ud2",
+        ".org fzkml_user_start + 28 * 128", // 28, 29: make [rdi + 24] calls and time them
+        "    mov rbx, rdi",
+        "    lea r15, [rdi + 0x1000]",
+        "    mov edi, 1",
+        "    mov rsi, -1",
+        "    xor r12d, r12d",
+        "    mov qword ptr [r15 + 8], 1", // one word, no capabilities
+        "2:  mov [r15 + 0x100], r12",
+        "    rdtsc",
+        "    shl rdx, 32",
+        "    lea r13, [rax + rdx]",
+        "    xor edx, edx",
+        "    mov eax, 41",
+        "    syscall",
+        "    mov r14, rax",
+        "    test rax, rax",
+        "    jne 3f",
+        "    rdtsc",
+        "    shl rdx, 32",
+        "    add rax, rdx",
+        "    sub rax, r13",
+        "    xor edx, edx",
+        "    inc r12",
+        "    cmp [r15 + 0x100], r12", // the server's answer
+        "    jne 3f",
+        "    bsr rcx, rax", // four buckets for each power of two
+        "    jz 4f",
+        "    lea r9, [rcx * 4]",
+        "    sub ecx, 2",
+        "    jb 5f",
+        "    shr rax, cl",
+        "    and eax, 3",
+        "    add r9, rax",
+        "5:  inc qword ptr [rbx + r9 * 8 + 0x800]",
+        "4:  xor r9d, r9d",
+        "    cmp r12, [rbx + 24]",
+        "    jne 2b",
+        "3:  mov [rbx], r12",
+        "    mov [rbx + 8], r14",
+        "    ud2",
+        ".org fzkml_user_start + 30 * 128", // 30: receive once and never reply
+        "    mov rbx, rdi",
+        "    mov edi, 1",
+        "    mov rsi, -1",
+        "    mov eax, 42",
+        "    syscall",
+        "    mov [rbx + 8], rax",
+        "    inc qword ptr [rbx]",
+        "2:  jmp 2b",
         "fzkml_user_end:",
         ".popsection",
     );
@@ -2112,6 +2212,14 @@ fn user_process(data: &[u8]) -> Result<(Arc<process::Process>, u64), &'static st
 }
 
 fn start_program(p: &Arc<process::Process>, n: u64) -> Result<fzkml_sched::ThreadId, &'static str> {
+    start_program_with(p, n, 0)
+}
+
+fn start_program_with(
+    p: &Arc<process::Process>,
+    n: u64,
+    ipc_buffer: u64,
+) -> Result<fzkml_sched::ThreadId, &'static str> {
     p.start(
         "user",
         100,
@@ -2120,6 +2228,7 @@ fn start_program(p: &Arc<process::Process>, n: u64) -> Result<fzkml_sched::Threa
             rsp: USER_STACK + PAGE_SIZE - 8,
             rdi: USER_DATA,
         },
+        ipc_buffer,
     )
     .map_err(|_| "user thread not started")
 }
@@ -2428,6 +2537,27 @@ fn user_calls_with(
     calls: &[CallRegs],
     prepare: &mut dyn FnMut(&Arc<process::Process>) -> Result<(), &'static str>,
 ) -> Result<Vec<CallRegs>, &'static str> {
+    user_calls_batches(info, calls, prepare, None)
+}
+
+/// [`user_calls_with`], by a thread with an IPC buffer. `head` gets the first
+/// words of that buffer after the last batch.
+fn user_calls_ipc(
+    info: &BootInfo<'_>,
+    calls: &[CallRegs],
+    prepare: &mut dyn FnMut(&Arc<process::Process>) -> Result<(), &'static str>,
+    head: Option<&mut Vec<u64>>,
+) -> Result<Vec<CallRegs>, &'static str> {
+    let mut unused = Vec::new();
+    user_calls_batches(info, calls, prepare, Some(head.unwrap_or(&mut unused)))
+}
+
+fn user_calls_batches(
+    info: &BootInfo<'_>,
+    calls: &[CallRegs],
+    prepare: &mut dyn FnMut(&Arc<process::Process>) -> Result<(), &'static str>,
+    mut head: Option<&mut Vec<u64>>,
+) -> Result<Vec<CallRegs>, &'static str> {
     let mut out = Vec::new();
     // 64 bytes a call, and one more for the end marker.
     for batch in calls.chunks(62) {
@@ -2438,12 +2568,24 @@ fn user_calls_with(
         page.extend([0xFF; 8]);
         let (p, data) = user_process(&page)?;
         prepare(&p)?;
-        let t = start_program(&p, 21)?;
+        let buffer = match &head {
+            Some(_) => {
+                let rw = fzkml_paging::Flags::READ_WRITE;
+                let at = p.space().map(USER_BUFFER, rw, &[]);
+                Some(at.map_err(|_| "no IPC buffer")?)
+            }
+            None => None,
+        };
+        let t = start_program_with(&p, 21, if buffer.is_some() { USER_BUFFER } else { 0 })?;
         let process::End::Fault(r) = p.wait() else {
             return Err("the program ended early");
         };
         sched::join(t).map_err(|_| "join refused")?;
         p.kill();
+        if let (Some(head), Some(buffer)) = (&mut head, buffer) {
+            head.clear();
+            head.extend((0..64).map(|w| read_frame(info, buffer, w)));
+        }
         check(r[1] == 6, "the program faulted before its end")?;
         for i in 0..batch.len() as u64 {
             let w = |j| read_frame(info, data, 8 * i + j);
@@ -2748,12 +2890,9 @@ fn caps_revoked_while_in_use(info: &BootInfo<'_>) -> Result<(), &'static str> {
     let result = scheduled(|| {
         let (p, data) = user_process(&[])?;
         let id = caps::adopt(&p, TEST_SLOT, TEST_PROCESS).map_err(|_| "not adopted")?;
-        caps::with(|c| {
-            let kind = ObjectType::Endpoint;
-            c.create_boot_object(kind, TEST_SLOT + 2, 0, caps::Payload::None)?;
-            c.grant(TEST_SLOT + 2, (id, 1), Right::Send.bit())
-        })
-        .map_err(|_| "no endpoint")?;
+        caps::create_kernel_queue(ObjectType::Endpoint, TEST_SLOT + 2)
+            .and_then(|_| caps::with(|c| c.grant(TEST_SLOT + 2, (id, 1), Right::Send.bit())))
+            .map_err(|_| "no endpoint")?;
         let t = start_program(&p, 26)?;
         sched::sleep_ns(50 * MS);
         check(
@@ -2761,7 +2900,7 @@ fn caps_revoked_while_in_use(info: &BootInfo<'_>) -> Result<(), &'static str> {
             "lost it early",
         )?;
         let (count, start) = (read_frame(info, data, 0), clock::now_ns());
-        caps::with(|c| c.revoke(KERNEL, TEST_SLOT + 2)).map_err(|_| "not revoked")?;
+        caps::revoke_kernel_slot(TEST_SLOT + 2).map_err(|_| "not revoked")?;
         let took = clock::now_ns() - start;
         // Nothing ran in between: the lock is held and there is one CPU.
         let at_return = read_frame(info, data, 0);
@@ -3053,6 +3192,428 @@ fn caps_thread_table_full(info: &BootInfo<'_>) -> Result<(), &'static str> {
         }
         check(others.len() > 200, "full too early")?;
         check_calls(&cases, &got?)
+    });
+    clear_test_slots();
+    result
+}
+
+// --- KOS-306: IPC -----------------------------------------------------------
+
+/// The IPC buffer of the threads the tests start, one page above the data.
+const USER_BUFFER: u64 = USER_DATA + PAGE_SIZE;
+
+/// A process with an IPC buffer, and what its frames are.
+struct Peer {
+    process: Arc<process::Process>,
+    id: fzkml_cap::ObjId,
+    data: u64,
+    buffer: u64,
+}
+
+/// A process with a table, charged to the kernel, with its original in `slot`,
+/// a copy of the endpoint in the kernel's slot `TEST_SLOT + 4` in its slot 1,
+/// and `word` in the fourth word of its data.
+fn ipc_peer(slot: u32, rights: u32, word: u64) -> Result<Peer, &'static str> {
+    let mut page = [0; 32];
+    page[24..].copy_from_slice(&word.to_le_bytes());
+    ipc_peer_with(slot, rights, &page, &[])
+}
+
+/// [`ipc_peer`], with these contents of its data page and IPC buffer.
+fn ipc_peer_with(
+    slot: u32,
+    rights: u32,
+    page: &[u8],
+    message: &[u8],
+) -> Result<Peer, &'static str> {
+    let (process, data) = user_process(page)?;
+    let buffer = process
+        .space()
+        .map(USER_BUFFER, fzkml_paging::Flags::READ_WRITE, message)
+        .map_err(|_| "no IPC buffer")?;
+    let id = caps::adopt(&process, slot, TEST_PROCESS).map_err(|_| "not adopted")?;
+    caps::with(|c| c.grant(TEST_SLOT + 4, (id, 1), rights)).map_err(|_| "not granted")?;
+    Ok(Peer {
+        process,
+        id,
+        data,
+        buffer,
+    })
+}
+
+impl Peer {
+    /// Start program `n` in a new thread with the IPC buffer.
+    fn run(&self, n: u64) -> Result<Arc<process::Thread>, &'static str> {
+        let t = process::Thread::new(&self.process, "user", 100).map_err(|_| "no thread")?;
+        let entry = process::UserEntry {
+            rip: USER_CODE + n * 128,
+            rsp: USER_STACK + PAGE_SIZE - 8,
+            rdi: USER_DATA,
+        };
+        t.configure(entry, USER_BUFFER)
+            .and_then(|()| t.start())
+            .map_err(|_| "not started")?;
+        Ok(t)
+    }
+}
+
+/// `n` calls with timeouts, transfers and notifications in one process, and
+/// the last message it received.
+fn ipc_calls_from_ring3(info: &BootInfo<'_>) -> Result<(), &'static str> {
+    use fzkml_abi::Error;
+    const MS5: u64 = 5 * MS;
+    let e = |e: Error| (e, [0; 4]);
+    let ok = e(Error::Ok);
+    let bit = |r: Right| u64::from(r.bit());
+    let cases: [(CallRegs, Returned); 26] = [
+        ([16, 1, 4, 3, 0, 0, 0], ok),
+        ([16, 1, 5, 4, 0, 0, 0], ok),
+        // Nobody is there: at once, and after a while.
+        ([40, 3, 0, 0, 0, 0, 0], e(Error::WouldBlock)),
+        ([41, 3, 0, 0, 0, 0, 0], e(Error::WouldBlock)),
+        ([42, 3, 0, 0, 0, 0, 0], e(Error::WouldBlock)),
+        ([44, 3, 0, 0, 0, 0, 0], e(Error::WouldBlock)),
+        ([40, 3, MS5, 0, 0, 0, 0], e(Error::Timeout)),
+        ([41, 3, MS5, 0, 0, 0, 0], e(Error::Timeout)),
+        ([42, 3, MS5, 0, 0, 0, 0], e(Error::Timeout)),
+        ([43, 0, 0, 0, 0, 0, 0], e(Error::NoReplyPending)),
+        // Rights and types.
+        ([1, 3, 0, 5, bit(Right::Receive), 0, 0], ok),
+        ([40, 5, 0, 0, 0, 0, 0], e(Error::InsufficientRights)),
+        ([42, 4, 0, 0, 0, 0, 0], e(Error::WrongType)),
+        ([48, 3, 0, 0, 0, 0, 0], e(Error::WrongType)),
+        ([40, 9, 0, 0, 0, 0, 0], e(Error::EmptySlot)),
+        // Notifications: joined, cleared, and waited for.
+        ([50, 4, 0, 0, 0, 0, 0], ok),
+        ([49, 4, 0, 0, 0, 0, 0], e(Error::WouldBlock)),
+        ([49, 4, MS5, 0, 0, 0, 0], e(Error::Timeout)),
+        ([2, 4, 0, 6, bit(Right::Send), 6, 0], ok),
+        ([48, 6, 0, 0, 0, 0, 0], ok),
+        ([48, 4, 0, 0, 0, 0, 0], ok),
+        ([50, 4, 0, 0, 0, 0, 0], (Error::Ok, [7, 0, 0, 0])),
+        ([48, 6, 0, 0, 0, 0, 0], ok),
+        ([49, 4, u64::MAX, 0, 0, 0, 0], (Error::Ok, [6, 0, 0, 0])),
+        ([49, 6, 0, 0, 0, 0, 0], e(Error::InsufficientRights)),
+        ([50, 4, 0, 0, 0, 0, 0], ok),
+    ];
+    let result = scheduled(|| {
+        let calls = cases.map(|c| c.0);
+        let got = user_calls_ipc(info, &calls, &mut |p| adopt_with_self(p).map(|_| ()), None)?;
+        check_calls(&cases, &got)?;
+        clear_test_slots();
+        // The same without an IPC buffer.
+        let got = user_calls_with(info, &[calls[0], calls[2], calls[4]], &mut |p| {
+            adopt_with_self(p).map(|_| ())
+        })?;
+        let want = [Error::Ok, Error::InvalidAddress, Error::InvalidAddress];
+        check(
+            got.iter().zip(want).all(|(g, e)| g[0] == e.code()),
+            "IPC without a buffer",
+        )
+    });
+    clear_test_slots();
+    result
+}
+
+/// The FAULT and EXIT reports of a child arrive on its fault endpoint.
+fn ipc_reports(info: &BootInfo<'_>) -> Result<(), &'static str> {
+    use fzkml_abi::{MSG_FLAG_KERNEL, ReportLabel};
+    // An endpoint, a badged copy, a child that reports to that, and a thread
+    // in the child, where nothing is mapped.
+    const RIP: u64 = 0x40_0000;
+    let setup: [CallRegs; 7] = [
+        [16, 1, 4, 3, 0, 0, 0],
+        [2, 3, 0, 4, 1 << 3 | 1 << 6, 77, 0],
+        [17, 1, 4, 7, 8, 1 << 17, 16],
+        [16, 7, 3, 9, 0, 0, 0],
+        [24, 9, RIP, USER_STACK, 0, 0, 0],
+        [25, 9, 0, 0, 0, 0, 0],
+        [42, 3, u64::MAX, 0, 0, 0, 0],
+    ];
+    let again = [42, 3, u64::MAX, 0, 0, 0, 0];
+    let fault: &[u64] = &[1, 14, 0x14, RIP, RIP, 0];
+    // What more the parent does, and the last report it gets.
+    let cases: [(&str, &[CallRegs], ReportLabel, &[u64]); 4] = [
+        ("fault", &[], ReportLabel::Fault, fault),
+        (
+            "killed",
+            &[[18, 7, 0, 0, 0, 0, 0], again],
+            ReportLabel::Exit,
+            &[2, 0],
+        ),
+        (
+            "destroyed",
+            &[[4, 7, 0, 0, 0, 0, 0], again],
+            ReportLabel::Exit,
+            &[3, 0],
+        ),
+        // The report of the kill is not replaced by the destruction.
+        (
+            "killed and destroyed",
+            &[[18, 7, 0, 0, 0, 0, 0], [4, 7, 0, 0, 0, 0, 0], again],
+            ReportLabel::Exit,
+            &[2, 0],
+        ),
+    ];
+    let result = scheduled(|| {
+        for (name, more, label, words) in cases {
+            let mut calls = setup.to_vec();
+            calls.extend_from_slice(more);
+            let mut head = Vec::new();
+            let got = user_calls_ipc(
+                info,
+                &calls,
+                &mut |p| adopt_with_self(p).map(|_| ()),
+                Some(&mut head),
+            )?;
+            if let Some(i) = got.iter().position(|g| g[0] != 0) {
+                kprintln!("ktest: {name}: call {i} gave {:x?}", got[i]);
+                return Err("a call failed");
+            }
+            clear_test_slots();
+            kprintln!(
+                "fzkml-ipc: {name}: label {} words {:x?}",
+                head[0],
+                &head[32..38]
+            );
+            check(head[0] == label as u64, "wrong label")?;
+            check(head[1] == words.len() as u64, "wrong counts")?;
+            check(head[8] == 77, "wrong badge")?;
+            check(head[9] == u64::from(MSG_FLAG_KERNEL), "wrong flags")?;
+            check(&head[32..32 + words.len()] == words, "wrong words")?;
+        }
+        Ok(())
+    });
+    clear_test_slots();
+    result
+}
+
+/// A client is woken with the right error, whatever ends its wait.
+fn ipc_wakeups(info: &BootInfo<'_>) -> Result<(), &'static str> {
+    use fzkml_abi::Error;
+    let ep = ObjectType::Endpoint.defined_rights();
+    let run = |name: &str,
+               received: bool,
+               end: &dyn Fn(&Peer, &Peer, &process::Thread) -> Result<(), &'static str>,
+               want: Error|
+     -> Result<(), &'static str> {
+        caps::create_kernel_queue(ObjectType::Endpoint, TEST_SLOT + 4)
+            .map_err(|_| "no endpoint")?;
+        let server = ipc_peer(TEST_SLOT, ep, 0)?;
+        let client = ipc_peer(TEST_SLOT + 2, ep, 1)?;
+        let mut threads = Vec::new();
+        if received {
+            threads.push(server.run(30)?);
+        }
+        let t = client.run(28)?;
+        sched::sleep_ns(20 * MS);
+        check(
+            read_frame(info, server.data, 0) == u64::from(received),
+            "the server did not receive the call",
+        )?;
+        check(
+            client.process.state() == fzkml_abi::ProcessState::Running,
+            "the client did not wait",
+        )?;
+        let start = clock::now_ns();
+        end(&server, &client, &t)?;
+        let process::End::Fault(r) = client.process.wait() else {
+            return Err("the client ended early");
+        };
+        let took = clock::now_ns() - start;
+        let status = read_frame(info, client.data, 1);
+        kprintln!("fzkml-ipc: {name}: the client's call returned {status} in {took} ns");
+        threads.push(t);
+        for t in &threads {
+            t.end();
+        }
+        server.process.kill();
+        client.process.kill();
+        clear_test_slots();
+        check(r[1] == 6 && status == want.code(), "wrong error")
+    };
+    let failed = |_| "refused";
+    let result = scheduled(|| {
+        let kill = |s: &Peer, _: &Peer, _: &process::Thread| {
+            s.process.kill();
+            Ok(())
+        };
+        run("server killed", true, &kill, Error::ObjectDestroyed)?;
+        let revoke = |_: &Peer, _: &Peer, _: &process::Thread| {
+            caps::revoke_kernel_slot(TEST_SLOT + 4).map_err(failed)
+        };
+        run("capability revoked", false, &revoke, Error::Revoked)?;
+        let destroy = |_: &Peer, _: &Peer, _: &process::Thread| {
+            caps::delete_kernel_slot(TEST_SLOT + 4).map_err(failed)
+        };
+        run(
+            "endpoint destroyed",
+            false,
+            &destroy,
+            Error::ObjectDestroyed,
+        )?;
+        // `caps` cancels the wait of a thread it suspends.
+        let suspend = |_: &Peer, c: &Peer, t: &process::Thread| {
+            caps::suspend(t).map_err(failed)?;
+            sched::sleep_ns(20 * MS);
+            let s = c.process.state();
+            check(
+                s == fzkml_abi::ProcessState::Running,
+                "went on while suspended",
+            )?;
+            t.resume().map_err(failed)
+        };
+        run("suspended while queued", false, &suspend, Error::Cancelled)?;
+        run("suspended while served", true, &suspend, Error::Cancelled)
+    });
+    clear_test_slots();
+    result
+}
+
+/// A shorter [`ipc_million_messages`] for the suite, whose kernel is not
+/// optimised.
+fn ipc_round_trips(info: &BootInfo<'_>) -> Result<(), &'static str> {
+    ipc_exchange(info, 10_000)
+}
+
+/// KOS-306's acceptance test: two processes exchange a million messages each
+/// way without losing one, and the latencies are recorded.
+fn ipc_million_messages(info: &BootInfo<'_>) -> Result<(), &'static str> {
+    ipc_exchange(info, 1_000_000)
+}
+
+/// Make `calls` calls, each a message there and one back.
+fn ipc_exchange(info: &BootInfo<'_>, calls: u64) -> Result<(), &'static str> {
+    let ep = ObjectType::Endpoint.defined_rights();
+    let result = scheduled(|| {
+        caps::create_kernel_queue(ObjectType::Endpoint, TEST_SLOT + 4)
+            .map_err(|_| "no endpoint")?;
+        let server = ipc_peer(TEST_SLOT, ep, 0)?;
+        let client = ipc_peer(TEST_SLOT + 2, ep, calls)?;
+        let start = clock::now_ns();
+        let threads = [server.run(27)?, client.run(28)?];
+        client.process.wait();
+        let took = clock::now_ns() - start;
+        let (made, status) = (
+            read_frame(info, client.data, 0),
+            read_frame(info, client.data, 1),
+        );
+        let served = read_frame(info, server.data, 0);
+        kprintln!(
+            "fzkml-ipc: {made} calls answered, {served} served, last status {status}, {} ns each",
+            took / calls
+        );
+        check(made == calls && status == 0, "a call failed")?;
+        check(served == calls, "a message was lost or doubled")?;
+        check(read_frame(info, client.buffer, 32) == calls, "wrong answer")?;
+        ipc_latency(info, client.data);
+        for t in &threads {
+            t.end();
+        }
+        check(caps::with(|c| c.exists(server.id)), "the server is gone")?;
+        server.process.kill();
+        client.process.kill();
+        Ok(())
+    });
+    clear_test_slots();
+    result
+}
+
+/// Print the latencies program 28 counted: bucket `4 b + q` is for those with
+/// `b` as the highest set bit and `q` as the two below it.
+fn ipc_latency(info: &BootInfo<'_>, data: u64) {
+    let ns = |cycles: u64| cycles.saturating_mul(1_000_000) / (clock::tsc_hz() / 1000).max(1);
+    let limit = |i: u64| (5 + i % 4) << (i / 4) >> 2;
+    let counts: [u64; 256] = core::array::from_fn(|i| read_frame(info, data, 256 + i as u64));
+    let total: u64 = counts.iter().sum();
+    let mut seen = 0;
+    let mut marks = [
+        (500, "p50"),
+        (900, "p90"),
+        (990, "p99"),
+        (999, "p99.9"),
+        (1000, "max"),
+    ]
+    .into_iter()
+    .peekable();
+    for (i, n) in counts.iter().enumerate().filter(|(_, n)| **n > 0) {
+        let below = ns(limit(i as u64));
+        kprintln!("fzkml-ipc: latency below {below} ns: {n}");
+        seen += n;
+        while let Some((_, name)) = marks.next_if(|(m, _)| seen * 1000 >= total * m) {
+            kprintln!("fzkml-ipc: {name} below {below} ns");
+        }
+    }
+}
+
+/// A capability goes from one process to another with a message, which arrives
+/// whole and changes nothing else in the receiver's buffer.
+fn ipc_capability_transfer(info: &BootInfo<'_>) -> Result<(), &'static str> {
+    use fzkml_abi::{Error, TRANSFER_COPY, TRANSFER_MOVE};
+    let table = |calls: &[CallRegs]| -> Vec<u8> {
+        let words = calls.iter().flat_map(|c| c.iter().copied().chain([0]));
+        words.chain([u64::MAX]).flat_map(u64::to_le_bytes).collect()
+    };
+    let bytes = |words: &[u64]| -> Vec<u8> { words.iter().flat_map(|w| w.to_le_bytes()).collect() };
+    // Label, counts, four capabilities, two words of offered slots.
+    let mut message = [0; 96];
+    message[0] = 0xAB;
+    message[1] = 64 | 2 << 32;
+    message[2] = 1 | u64::from(TRANSFER_COPY) << 32;
+    message[3] = 2 | u64::from(TRANSFER_MOVE) << 32;
+    for (i, w) in message[32..].iter_mut().enumerate() {
+        *w = i as u64 * 3;
+    }
+    let mut offer = [u64::MAX; 97];
+    offer[6] = 5 | 7 << 32;
+    let forever = u64::MAX;
+    let result = scheduled(|| {
+        caps::create_kernel_queue(ObjectType::Endpoint, TEST_SLOT + 4)
+            .map_err(|_| "no endpoint")?;
+        let ep = ObjectType::Endpoint.defined_rights();
+        let identify = |slot| [6, slot, 0, 0, 0, 0, 0];
+        let calls = [[42, 1, forever, 0, 0, 0, 0], identify(5), identify(7)];
+        let receiver = ipc_peer_with(TEST_SLOT, ep, &table(&calls), &bytes(&offer))?;
+        let calls = [[40, 1, forever, 0, 0, 0, 0], identify(1), identify(2)];
+        let sender = ipc_peer_with(TEST_SLOT + 2, ep, &table(&calls), &bytes(&message))?;
+        // In slot 2, the sender's own process, with CONTROL alone.
+        caps::with(|c| c.grant(TEST_SLOT + 2, (sender.id, 2), Right::Control.bit()))
+            .map_err(|_| "not granted")?;
+        let threads = [receiver.run(21)?, sender.run(21)?];
+        for p in [&receiver, &sender] {
+            p.process.wait();
+        }
+        let r = |i| read_frame(info, receiver.data, i);
+        let s = |i| read_frame(info, sender.data, i);
+        let result =
+            |f: &dyn Fn(u64) -> u64, call: u64| [f(8 * call), f(8 * call + 1), f(8 * call + 2)];
+        let (endpoint, process) = (ObjectType::Endpoint as u64, ObjectType::Process as u64);
+        check(r(0) == 0 && s(0) == 0, "a call failed")?;
+        check(
+            result(&r, 1) == [0, endpoint, u64::from(ep)]
+                && result(&r, 2) == [0, process, u64::from(Right::Control.bit())],
+            "the receiver does not hold them",
+        )?;
+        check(
+            result(&s, 1) == [0, endpoint, u64::from(ep)] && s(16) == Error::EmptySlot.code(),
+            "copy or move did the other's",
+        )?;
+        let b = |i| read_frame(info, receiver.buffer, i);
+        check(b(0) == 0xAB && b(1) == message[1], "wrong label or counts")?;
+        check([b(2), b(3), b(4), b(5)] == [5, 7, 0, 0], "wrong slots")?;
+        check(b(6) == offer[6] && b(7) == forever, "the offer changed")?;
+        check(b(8) == 0 && b(9) == 0, "wrong badge or flags")?;
+        // The reserved words, the data, and what is free for the thread.
+        check((10..32).all(|i| b(i) == forever), "reserved words changed")?;
+        check((32..96).all(|i| b(i) == message[i as usize]), "wrong data")?;
+        check(b(96) == forever, "wrote past the data")?;
+        kprintln!("fzkml-ipc: 64 words and 2 capabilities arrived");
+        for t in &threads {
+            t.end();
+        }
+        receiver.process.kill();
+        sender.process.kill();
+        Ok(())
     });
     clear_test_slots();
     result

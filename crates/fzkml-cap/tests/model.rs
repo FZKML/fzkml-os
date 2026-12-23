@@ -256,7 +256,7 @@ fn delete_and_revoke_failures() {
         (u32::MAX, Error::InvalidSlot),
     ] {
         fails(&mut c, e, |c| c.delete(p, slot, &mut nothing_ends));
-        fails(&mut c, e, |c| c.revoke(p, slot));
+        fails(&mut c, e, |c| c.revoke(p, slot, &mut |_, _| {}));
         fails(&mut c, e, |c| c.identify(p, slot));
         fails(&mut c, e, |c| {
             c.lookup(p, slot, ObjectType::Endpoint, Right::Send)
@@ -286,10 +286,10 @@ fn a_child_holds_what_it_was_given_until_revoked() {
     c.move_to(q, 6, 0, 7).unwrap();
     assert_eq!(c.identify(q, 7).unwrap().0.badge, 42);
     // The child revokes its own first, which leaves what it was given.
-    c.revoke(q, 5).unwrap();
+    c.revoke(q, 5, &mut |_, _| {}).unwrap();
     assert_eq!(c.identify(q, 7), Err(Error::EmptySlot));
     assert!(c.identify(q, 5).is_ok());
-    c.revoke(p, 2).unwrap();
+    c.revoke(p, 2, &mut |_, _| {}).unwrap();
     assert_eq!(c.identify(q, 5), Err(Error::EmptySlot));
     assert!(c.identify(p, 2).unwrap().1);
     c.assert_invariants();
@@ -388,7 +388,7 @@ fn long_chains_are_deleted() {
         c.copy(p, i - 1, 0, i, SEND | COPY, Refine::Nothing)
             .unwrap();
     }
-    c.revoke(p, 2).unwrap();
+    c.revoke(p, 2, &mut |_, _| {}).unwrap();
     c.assert_invariants();
     assert_eq!(view(&c).keys().filter(|k| k.0 == p).count(), 2);
 }
@@ -537,7 +537,7 @@ fn random_operations() {
                 }
                 2..=4 if step % 4 != 0 => Err(Error::Cancelled), // rarely enough to grow
                 2 => {
-                    let r = c.revoke(me, a);
+                    let r = c.revoke(me, a, &mut |_, _| {});
                     if r.is_ok() {
                         let gone = descendants(&before, (me, a));
                         let mut want = before.clone();

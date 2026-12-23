@@ -19,7 +19,7 @@ mod teardown;
 use alloc::vec::Vec;
 use core::mem::size_of;
 
-use fzkml_abi::{Error, ObjectType, Right};
+use fzkml_abi::{Error, MAX_CAPS, ObjectType, Right};
 
 /// The most slots a table may have (ADR 0007, C3).
 pub const MAX_SLOTS: u32 = 4096;
@@ -149,6 +149,8 @@ pub(crate) struct Held {
     first_child: Option<Place>,
     next: Option<Place>,
     prev: Option<Place>,
+    /// Its name for [`Watcher::deleted`]; 0 if nobody asked.
+    serial: u64,
 }
 
 /// A process's table and quota.
@@ -194,6 +196,34 @@ pub struct Caps<T> {
     /// Entries without an object. Its capacity is kept at that of `entries`,
     /// so that destroying an object never allocates.
     free: Vec<u32>,
+    last_serial: u64,
+}
+
+/// Is told what a deletion takes along.
+pub trait Watcher<T> {
+    /// A capability that [`Caps::watch`] gave this serial is gone, while its
+    /// object goes on. `with_holder` if that is because the process that held
+    /// it was destroyed.
+    fn deleted(&mut self, serial: u64, with_holder: bool);
+
+    /// An object is gone.
+    fn ended(&mut self, kind: ObjectType, payload: T);
+}
+
+/// For those who watch no capability.
+impl<T, F: FnMut(ObjectType, T)> Watcher<T> for F {
+    fn deleted(&mut self, _: u64, _: bool) {}
+
+    fn ended(&mut self, kind: ObjectType, payload: T) {
+        self(kind, payload);
+    }
+}
+
+/// A capability to send with a message: moved, or else copied.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Transfer {
+    pub slot: u32,
+    pub moves: bool,
 }
 
 /// The arguments of `proc_create` beside the slots.
@@ -269,6 +299,7 @@ impl<T> Caps<T> {
         Some(Self {
             entries,
             free: Vec::new(),
+            last_serial: 0,
         })
     }
 
@@ -414,6 +445,98 @@ impl<T> Caps<T> {
         Ok(cap)
     }
 
+    /// Name the capability in a slot, so that [`Watcher::deleted`] is called
+    /// when it goes. Moving it does not change the name.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidSlot` or `EmptySlot`.
+    pub fn watch(&mut self, caller: ObjId, slot: u32) -> Result<u64, Error> {
+        let (at, _) = self.source(self.live(caller)?, slot)?;
+        Ok(self.name(at))
+    }
+
+    /// [`watch`](Self::watch) the kernel's copy of a process's fault endpoint,
+    /// if it has one.
+    pub fn watch_fault_endpoint(&mut self, process: ObjId) -> Option<(Capability, u64)> {
+        let p = self.live(process).ok()?;
+        let slot = self.table(p).slots.len() as u32 - 1;
+        let at = Place { process: p, slot };
+        let cap = self.slot_mut(at).as_ref()?.cap;
+        Some((cap, self.name(at)))
+    }
+
+    fn name(&mut self, at: Place) -> u64 {
+        if self.held(at).serial == 0 {
+            self.last_serial += 1;
+            self.held_mut(at).serial = self.last_serial;
+        }
+        self.held(at).serial
+    }
+
+    /// Whether `caller` may send these capabilities in a message: rows 2 and 3
+    /// of ADR 0007, "Transfer in an IPC message".
+    ///
+    /// # Errors
+    ///
+    /// `InvalidSlot`, `EmptySlot` or `InsufficientRights`.
+    pub fn check_transfer(&self, caller: ObjId, send: &[Transfer]) -> Result<(), Error> {
+        let caller = self.live(caller)?;
+        for (i, t) in send.iter().enumerate() {
+            self.source(caller, t.slot)?;
+            if send[..i].iter().any(|u| u.slot == t.slot) {
+                return Err(Error::InvalidSlot);
+            }
+        }
+        for t in send.iter().filter(|t| !t.moves) {
+            if !self.source(caller, t.slot)?.1.has(Right::Copy) {
+                return Err(Error::InsufficientRights);
+            }
+        }
+        Ok(())
+    }
+
+    /// Transfer capabilities with a message, all or none, into the first
+    /// slots that are empty of those `to` offers. Returns those slots.
+    ///
+    /// # Errors
+    ///
+    /// As [`check_transfer`](Self::check_transfer), then `TransferRefused`.
+    pub fn transfer(
+        &mut self,
+        from: ObjId,
+        send: &[Transfer],
+        to: ObjId,
+        offered: &[u32],
+    ) -> Result<[u32; MAX_CAPS], Error> {
+        self.check_transfer(from, send)?;
+        let (from, to) = (self.live(from)?, self.live(to)?);
+        let mut slots = [0; MAX_CAPS];
+        let mut n = 0;
+        for &slot in offered {
+            if n < send.len().min(MAX_CAPS)
+                && !slots[..n].contains(&slot)
+                && self.vacant(to, slot).is_ok()
+            {
+                slots[n] = slot;
+                n += 1;
+            }
+        }
+        if n < send.len() {
+            return Err(Error::TransferRefused);
+        }
+        for (t, &slot) in send.iter().zip(&slots) {
+            let (at, cap) = self.source(from, t.slot)?;
+            let to = Place { process: to, slot };
+            if t.moves {
+                self.relocate(at, to);
+            } else {
+                self.insert_child(at, to, cap);
+            }
+        }
+        Ok(slots)
+    }
+
     /// Copy or mint `slot` into `to` of the table `target` names.
     ///
     /// # Errors
@@ -445,12 +568,23 @@ impl<T> Caps<T> {
         let caller = self.live(caller)?;
         let (from, cap) = self.source(caller, slot)?;
         let to = self.vacant(self.target(caller, target)?, to)?;
-        let held = self.slot_mut(from).take().expect("checked above");
+        debug_assert_eq!(self.held(from).cap, cap);
+        self.relocate(from, to);
+        Ok(())
+    }
+
+    /// Move a capability to an empty slot, with its place in the tree.
+    fn relocate(&mut self, from: Place, to: Place) {
+        let held = self
+            .slot_mut(from)
+            .take()
+            .expect("a move from an empty slot");
+        let object = held.cap.object.index;
         match held.prev {
             Some(prev) => self.held_mut(prev).next = Some(to),
             None => match held.parent {
                 Some(parent) => self.held_mut(parent).first_child = Some(to),
-                None => self.object_mut(cap.object.index).original = Some(to),
+                None => self.object_mut(object).original = Some(to),
             },
         }
         if let Some(next) = held.next {
@@ -463,7 +597,6 @@ impl<T> Caps<T> {
             child = c.next;
         }
         *self.slot_mut(to) = Some(held);
-        Ok(())
     }
 
     fn insert_child(&mut self, parent: Place, at: Place, cap: Capability) {
@@ -477,6 +610,7 @@ impl<T> Caps<T> {
             first_child: None,
             next,
             prev: None,
+            serial: 0,
         });
     }
 
@@ -756,6 +890,7 @@ impl<T> Caps<T> {
             first_child: None,
             next: None,
             prev: None,
+            serial: 0,
         });
         object
     }

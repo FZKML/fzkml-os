@@ -4,8 +4,8 @@
 //! A CPU exception in ring 3 never reaches the kernel's panic path. The
 //! process becomes `Faulted`, its supervisor gets a FAULT report with the
 //! words ADR 0008 lists, and its threads end. So far the supervisor is the
-//! kernel code that holds the [`Process`] and calls [`Process::wait`];
-//! endpoints (KOS-306) will carry the same words to a user supervisor.
+//! kernel code that holds the [`Process`] and calls [`Process::wait`], or
+//! whoever receives from the endpoint given to `proc_create`.
 //!
 //! A thread stops at its next return to ring 3: [`before_user`] is on every
 //! path there, and ring 3 code cannot run past the next timer tick without
@@ -18,10 +18,12 @@ use alloc::sync::Arc;
 
 use fzkml_abi::{Error, FAULT_WORDS, ProcessState};
 use fzkml_cap::ObjId;
+use fzkml_ipc::ReportId;
 use fzkml_sched::ThreadId;
 use fzkml_sync::IrqSpinLock;
 
 use crate::exceptions::Frame;
+use crate::frames::SharedPage;
 use crate::sched::{self, SpawnError};
 use crate::vm::{self, UserSpace};
 use crate::{caps, cpu, irq};
@@ -55,6 +57,10 @@ struct State {
     id: Option<ObjId>,
     /// Threads created so far.
     threads: u64,
+    /// Where its reports go, if it was made with a fault endpoint.
+    report: Option<ReportId>,
+    /// The FAULT report that is still to be sent.
+    fault: Option<FaultReport>,
 }
 
 /// A process. Its memory is freed, erased, when its supervisor and its last
@@ -92,6 +98,8 @@ struct ThreadState {
     entry: Option<UserEntry>,
     /// Its object was destroyed.
     gone: bool,
+    /// Where its IPC buffer is.
+    ipc_buffer: u64,
 }
 
 /// A thread of a process: the kernel's side of a `Thread` object.
@@ -140,10 +148,30 @@ impl Thread {
                 phase: Phase::Created,
                 entry: None,
                 gone: false,
+                ipc_buffer: 0,
             }),
         });
         sched::attach(id, Arc::clone(&thread));
         thread
+    }
+
+    pub(crate) fn id(&self) -> ThreadId {
+        self.id
+    }
+
+    /// Its IPC buffer, if ring 3 can read and write it now.
+    pub(crate) fn ipc_buffer(&self) -> Option<SharedPage> {
+        let at = self.state.lock().ipc_buffer;
+        self.process.space.shared_page(at)
+    }
+
+    /// Whether it must not wait for anything but to go on or to end.
+    pub(crate) fn interrupted(&self) -> bool {
+        if self.process.state() != ProcessState::Running {
+            return true;
+        }
+        let t = self.state.lock();
+        t.gone || t.phase == Phase::Suspended
     }
 
     pub(crate) fn process(&self) -> &Process {
@@ -151,7 +179,7 @@ impl Thread {
     }
 
     /// `thread_configure`: where it enters ring 3 when it is next started or
-    /// resumed. Nothing uses the IPC buffer yet (KOS-306).
+    /// resumed, and its IPC buffer, which need not be mapped yet.
     pub(crate) fn configure(&self, entry: UserEntry, ipc_buffer: u64) -> Result<(), Error> {
         if !ipc_buffer.is_multiple_of(fzkml_memory::PAGE_SIZE) {
             return Err(Error::InvalidArgument);
@@ -165,6 +193,7 @@ impl Thread {
             return Err(Error::InvalidState);
         }
         t.entry = Some(entry);
+        t.ipc_buffer = ipc_buffer;
         Ok(())
     }
 
@@ -188,7 +217,7 @@ impl Thread {
     }
 
     /// `thread_suspend`: it runs no more user code. If it is in a system call
-    /// it finishes that first.
+    /// it finishes that first; `caps` ends one that waits.
     pub(crate) fn suspend(&self) -> Result<(), Error> {
         self.change(Phase::Started, Phase::Suspended)
     }
@@ -268,6 +297,8 @@ impl Process {
                 supervisor: None,
                 id: None,
                 threads: 0,
+                report: None,
+                fault: None,
             }),
         })
     }
@@ -286,10 +317,11 @@ impl Process {
         name: &'static str,
         priority: u8,
         entry: UserEntry,
+        ipc_buffer: u64,
     ) -> Result<ThreadId, Error> {
         sched::reclaim();
         let t = Thread::new(self, name, priority).map_err(|_| Error::QuotaExceeded)?;
-        if let Err(e) = t.configure(entry, 0).and_then(|()| t.start()) {
+        if let Err(e) = t.configure(entry, ipc_buffer).and_then(|()| t.start()) {
             t.end();
             return Err(e);
         }
@@ -301,8 +333,21 @@ impl Process {
         self.state.lock().id
     }
 
-    pub(crate) fn set_id(&self, id: ObjId) {
-        self.state.lock().id = Some(id);
+    pub(crate) fn set_id(&self, id: ObjId, report: Option<ReportId>) {
+        let mut s = self.state.lock();
+        s.id = Some(id);
+        s.report = report;
+    }
+
+    pub(crate) fn report(&self) -> Option<ReportId> {
+        self.state.lock().report
+    }
+
+    /// The FAULT report, once, unless the process is dead by now.
+    pub(crate) fn take_fault(&self) -> Option<FaultReport> {
+        let mut s = self.state.lock();
+        let fault = s.fault.take();
+        fault.filter(|_| s.state == ProcessState::Faulted)
     }
 
     /// `proc_status`: the state, how it ended (ADR 0008's EXIT cause) and the
@@ -323,14 +368,15 @@ impl Process {
     pub(crate) fn kill(&self) {
         // Dead first, so that its thread cannot start another call.
         self.end(End::Killed);
-        if let Some(id) = self.id() {
-            caps::exit(id);
-        }
+        caps::exit(self);
     }
 
-    /// Make the process `Dead` and tell its supervisor.
-    pub(crate) fn end(&self, how: End) {
+    /// Make the process `Dead` and tell its supervisor. Returns whether it was
+    /// not dead before.
+    pub(crate) fn end(&self, how: End) -> bool {
+        let first = self.state() != ProcessState::Dead;
         wake(self.die(how));
+        first
     }
 
     /// Make the process `Dead`; returns the supervisor to wake. How it ended
@@ -367,6 +413,7 @@ impl Process {
         }
         s.state = ProcessState::Faulted;
         s.end = Some(End::Fault(report));
+        s.fault = Some(report);
         s.supervisor
     }
 }
@@ -388,11 +435,9 @@ fn user_thread(_: u64) {
 
 /// `proc_exit` by the calling thread, which ends in [`before_user`].
 pub(crate) fn exit_current(status: u64) {
-    let died = sched::with_process(|p| (p.die(End::Exited(status)), p.id()));
-    if let Some((supervisor, id)) = died {
-        if let Some(id) = id {
-            caps::exit(id);
-        }
+    if let Some(me) = sched::current_user() {
+        let supervisor = me.process().die(End::Exited(status));
+        caps::exit(me.process());
         // Told once everything is gone.
         wake(supervisor);
     }
@@ -421,7 +466,10 @@ pub(crate) fn before_user() {
             Some(Next::Park) => {
                 sched::park(None);
             }
-            Some(Next::End) | None => sched::exit(),
+            Some(Next::End) | None => {
+                caps::thread_ends();
+                sched::exit()
+            }
         }
     }
 }

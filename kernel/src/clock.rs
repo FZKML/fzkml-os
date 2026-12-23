@@ -237,6 +237,13 @@ pub(crate) fn now_ns() -> u64 {
     ns.max(last)
 }
 
+/// The time stamp counter's calibrated rate, in Hz; 0 if it was not
+/// calibrated.
+#[cfg(feature = "qemu-test")]
+pub(crate) fn tsc_hz() -> u64 {
+    TSC_HZ.load(Relaxed)
+}
+
 /// The local APIC timer's calibrated rate at divide-by-16, in Hz; 0 if it
 /// was not calibrated.
 pub(crate) fn lapic_timer_hz() -> u64 {

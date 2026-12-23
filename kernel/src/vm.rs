@@ -471,6 +471,20 @@ impl UserSpace {
             })
     }
 
+    /// The page at `virt`, if ring 3 can read and write it. To be used at
+    /// once: nothing is unmapped from a live address space yet, and what will
+    /// do it (KOS-307) has to hold the lock its users hold.
+    #[allow(unsafe_code)]
+    pub(crate) fn shared_page(&self, virt: u64) -> Option<frames::SharedPage> {
+        if !virt.is_multiple_of(4096) || !self.can_write(virt, 4096) {
+            return None;
+        }
+        let m = self.translate(virt)?;
+        // SAFETY: this address space maps the page for ring 3, and keeps its
+        // frame until it is dropped, which `self` prevents.
+        Some(unsafe { frames::SharedPage::new(m.phys + (virt - m.virt)) })
+    }
+
     /// The mapping that covers `virt`.
     pub(crate) fn translate(&self, virt: u64) -> Option<Mapping> {
         self.0.translate(&KernelTables, virt)

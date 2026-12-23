@@ -314,3 +314,45 @@ fn random_operations_keep_the_policy() {
         }
     }
 }
+
+#[test]
+fn a_pair_that_hands_over_takes_one_turn_together() {
+    let (mut s, a, _) = boot(5);
+    let (b, c) = (spawn(&mut s, 5), spawn(&mut s, 5));
+    // `a` and `b` wake and wait for each other all the time, a tick apart,
+    // and `c` only computes.
+    let mut now = 0;
+    let mut ran = [0_u32; 3];
+    for _ in 0..50 * SLICE_TICKS {
+        let me = s.current(0).unwrap();
+        ran[[a, b, c].iter().position(|t| *t == me).unwrap()] += 1;
+        now += 1;
+        s.tick(0, now);
+        if s.resched_needed(0) && s.schedule(0, now).is_some() {
+            continue;
+        }
+        if me != c {
+            let other = if me == a { b } else { a };
+            s.wake(other).unwrap();
+            s.hand_over(0, other);
+            if s.block(0, Wait::Park, NEVER, now) {
+                s.schedule(0, now);
+            }
+        }
+    }
+    let (pair, alone) = (ran[0] + ran[1], ran[2]);
+    assert!(pair > 0 && ran[0] > 0 && ran[1] > 0, "{ran:?}");
+    assert!(alone * 10 >= pair * 9 && pair * 10 >= alone * 9, "{ran:?}");
+}
+
+#[test]
+fn a_hand_over_never_runs_a_lower_priority_first() {
+    let (mut s, _, _) = boot(5);
+    let (low, same, last) = (spawn(&mut s, 4), spawn(&mut s, 5), spawn(&mut s, 5));
+    s.hand_over(0, low);
+    s.hand_over(0, last);
+    assert!(s.block(0, Wait::Park, NEVER, 0));
+    assert_eq!(s.schedule(0, 0).unwrap().to, last);
+    assert!(s.block(0, Wait::Park, NEVER, 0));
+    assert_eq!(s.schedule(0, 0).unwrap().to, same);
+}

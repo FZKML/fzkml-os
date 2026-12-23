@@ -39,6 +39,7 @@ mod fb;
 mod font;
 mod frames;
 mod heap;
+mod ipc;
 mod irq;
 #[cfg(feature = "qemu-test")]
 mod ktest;

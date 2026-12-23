@@ -100,6 +100,9 @@ fzkml-kernel	kernel/src/fb.rs	TABLES	static-mut	abb9c954dbed
 fzkml-kernel	kernel/src/fb.rs	fill	unsafe-block	fa876e86a0d2
 fzkml-kernel	kernel/src/fb.rs	map_window	unsafe-block	163438ec4a29
 fzkml-kernel	kernel/src/fb.rs	map_window	unsafe-block	5619e135683a
+fzkml-kernel	kernel/src/frames.rs	<impl SharedPage>::new	unsafe-fn	97ab966f4f0c
+fzkml-kernel	kernel/src/frames.rs	<impl SharedPage>::read	unsafe-block	efb39577f755
+fzkml-kernel	kernel/src/frames.rs	<impl SharedPage>::write	unsafe-block	531c2f97f266
 fzkml-kernel	kernel/src/frames.rs	alloc_zeroed	unsafe-block	2e72b55511ea
 fzkml-kernel	kernel/src/frames.rs	fill	unsafe-block	94032d9a9f7c
 fzkml-kernel	kernel/src/frames.rs	fill	unsafe-fn	1600fb896f84
@@ -141,7 +144,7 @@ fzkml-kernel	kernel/src/ktest.rs	sched_switch_keeps_registers	unsafe-block	cdbe6
 fzkml-kernel	kernel/src/ktest.rs	shadow_bitmap	unsafe-block	c48df32291b5
 fzkml-kernel	kernel/src/ktest.rs	stamp_block	unsafe-block	8615ede85b2c
 fzkml-kernel	kernel/src/ktest.rs	user_code	unsafe-block	364896eb65df
-fzkml-kernel	kernel/src/ktest.rs	user_programs	global_asm	963a681271dc
+fzkml-kernel	kernel/src/ktest.rs	user_programs	global_asm	d71d5f44f6e3
 fzkml-kernel	kernel/src/ktest.rs	vm_exec_data_faults	unsafe-block	3f4ee0b6692a
 fzkml-kernel	kernel/src/ktest.rs	vm_guard_page_faults	unsafe-block	131572c2106d
 fzkml-kernel	kernel/src/ktest.rs	vm_map_unmap_round_trip	unsafe-block	e774bae3880a
@@ -180,6 +183,7 @@ fzkml-kernel	kernel/src/vm.rs	<impl TableMemory for KernelTables>::read	unsafe-b
 fzkml-kernel	kernel/src/vm.rs	<impl TableMemory for KernelTables>::write	unsafe-block	b40c6799210d
 fzkml-kernel	kernel/src/vm.rs	<impl UserSpace>::map	unsafe-block	4e34ab736dba
 fzkml-kernel	kernel/src/vm.rs	<impl UserSpace>::map	unsafe-block	9f18366dc034
+fzkml-kernel	kernel/src/vm.rs	<impl UserSpace>::shared_page	unsafe-block	995c124c8d6c
 fzkml-kernel	kernel/src/vm.rs	activate	asm	e7c1d62afbf3
 fzkml-kernel	kernel/src/vm.rs	activate	unsafe-block	36b31e6b8403
 fzkml-kernel	kernel/src/vm.rs	activate	unsafe-fn	ca9fae310058

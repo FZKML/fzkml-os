@@ -9,9 +9,9 @@
 
 use alloc::vec::Vec;
 
-use fzkml_abi::{Error, ObjectType};
+use fzkml_abi::Error;
 
-use crate::{Caps, KERNEL, ObjId, Place};
+use crate::{Caps, KERNEL, ObjId, Place, Watcher};
 
 /// The objects being destroyed, linked through them.
 #[derive(Default)]
@@ -22,7 +22,7 @@ struct Dying {
 
 impl<T> Caps<T> {
     /// Delete a slot and every descendant of its capability. If it held an
-    /// original, its object ends; `ended` gets each object that does.
+    /// original, its object ends; `watcher` gets each object that does.
     ///
     /// # Errors
     ///
@@ -31,15 +31,15 @@ impl<T> Caps<T> {
         &mut self,
         caller: ObjId,
         slot: u32,
-        ended: &mut dyn FnMut(ObjectType, T),
+        watcher: &mut dyn Watcher<T>,
     ) -> Result<(), Error> {
         let (at, cap) = self.source(self.live(caller)?, slot)?;
         if self.held(at).parent.is_none() {
             let mut dying = Dying::default();
             self.condemn(&mut dying, cap.object.index);
-            self.end(dying, ended);
+            self.end(dying, watcher);
         } else {
-            self.delete_tree(at);
+            self.delete_tree(at, watcher);
         }
         Ok(())
     }
@@ -49,10 +49,15 @@ impl<T> Caps<T> {
     /// # Errors
     ///
     /// `InvalidSlot` or `EmptySlot`.
-    pub fn revoke(&mut self, caller: ObjId, slot: u32) -> Result<(), Error> {
+    pub fn revoke(
+        &mut self,
+        caller: ObjId,
+        slot: u32,
+        watcher: &mut dyn Watcher<T>,
+    ) -> Result<(), Error> {
         let (at, _) = self.source(self.live(caller)?, slot)?;
         while let Some(child) = self.held(at).first_child {
-            self.delete_tree(child);
+            self.delete_tree(child, watcher);
         }
         Ok(())
     }
@@ -62,19 +67,20 @@ impl<T> Caps<T> {
     /// The object stays, dead, with the kernel's copy of its fault endpoint,
     /// until its original is deleted, unless the process held that itself.
     ///
-    /// Does nothing if it has ended already.
-    pub fn exit(&mut self, process: ObjId, ended: &mut dyn FnMut(ObjectType, T)) {
+    /// Does nothing if it has ended already. Returns whether it did
+    /// something and the object is still there.
+    pub fn exit(&mut self, process: ObjId, watcher: &mut dyn Watcher<T>) -> bool {
         let Ok(p) = self.live(process) else {
-            return;
+            return false;
         };
         assert_ne!(process, KERNEL, "the kernel cannot exit");
         let mut dying = Dying::default();
         self.condemn_contents(&mut dying, p);
         let hidden = self.table(p).slots.len() as u32 - 1;
-        self.delete_slots(p, hidden);
-        self.end(dying, ended);
+        self.delete_slots(p, hidden, watcher);
+        self.end(dying, watcher);
         if !self.exists(process) {
-            return;
+            return false;
         }
         let t = self.table_mut(p);
         debug_assert!(t.first_charged.is_none());
@@ -97,6 +103,7 @@ impl<T> Caps<T> {
         o.cost -= quota;
         let payer = o.charged;
         self.table_mut(payer).used -= quota;
+        true
     }
 
     /// Point what refers to `held` at its new place. It has no children.
@@ -113,7 +120,7 @@ impl<T> Caps<T> {
     }
 
     /// Empty a slot and those of all its descendants, leaves first.
-    pub(crate) fn delete_tree(&mut self, root: Place) {
+    pub(crate) fn delete_tree(&mut self, root: Place, watcher: &mut dyn Watcher<T>) {
         let mut at = root;
         loop {
             if let Some(child) = self.held(at).first_child {
@@ -121,6 +128,10 @@ impl<T> Caps<T> {
                 continue;
             }
             let held = self.slot_mut(at).take().expect("a link to an empty slot");
+            // One whose object is being destroyed goes with it.
+            if held.serial != 0 && !self.object(held.cap.object.index).dying {
+                watcher.deleted(held.serial, self.object(at.process).dying);
+            }
             match (held.prev, held.parent) {
                 (Some(prev), _) => self.held_mut(prev).next = held.next,
                 (None, Some(parent)) => self.held_mut(parent).first_child = held.next,
@@ -166,16 +177,16 @@ impl<T> Caps<T> {
     }
 
     /// Delete the first `n` slots of a process.
-    fn delete_slots(&mut self, process: u32, n: u32) {
+    fn delete_slots(&mut self, process: u32, n: u32, watcher: &mut dyn Watcher<T>) {
         for slot in 0..n {
             let at = Place { process, slot };
             if self.slot_mut(at).is_some() {
-                self.delete_tree(at);
+                self.delete_tree(at, watcher);
             }
         }
     }
 
-    fn end(&mut self, mut dying: Dying, ended: &mut dyn FnMut(ObjectType, T)) {
+    fn end(&mut self, mut dying: Dying, watcher: &mut dyn Watcher<T>) {
         // The list grows while this walks it.
         let mut at = dying.first;
         while let Some(o) = at {
@@ -188,11 +199,11 @@ impl<T> Caps<T> {
         let mut at = dying.first;
         while let Some(o) = at {
             if let Some(original) = self.object(o).original {
-                self.delete_tree(original);
+                self.delete_tree(original, watcher);
             }
             if self.object(o).table.is_some() {
                 let slots = self.table(o).slots.len() as u32;
-                self.delete_slots(o, slots);
+                self.delete_slots(o, slots, watcher);
             }
             at = self.object(o).next_dying;
         }
@@ -203,7 +214,7 @@ impl<T> Caps<T> {
         while let Some(o) = at {
             at = self.object(o).next_dying;
             let mut o = o;
-            while self.object(o).dying && self.release(o, ended) {
+            while self.object(o).dying && self.release(o, watcher) {
                 o = self.object(o).charged;
             }
         }
@@ -224,7 +235,7 @@ impl<T> Caps<T> {
 
     /// Refund an object and hand it over, unless something is still charged
     /// to it or it was handed over already.
-    fn release(&mut self, index: u32, ended: &mut dyn FnMut(ObjectType, T)) -> bool {
+    fn release(&mut self, index: u32, watcher: &mut dyn Watcher<T>) -> bool {
         let o = self.object_mut(index);
         if o.table.as_ref().is_some_and(|t| t.first_charged.is_some()) {
             return false;
@@ -246,7 +257,7 @@ impl<T> Caps<T> {
             self.object_mut(next).prev_charged = prev;
         }
         self.table_mut(payer).used -= cost;
-        ended(kind, payload);
+        watcher.ended(kind, payload);
         true
     }
 }

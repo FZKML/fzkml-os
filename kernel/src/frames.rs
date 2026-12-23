@@ -209,6 +209,42 @@ pub(crate) unsafe fn fill(phys: u64, bytes: &[u8]) {
     unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), virt, bytes.len()) };
 }
 
+/// A page of ring 3's memory, reached through the physmap, a word at a time.
+/// User threads may write to it meanwhile, so what is read twice may differ.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SharedPage(*mut u64);
+
+impl SharedPage {
+    pub(crate) const WORDS: usize = PAGE_SIZE as usize / 8;
+
+    /// The frame at `phys`.
+    ///
+    /// # Safety
+    ///
+    /// It is a frame of RAM that a user address space maps, and it stays
+    /// allocated for as long as this is used.
+    #[allow(unsafe_code)]
+    pub(crate) unsafe fn new(phys: u64) -> SharedPage {
+        SharedPage((PHYSMAP.load(Relaxed) + phys) as *mut u64)
+    }
+
+    #[allow(unsafe_code)]
+    pub(crate) fn read(self, word: usize) -> u64 {
+        assert!(word < Self::WORDS);
+        // SAFETY: inside the page, which `new`'s caller vouched for and the
+        // physmap maps. Volatile, because no Rust reference to it exists and
+        // user code may write it at any time.
+        unsafe { self.0.wrapping_add(word).read_volatile() }
+    }
+
+    #[allow(unsafe_code)]
+    pub(crate) fn write(self, word: usize, value: u64) {
+        assert!(word < Self::WORDS);
+        // SAFETY: as for `read`; the frame holds only user data.
+        unsafe { self.0.wrapping_add(word).write_volatile(value) };
+    }
+}
+
 /// Free a block an allocation returned. A bad free is a kernel bug
 /// (ADR 0006), so it panics, after the lock is released.
 #[cfg_attr(not(feature = "qemu-test"), allow(dead_code))]
