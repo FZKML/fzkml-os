@@ -12,7 +12,8 @@ test is a record that names:
 - the capture method;
 - the owner.
 
-Only the board is decided. Every other field below reads `pending`.
+The board, its test owner and its location are decided. Every measured field
+below still reads `pending`.
 **Nothing here has been guessed.** A field changes from `pending` only when it
 has been measured on the board, or decided by the owner. What the vendor
 publishes is kept apart, under "Published claims to check": it is not a
@@ -64,7 +65,7 @@ fail a **must** criterion, and the choice goes back to the maintainer.
 | Field | Value | Source |
 |---|---|---|
 | Test owner (named person) | GitHub `guillaumelauzier`, as reported on 2026-12-23 | owner |
-| Location of the lab | pending | owner |
+| Location of the lab | Maintainer's lab, as stated on 2026-12-23 | owner |
 | How others request a run | pending | owner |
 | Decision date | 2026-12-22 (board model only) | owner |
 
