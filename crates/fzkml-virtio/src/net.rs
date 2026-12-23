@@ -50,6 +50,18 @@ pub enum NetworkError {
     Gone,
 }
 
+/// Entries of the MSI-X table, already set up, for the three things the card
+/// can interrupt for. They may be the same one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Vectors {
+    /// A frame arrived.
+    pub receive: u16,
+    /// A frame was sent: after [`NetworkError::WouldBlock`], try again.
+    pub transmit: u16,
+    /// The link went up or down: ask [`Network::link_up`].
+    pub link: u16,
+}
+
 /// A running network device.
 #[derive(Debug)]
 pub struct Network {
@@ -64,8 +76,29 @@ pub struct Network {
 
 impl Network {
     /// Bring the device up and give it every receive buffer. Bus mastering
-    /// must be on already. Uses [`DMA_BYTES`] of the DMA buffer.
-    pub fn start(p: &mut dyn Platform, layout: Layout) -> Result<Self, Error> {
+    /// must be on already. Uses [`DMA_BYTES`] of the DMA buffer. Without
+    /// `vectors` the card never interrupts, and is polled.
+    ///
+    /// This also restarts a device that was given up. After an error the
+    /// device has been told to reset; only [`Layout::reset`] says whether it
+    /// did, and so whether the DMA buffer is free.
+    pub fn start(
+        p: &mut dyn Platform,
+        layout: Layout,
+        vectors: Option<Vectors>,
+    ) -> Result<Self, Error> {
+        let started = Self::bring_up(p, layout, vectors);
+        if started.is_err() {
+            layout.abandon(p);
+        }
+        started
+    }
+
+    fn bring_up(
+        p: &mut dyn Platform,
+        layout: Layout,
+        vectors: Option<Vectors>,
+    ) -> Result<Self, Error> {
         if p.dma_len() < DMA_BYTES {
             return Err(Error::Queue);
         }
@@ -79,12 +112,13 @@ impl Network {
         if mac[0] & 1 != 0 || mac == [0; 6] {
             return Err(Error::Configuration);
         }
-        let receive = Ring::new(p, 0);
-        let transmit = Ring::new(p, TRANSMIT_RING);
+        let receive = Ring::new(p, 0, vectors.is_some());
+        let transmit = Ring::new(p, TRANSMIT_RING, vectors.is_some());
         let doorbells = (
-            layout.enable(p, 0, &receive)?,
-            layout.enable(p, 1, &transmit)?,
+            layout.enable(p, 0, &receive, vectors.map(|v| v.receive))?,
+            layout.enable(p, 1, &transmit, vectors.map(|v| v.transmit))?,
         );
+        layout.on_change(p, vectors.map(|v| v.link))?;
         layout.start(p)?;
         let mut network = Self {
             layout,

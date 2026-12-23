@@ -186,7 +186,8 @@ pub trait TableMemory {
 /// Why an operation was refused. No mapping changed when it is returned,
 /// except with [`AddressSpace::map_range`], which keeps what it mapped
 /// before the error. [`AddressSpace::map`] can leave a new, empty table
-/// behind when it runs out of memory part-way down.
+/// behind when it runs out of memory part-way down;
+/// [`AddressSpace::detach_empty`] takes it back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
     /// A virtual address is not canonical.
@@ -213,6 +214,18 @@ pub enum Error {
 #[must_use = "the TLB may still hold the old translation"]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Flush(pub u64);
+
+/// Empty tables [`AddressSpace::detach_empty`] unlinked. The CPU may still
+/// hold their entries in its paging-structure caches, so the caller acts on
+/// `flush`, on every CPU that may have used the address space, **before** it
+/// reuses the tables' frames.
+#[must_use = "the detached tables are leaked unless they are freed"]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Detached {
+    pub flush: Flush,
+    /// The page table and the page directory, when they were detached.
+    pub tables: [Option<u64>; 2],
+}
 
 /// A leaf mapping.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -448,7 +461,7 @@ impl AddressSpace {
 
     /// Unmap the page that starts at `virt`, which must be mapped by a page
     /// of `size`. Returns the page's physical address. Tables left empty
-    /// are kept.
+    /// are kept until [`detach_empty`](Self::detach_empty).
     pub fn unmap(
         &self,
         mem: &mut dyn TableMemory,
@@ -465,6 +478,49 @@ impl AddressSpace {
         let (table, i, _) = self.leaf(mem, virt).ok_or(Error::NotMapped)?;
         mem.write(table, i, 0);
         Ok((m.phys, Flush(virt)))
+    }
+
+    /// Unlink the page table and page directory on the path to `virt` if
+    /// they hold no entry. The PDPT stays: PML4 entries of the kernel half
+    /// are shared by every address space (ADR 0006). Use it after
+    /// [`unmap`](Self::unmap), and after [`map`](Self::map) ran out of
+    /// memory, so that tables never outlive the mappings they serve.
+    ///
+    /// Every table on the path must belong to the caller's allocator.
+    pub fn detach_empty(&self, mem: &mut dyn TableMemory, virt: u64) -> Detached {
+        let mut detached = Detached {
+            flush: Flush(virt),
+            tables: [None; 2],
+        };
+        if !is_canonical(virt) {
+            return detached;
+        }
+        // The entries that point at the page directory and the page table.
+        let mut links = [None; 2];
+        let mut table = self.root;
+        for level in (2..=4).rev() {
+            let i = index(virt, level);
+            let e = mem.read(table, i);
+            if e & PRESENT == 0 || e & HUGE != 0 {
+                break;
+            }
+            let child = e & ADDR;
+            if level < 4 {
+                links[level as usize - 2] = Some((table, i, child));
+            }
+            table = child;
+        }
+        for (slot, link) in detached.tables.iter_mut().zip(links) {
+            let Some((parent, i, child)) = link else {
+                continue;
+            };
+            if (0..ENTRIES).any(|j| mem.read(child, j) != 0) {
+                break;
+            }
+            mem.write(parent, i, 0);
+            *slot = Some(child);
+        }
+        detached
     }
 
     /// Change the flags of the page that starts at `virt`.

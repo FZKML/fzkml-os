@@ -11,7 +11,10 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use fzkml_qtest::{Driver, Machine};
-use fzkml_virtio::net::{BUFFERS, DEVICE_IDS, DMA_BYTES, LARGEST_FRAME, Network, NetworkError};
+use fzkml_virtio::Platform;
+use fzkml_virtio::net::{
+    BUFFERS, DEVICE_IDS, DMA_BYTES, LARGEST_FRAME, Network, NetworkError, Vectors,
+};
 use fzkml_virtio::transport::VENDOR;
 use serde_json::json;
 
@@ -70,7 +73,7 @@ fn connected(name: &str) -> (Driver, Network, Wire) {
     .expect("QEMU starts");
     let mut d = Driver::new(machine, VENDOR, &DEVICE_IDS, DMA_BYTES);
     let layout = d.virtio().unwrap();
-    let network = Network::start(&mut d, layout).unwrap();
+    let network = Network::start(&mut d, layout, None).unwrap();
     (d, network, Wire { socket, dir })
 }
 
@@ -237,4 +240,73 @@ fn frames_that_do_not_fit_are_not_sent() {
     );
     std::thread::sleep(Duration::from_millis(50));
     assert_eq!(wire.receive(), None);
+}
+
+#[test]
+#[ignore = "needs QEMU"]
+fn frames_and_link_changes_interrupt() {
+    let (mut d, network, wire) = connected("interrupts");
+    network.stop(&mut d).unwrap();
+    d.interrupts(3);
+    let layout = d.virtio().unwrap();
+    let vectors = Vectors {
+        receive: 0,
+        transmit: 1,
+        link: 2,
+    };
+    let mut network = Network::start(&mut d, layout, Some(vectors)).unwrap();
+    let mut out = [0; LARGEST_FRAME];
+    for n in 0..20 {
+        let f = frame(MAC, n, 100);
+        wire.send(&f).unwrap();
+        until(|| d.fired(0).then_some(()));
+        assert_eq!(network.receive(&mut d, &mut out), Ok(Some(100)));
+        assert!(!d.fired(1) && !d.fired(2), "only its own vector");
+
+        network.send(&mut d, &f).unwrap();
+        until(|| d.fired(1).then_some(()));
+        assert!(until(|| wire.receive()) == f);
+        assert!(!d.fired(0) && !d.fired(2), "only its own vector");
+    }
+    for up in [false, true] {
+        d.machine
+            .monitor("set_link", json!({"name": "net", "up": up}));
+        until(|| d.fired(2).then_some(()));
+        assert_eq!(network.link_up(&mut d), Ok(up));
+    }
+}
+
+#[test]
+#[ignore = "needs QEMU"]
+fn a_driver_that_died_is_replaced_after_a_function_reset() {
+    // ADR 0009, "Crash and restart". The dead driver left 16 buffers for the
+    // card to write to.
+    let (mut d, _, wire) = connected("crashed");
+    let function = d.function;
+    fzkml_pci::reset(&mut d.machine, &function, &mut |ms| {
+        std::thread::sleep(Duration::from_millis(ms.into()));
+    })
+    .unwrap();
+    let cleared = vec![0x3C; DMA_BYTES];
+    d.dma_write(0, &cleared);
+    fzkml_pci::allow_bus_master(&mut d.machine, function.at).unwrap();
+    // Even with bus mastering on again, a frame has nowhere to go.
+    let _ = wire.send(&frame(MAC, 1, 100));
+    std::thread::sleep(Duration::from_millis(100));
+    let mut now = vec![0; DMA_BYTES];
+    d.dma_read(0, &mut now);
+    assert!(now == cleared, "the card still uses the old buffers");
+
+    let layout = d.virtio().unwrap();
+    let mut network = Network::start(&mut d, layout, None).unwrap();
+    let mut out = [0; LARGEST_FRAME];
+    let f = frame(MAC, 2, 100);
+    wire.send(&f).unwrap();
+    // QEMU may have kept the first frame.
+    until(|| {
+        let n = network.receive(&mut d, &mut out).unwrap()?;
+        (out[..n] == f).then_some(())
+    });
+    network.send(&mut d, &f).unwrap();
+    assert!(until(|| wire.receive()) == f);
 }

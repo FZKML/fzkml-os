@@ -1,7 +1,9 @@
 //! A model network card that can lie, shared by the cargo-fuzz target `net`
 //! and `tests/net.rs`. See [`crate::fuzz`] for the block device's.
 
-use crate::net::{BUFFERS, DMA_BYTES, LARGEST_FRAME, Network, NetworkError, SMALLEST_FRAME};
+use crate::net::{
+    BUFFERS, DMA_BYTES, LARGEST_FRAME, Network, NetworkError, SMALLEST_FRAME, Vectors,
+};
 use crate::{Error, Platform};
 
 const DMA_ADDRESS: u64 = 0x7_0000_0000;
@@ -28,6 +30,7 @@ struct Side {
     told: u16,
     taken: u16,
     used: u16,
+    vector: u16,
 }
 
 /// The model card and the driver's DMA buffer. It does nothing by itself:
@@ -42,6 +45,11 @@ pub struct Card {
     /// Vanish at this step.
     pub gone_at: Option<u32>,
     pub steps: u32,
+    /// Interrupts raised: frames received, frames sent, link changes.
+    pub interrupts: [u32; 3],
+    /// Entries in the card's MSI-X table.
+    pub vectors: u16,
+    link_vector: u16,
     lied: bool,
     dma: [u8; DMA_BYTES],
     sides: [Side; 2],
@@ -58,6 +66,9 @@ impl Default for Card {
             gone: None,
             gone_at: None,
             steps: 0,
+            interrupts: [0; 3],
+            vectors: 3,
+            link_vector: 0xFFFF,
             lied: false,
             dma: [0xA5; DMA_BYTES],
             sides: [Side::default(); 2],
@@ -70,10 +81,19 @@ impl Default for Card {
 
 impl Card {
     /// Bring the driver up on this card.
-    pub fn start(&mut self) -> Result<Network, Error> {
+    pub fn start(&mut self, vectors: Option<Vectors>) -> Result<Network, Error> {
         // The block model's capabilities: both devices look alike there.
         let layout = crate::fuzz::find(&[])?;
-        Network::start(self, layout)
+        Network::start(self, layout, vectors)
+    }
+
+    /// What a vector register holds after `value` was written to it.
+    fn entry(&self, value: u32) -> u16 {
+        if value < self.vectors.into() {
+            value as u16
+        } else {
+            0xFFFF
+        }
     }
 
     fn at(address: u64, len: usize) -> usize {
@@ -124,6 +144,18 @@ impl Card {
         self.dma[o + 4..o + 8].copy_from_slice(&lie.written.unwrap_or(written).to_le_bytes());
         let o = Self::at(ring + 2, 2);
         self.dma[o..o + 2].copy_from_slice(&index.to_le_bytes());
+        let s = self.sides[side];
+        if self.word(s.rings[1]) & 1 == 0 && s.vector != 0xFFFF {
+            self.interrupts[side] += 1;
+        }
+    }
+
+    /// The cable is plugged in or pulled.
+    pub fn link(&mut self, up: bool) {
+        self.config[6] = up.into();
+        if self.link_vector != 0xFFFF {
+            self.interrupts[2] += 1;
+        }
     }
 
     /// A frame arrives. `false` if the driver gave no buffer for it.
@@ -167,10 +199,12 @@ impl Platform for Card {
         }
         match offset {
             0x04 => (self.features >> (32 * self.half[0])) as u32,
+            0x10 => self.link_vector.into(),
             0x12 => 2,
             0x14 => self.status,
             0x15 => 0,
             0x18 => 256,
+            0x1A => self.sides[self.selected].vector.into(),
             0x1C => self.sides[self.selected].enabled.into(),
             0x1E => self.selected as u32,
             0x200..0x208 if bytes == 1 => self.config[offset as usize - 0x200].into(),
@@ -196,7 +230,14 @@ impl Platform for Card {
                 self.status = value;
                 if value == 0 {
                     self.sides = [Side::default(); 2];
+                    self.link_vector = 0xFFFF;
                 }
+            }
+            0x10 => self.link_vector = self.entry(value),
+            0x1A => {
+                let side = self.sides[self.selected];
+                assert!(!side.enabled, "a vector is set before the queue");
+                self.sides[self.selected].vector = self.entry(value);
             }
             0x16 => self.selected = value as usize,
             0x18 => assert_eq!(value, BUFFERS as u32),
@@ -259,7 +300,7 @@ fn frame(n: u32, len: usize) -> [u8; LARGEST_FRAME] {
 /// check that frames stay whole and in order until the card lies.
 pub fn run(data: &[u8]) {
     let mut card = Card::default();
-    let mut network = card.start().expect("an honest card starts");
+    let mut network = card.start(None).expect("an honest card starts");
     // Numbers of the next frame to send, to see on the wire, to deliver and
     // to receive.
     let [mut sent, mut wired, mut delivered, mut received] = [0u32; 4];
@@ -352,5 +393,18 @@ pub fn run(data: &[u8]) {
         assert!(!gone || result == Err(NetworkError::Gone));
         gone |= result == Err(NetworkError::Gone);
         assert!(lied || !gone, "an honest card is not given up");
+    }
+    assert_eq!(card.interrupts, [0; 3], "it was asked for none");
+
+    // A card that is still there can be started again, and is honest then.
+    if gone && card.gone.is_none() {
+        let mut network = card.start(None).expect("it was reset");
+        let f = frame(7, 100);
+        assert!(network.send(&mut card, &f[..100]).is_ok());
+        assert_eq!(card.transmit(&mut buffer, Lie::default()), Some(100));
+        assert!(buffer[..100] == f[..100]);
+        assert!(card.deliver(&f[..100], Lie::default()));
+        assert_eq!(network.receive(&mut card, &mut buffer), Ok(Some(100)));
+        assert!(buffer[..100] == f[..100]);
     }
 }

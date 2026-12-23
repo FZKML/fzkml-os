@@ -3,8 +3,8 @@
 //! hold whatever a device answers.
 
 use crate::{
-    Address, ConfigSpace, FUNCTION_WINDOW, Function, MAX_BARS, Space, Window, bars, bus_master,
-    enumerate, interrupts, quiesce,
+    Address, ConfigSpace, FUNCTION_WINDOW, Function, IDLE_MS, MAX_BARS, RESET_MS, RETURN_MS, Space,
+    Window, bars, bus_master, enumerate, interrupts, quiesce, reset,
 };
 
 const FUNCTIONS: usize = 4;
@@ -32,6 +32,8 @@ struct Bytes {
     words: [[u32; BYTES / 4]; FUNCTIONS],
     fixed: [u32; MAX_BARS],
     accesses: u32,
+    /// Capabilities may be written now: MSI-X or a reset is being tried.
+    capabilities: bool,
 }
 
 impl ConfigSpace for Bytes {
@@ -61,6 +63,7 @@ impl ConfigSpace for Bytes {
                 let fixed = self.fixed[word - 4] | if old & 1 != 0 { 0x3 } else { 0xF };
                 value & !fixed | old & fixed
             }
+            0x40..0x100 if self.capabilities => value,
             _ => panic!("a write to register {offset:#x}"),
         };
     }
@@ -72,6 +75,7 @@ pub fn run(data: &[u8]) {
         words: [[0; BYTES / 4]; FUNCTIONS],
         fixed: [0; MAX_BARS],
         accesses: 0,
+        capabilities: false,
     };
     let (shape, config) = data.split_at(data.len().min(MAX_BARS));
     for (fixed, bits) in space.fixed.iter_mut().zip(shape) {
@@ -126,5 +130,20 @@ pub fn run(data: &[u8]) {
         if quiesce(&mut space, f).is_ok() && f.bridge.is_none() {
             assert!(!bus_master(&mut space, f.at));
         }
+        space.capabilities = true;
+        if let Ok(routes) = routes
+            && let Some(x) = routes.msix
+        {
+            let _ = x.enable(&mut space, f.at, true);
+        }
+        space.accesses = 0;
+        let mut slept = 0;
+        if reset(&mut space, f, &mut |ms| slept += ms).is_ok() {
+            assert!(f.bridge.is_none() && !bus_master(&mut space, f.at));
+        }
+        // However it answers, the wait and the work are bounded.
+        assert!(slept <= IDLE_MS + RESET_MS + RETURN_MS);
+        assert!(space.accesses <= 512);
+        space.capabilities = false;
     }
 }
