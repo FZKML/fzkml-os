@@ -506,6 +506,18 @@ pub(crate) static TESTS: &[Test] = &[
         run: shm_ipc_buffer_revoked,
     },
     Test {
+        name: "log.record-latency",
+        expect: Expect::Pass,
+        suite: true,
+        run: log_record_latency,
+    },
+    Test {
+        name: "log.panic-in-a-record",
+        expect: Expect::Panic,
+        suite: false,
+        run: log_panic_in_a_record,
+    },
+    Test {
         name: "selftest.should-panic",
         expect: Expect::Panic,
         suite: false,
@@ -884,6 +896,92 @@ fn lock_held_across_switch(_: &BootInfo<'_>) -> Result<(), &'static str> {
     let _guard = lock.lock();
     sched::yield_now();
     Err("switched with a lock held")
+}
+
+/// How late a program that logs without a pause makes a thread of higher
+/// priority. A record is printed under a spinlock, so without preemption, but
+/// that thread must get its turn after the record it woke up in, not after
+/// many. An emulated UART takes a byte at once; a real one needs 87 us for
+/// each at 115200 baud, so this measures the kernel's part and says what the
+/// wire would add.
+fn log_record_latency(info: &BootInfo<'_>) -> Result<(), &'static str> {
+    const ROUNDS: u64 = 100;
+    let record = [0xFF; fzkml_abi::MAX_LOG_RECORD];
+    // Alone, for comparison.
+    let mut one = 0;
+    for _ in 0..10 {
+        let start = clock::now_ns();
+        serial::log_write(&record);
+        one = one.max(clock::now_ns() - start);
+    }
+    let result = scheduled(|| {
+        // A record that made a switch wait must do it at its end. Here a
+        // thread of higher priority wakes in the middle of most records.
+        static STOP_URGENT: AtomicBool = AtomicBool::new(false);
+        fn urgent(_: u64) {
+            while !STOP_URGENT.load(Relaxed) {
+                sched::sleep_ns(MS);
+            }
+        }
+        STOP_URGENT.store(false, Relaxed);
+        let own = sched::priority(sched::current()).map_err(|_| "no priority")?;
+        let u = sched::spawn("urgent", own + 1, urgent, 0).map_err(|_| "no thread")?;
+        let mut owed = 0;
+        for _ in 0..ROUNDS {
+            serial::log_write(&record);
+            owed += u64::from(sched::owes_switch());
+        }
+        STOP_URGENT.store(true, Relaxed);
+        sched::join(u).map_err(|_| "join refused")?;
+        kprintln!("fzkml-log: {owed} of {ROUNDS} records ended with a switch still owed");
+        check(owed == 0, "a record ended without the switch it held up")?;
+
+        let (p, data) = user_process(&record)?;
+        let id = caps::adopt(&p, TEST_SLOT, TEST_PROCESS).map_err(|_| "not adopted")?;
+        caps::with(|c| {
+            c.create_boot_object(ObjectType::KernelLog, TEST_SLOT + 2, 0, caps::Payload::None)?;
+            c.grant(TEST_SLOT + 2, (id, 1), Right::Write.bit())
+        })
+        .map_err(|_| "no log capability")?;
+        // This thread has a higher priority than the program's.
+        let t = start_program(&p, 35)?;
+        check(
+            own > sched::priority(t).map_err(|_| "no priority")?,
+            "not of higher priority",
+        )?;
+        let (mut total, mut worst, mut records) = (0, 0, 0);
+        for _ in 0..ROUNDS {
+            let (before, due) = (read_frame(info, data, 64), clock::now_ns() + MS);
+            sched::sleep_ns(MS);
+            let late = clock::now_ns().saturating_sub(due);
+            total += late;
+            worst = worst.max(late);
+            records = records.max(read_frame(info, data, 64) - before);
+        }
+        p.kill();
+        sched::join(t).map_err(|_| "join refused")?;
+        // The prefix, four characters for each byte, and CR LF; ten bits each.
+        let sent = fzkml_klog::USER_PREFIX.len() as u64 + 4 * record.len() as u64 + 2;
+        kprintln!(
+            "fzkml-log: a record of {sent} characters takes up to {} us; a thread of higher priority woke {} us late on average, {} us at worst, and {records} records at most were logged while it slept 1 ms; at 115200 baud a record takes {} us on the wire",
+            one / 1000,
+            total / ROUNDS / 1000,
+            worst / 1000,
+            sent * 10 * 1_000_000 / 115_200
+        );
+        check(records > 0, "the program did not log")
+    });
+    clear_test_slots();
+    result
+}
+
+/// A panic while a program's record is being printed is the kernel's own line,
+/// not the rest of that record, which the harness skips.
+fn log_panic_in_a_record(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    use core::fmt::Write as _;
+    let mut line = serial::line();
+    let _ = write!(line, "{}half of a record", fzkml_klog::USER_PREFIX);
+    panic!("in the middle of a record");
 }
 
 fn selftest_should_panic(_: &BootInfo<'_>) -> Result<(), &'static str> {
@@ -2249,6 +2347,22 @@ mod user_programs {
         "    inc rax",
         "    mov [rbx], rax",
         "    mov rax, [0x800000]",
+        "    ud2",
+        ".org fzkml_user_start + 35 * 128", // 35: log the data page's first 256 bytes for ever
+        "    mov rbx, rdi",
+        "2:  mov eax, 64",
+        "    mov edi, 1",
+        "    mov rsi, rbx",
+        "    mov edx, 256",
+        "    xor r10d, r10d",
+        "    xor r8d, r8d",
+        "    xor r9d, r9d",
+        "    syscall",
+        "    test rax, rax",
+        "    jne 3f",
+        "    inc qword ptr [rbx + 512]",
+        "    jmp 2b",
+        "3:  mov [rbx + 520], rax",
         "    ud2",
         "fzkml_user_end:",
         ".popsection",
