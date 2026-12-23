@@ -28,6 +28,9 @@ pub(crate) fn count(vector: u8) -> u64 {
 pub(crate) fn handle(vector: u8) {
     COUNTS[usize::from(vector)].fetch_add(1, Relaxed);
     match vector {
+        // Raised by software in one test, so there is nothing to acknowledge.
+        #[cfg(feature = "qemu-test")]
+        crate::ktest::HANDLER_VECTOR => crate::ktest::in_handler(),
         // Spurious interrupts from the masked 8259s and from the local
         // APIC take no end of interrupt.
         v if (PIC_BASE..PIC_BASE + 16).contains(&v) => {}

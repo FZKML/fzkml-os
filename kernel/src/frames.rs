@@ -16,8 +16,7 @@
 //!
 //! The allocator lives behind a plain [`SpinLock`]: ADR 0006 forbids
 //! allocation in interrupt context, so no handler ever takes this lock.
-//! The debug assertion that enforces that rule needs the interrupt-depth
-//! counter from KOS-204 and comes with it.
+//! [`with`] asserts that in debug builds (KOS-207).
 
 use core::fmt;
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -54,8 +53,7 @@ struct Ready {
 
 /// What [`with`] lends: the allocator, and for checks, the regions it was
 /// built from and where its bitmaps are.
-// Only the in-kernel tests borrow the whole allocator; the page tables and
-// stacks (KOS-205) use the helpers below.
+// Only the in-kernel tests look at the regions and the storage.
 #[cfg_attr(not(feature = "qemu-test"), allow(dead_code))]
 #[derive(Debug)]
 pub(crate) struct Frames<'a> {
@@ -145,8 +143,8 @@ pub(crate) fn init(info: &BootInfo<'_>) -> Result<Stats, InitError> {
 
 /// Run `f` with the allocator, or return `None` before [`init`]. Never call
 /// this from an interrupt or exception handler (ADR 0006).
-#[cfg_attr(not(feature = "qemu-test"), allow(dead_code))]
 pub(crate) fn with<R>(f: impl FnOnce(&mut Frames<'_>) -> R) -> Option<R> {
+    crate::exceptions::assert_not_in_handler("frame allocator use");
     let mut state = FRAMES.lock();
     let State { regions, ready, .. } = &mut *state;
     let ready = ready.as_mut()?;

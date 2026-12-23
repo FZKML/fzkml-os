@@ -6,10 +6,10 @@ ID from here, and an ID that has no record here cannot be cited.
 
 | Record | Machine ID | Status |
 |---|---|---|
-| [`reference-x86_64.md`](reference-x86_64.md) | `ref-x86_64-01` | **Pending: no board named yet** (KOS-003, [#4](https://github.com/FZKML/fzkml-os/issues/4)) |
+| [`reference-x86_64.md`](reference-x86_64.md) | `ref-x86_64-01` | **Board chosen: Supermicro X11SCL-IF. Arrived, not measured yet** (KOS-003, [#4](https://github.com/FZKML/fzkml-os/issues/4)) |
 
-Choosing the board is the maintainer's decision. Until a board is named, the
-physical gates stay blocked:
+The maintainer chose the board on 2026-12-22, and it has arrived. Until it is
+measured and recorded, the physical gates stay blocked:
 
 - KOS-111 ([#28](https://github.com/FZKML/fzkml-os/issues/28));
 - KOS-112 ([#29](https://github.com/FZKML/fzkml-os/issues/29));
@@ -18,8 +18,8 @@ physical gates stay blocked:
 - KOS-512 ([#87](https://github.com/FZKML/fzkml-os/issues/87)).
 
 The physical drivers, KOS-405 ([#67](https://github.com/FZKML/fzkml-os/issues/67))
-and KOS-503 ([#78](https://github.com/FZKML/fzkml-os/issues/78)), cannot be
-scoped either. QEMU work continues regardless.
+and KOS-503 ([#78](https://github.com/FZKML/fzkml-os/issues/78)), need the
+measured PCI IDs before they start. QEMU work continues regardless.
 
 ## Test matrix
 
