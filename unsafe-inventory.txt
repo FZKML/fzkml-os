@@ -93,7 +93,7 @@ fzkml-kernel	kernel/src/frames.rs	alloc_zeroed	unsafe-block	102a7f429415
 fzkml-kernel	kernel/src/frames.rs	physmap_words	unsafe-block	a140028de1f4
 fzkml-kernel	kernel/src/heap.rs	<impl Backing for KernelPages>::read	unsafe-block	d1a5c0893ad7
 fzkml-kernel	kernel/src/heap.rs	<impl Backing for KernelPages>::write	unsafe-block	9aeeaf8f9e15
-fzkml-kernel	kernel/src/heap.rs	<impl GlobalAlloc for Global>	unsafe-impl	87e43c28cc60
+fzkml-kernel	kernel/src/heap.rs	<impl GlobalAlloc for Global>	unsafe-impl	80d6c8d9fd92
 fzkml-kernel	kernel/src/heap.rs	<impl GlobalAlloc for Global>::alloc	unsafe-fn	b58105a25d3f
 fzkml-kernel	kernel/src/heap.rs	<impl GlobalAlloc for Global>::dealloc	unsafe-block	13a34e8c8b90
 fzkml-kernel	kernel/src/heap.rs	<impl GlobalAlloc for Global>::dealloc	unsafe-fn	63bfb72de38e
