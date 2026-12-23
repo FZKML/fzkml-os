@@ -119,10 +119,16 @@ fn every_way_to_spoil_it() {
         &with([file("a", b"1"), file("b", b""), file("a", b"2")].concat()),
         E::DuplicateName,
     );
+    rejected(&entry(b"TRAILER!!!", 0, 1, b"data"), E::BadTrailer);
+}
+
+// Every name is compared with all before it, which takes Miri many minutes.
+#[test]
+#[cfg_attr(miri, ignore)]
+fn takes_as_many_files_as_it_says() {
     let many = |n: usize| with((0..n).flat_map(|i| file(&i.to_string(), b"")).collect());
     parse(&many(MAX_FILES)).unwrap();
-    rejected(&many(MAX_FILES + 1), E::TooManyFiles);
-    rejected(&entry(b"TRAILER!!!", 0, 1, b"data"), E::BadTrailer);
+    rejected(&many(MAX_FILES + 1), CpioError::TooManyFiles);
 }
 
 #[test]
