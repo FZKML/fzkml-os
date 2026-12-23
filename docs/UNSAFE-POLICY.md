@@ -387,7 +387,9 @@ such a checkout, so the bytes compiled there would not be the ones signed.
     whether a listed key signed it, and needs no key. Followed by files or
     directories (`main boot/bios/src kernel/src/heap.rs`), it signs the
     unsigned sites in them, so the work can be done in parts small enough
-    to read. It makes the same checks as for a PR (main's audit must find
+    to read. `main governance/unsafe-allowlist.toml` does the same for the
+    allow-list's entries, which a change merged without a sign-off also
+    leaves unsigned. It makes the same checks as for a PR (main's audit must find
     that the inventory is what the code gives; every site and every file it
     includes is shown whole, escaped; the answer must be `yes`) and pushes
     the tag `unsafe-later/DIGEST/LOGIN`, whose message starts

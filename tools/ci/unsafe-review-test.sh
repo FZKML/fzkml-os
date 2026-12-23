@@ -1841,7 +1841,17 @@ PY
     "later review by @author<TAB>k<TAB>a/x.rs<TAB>f<TAB>" "unsigned<TAB>k<TAB>b/y.rs<TAB>g<TAB>"
   later a
   later_is "signed sites are not signed again" 0 "nothing to sign"
-  later_ref="$(git ls-remote --tags --refs origin 'unsafe-later/*' | cut -f2)"
+  later_is_allow='review.approvals = 1'
+  later governance/unsafe-allowlist.toml
+  later_is "signs the allow-list's entries, and no site with them" 0 "$later_is_allow" \
+    "still unsigned: 1 of 3" "Allow-list entries still unsigned: 0 of"
+  policy 2 '[]' && git push -q origin HEAD:main
+  later
+  later_is "a changed allow-list value is unsigned again, the rest is not" 0 \
+    "unsigned<TAB>review.approvals = 2" "later review by @author<TAB>review.reviewers" "2 of 3 signed"
+  policy 1 '[]' && git push -q origin HEAD:main
+  later_ref="$(git ls-remote --tags --refs origin 'unsafe-later/*' | cut -f2 | while read -r t; do
+    git fetch -q origin "+$t:refs/probe" && git cat-file tag refs/probe | grep -q 'a/x.rs' && echo "$t"; done)"
 
   # It approves nothing in the gate. main drops a signed site; a PR brings
   # exactly that site back.

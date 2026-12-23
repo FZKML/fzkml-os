@@ -49,7 +49,9 @@
 #   unsafe-signoff.sh main            which unsafe sites on main are signed;
 #                                     read-only, needs no key
 #   unsafe-signoff.sh main PATH...    show and sign the unsigned sites of
-#                                     these files or directories
+#                                     these files or directories; for
+#                                     governance/unsafe-allowlist.toml, its
+#                                     unsigned entries
 #
 # It shows and checks the code as above, and signs the tag
 # unsafe-later/DIGEST/LOGIN with a message of its own. The unsafe-review
@@ -329,6 +331,8 @@ added_title="Sites in full, as they are on main"
 lower() { LC_ALL=C tr '[:upper:]' '[:lower:]'; }
 repo_lc="$(lower <<<"$REPO")"
 : >"$work/signed"
+allow_path=governance/unsafe-allowlist.toml
+: >"$work/signed-allow"
 if $keys_listed; then
   while IFS= read -r ref; do
     [[ -n "$ref" ]] || continue
@@ -351,6 +355,8 @@ if $keys_listed; then
       -c gpg.ssh.allowedSignersFile="$work/allowed_signers" -c gpg.program=false \
       -c gpg.ssh.revocationFile= verify-tag --raw "$ref" 2>&1)" || continue
     grep -q "^Good \"git\" signature for $tag_login with " <<<"$verified" || continue
+    grep -F "$(printf '+\t%s\t' "$allow_path")" "$work/body" | grep '^+' |
+      sed "s/^+/$kind	$tag_login/" >>"$work/signed-allow" || true
     k="$kind" l="$tag_login" awk -F'\t' '$1 == "+" && $2 == "unsafe-inventory.txt" {
       sub(/^[^\t]*\t[^\t]*\t/, ""); print ENVIRON["k"] "\t" ENVIRON["l"] "\t" $0 }' \
       "$work/body" >>"$work/signed"
@@ -371,10 +377,22 @@ awk -F'\t' '
   $1 == "unsafe-inventory.txt" { sub(/^[^\t]*\t/, "")
     print (($0 in by) ? by[$0] : "unsigned") "\t" $0 }' \
   "$work/signed" "$work/state" >"$work/status"
+# The allow-list's entries the same way, as STATUS<TAB>ENTRY.
+p="$allow_path" awk -F'\t' '
+  FILENAME == ARGV[1] { how = ($1 == "unsafe-later") ? "later review" : "PR sign-off"
+    who = $2; sub(/^[^\t]*\t[^\t]*\t[^\t]*\t/, "")
+    if (!($0 in by)) by[$0] = how " by @" who
+    next }
+  $1 == ENVIRON["p"] { sub(/^[^\t]*\t/, "")
+    print (($0 in by) ? by[$0] : "unsigned") "\t" $0 }' \
+  "$work/signed-allow" "$work/state" >"$work/allow-status"
+a_all="$(wc -l <"$work/allow-status" | tr -d ' ')"
+a_open="$(awk -F'\t' '$1 == "unsigned"' "$work/allow-status" | wc -l | tr -d ' ')"
 n_all="$(wc -l <"$work/status" | tr -d ' ')"
 n_open="$(awk -F'\t' '$1 == "unsigned"' "$work/status" | wc -l | tr -d ' ')"
 if [[ "$mode" == report ]]; then
   echo "Unsafe sites on main (${trusted:0:12}) in $REPO: $((n_all - n_open)) of $n_all signed"
+  echo "Allow-list entries: $((a_all - a_open)) of $a_all signed"
   $keys_listed || echo "$signers_path on main lists no key, so nothing can count as signed yet."
   echo
   echo "== By file: signed / all =="
@@ -385,6 +403,9 @@ if [[ "$mode" == report ]]; then
   echo "== Every site: status, crate, file, item, kind, digest =="
   show <"$work/status"
   echo
+  echo "== Every allow-list entry: status, entry =="
+  show <"$work/allow-status"
+  echo
   echo "\"PR sign-off\": the site was in a pull request's signed unsafe change."
   echo "\"later review\": the maintainer signed it after it had merged. That is not a"
   echo "second-person or independent review, and does not say it was signed when it merged."
@@ -393,6 +414,11 @@ fi
 : >"$work/entries"
 for path in "$@"; do
   path="${path%/}"
+  if [[ "$path" == "$allow_path" ]]; then
+    p="$allow_path" awk -F'\t' '$1 == "unsigned" {
+      sub(/^[^\t]*\t/, ""); print "+\t" ENVIRON["p"] "\t" $0 }' "$work/allow-status" >>"$work/entries"
+    continue
+  fi
   p="$path" awk -F'\t' '$3 == ENVIRON["p"] || index($3, ENVIRON["p"] "/") == 1 {
     found = 1; if ($1 == "unsigned") { sub(/^[^\t]*\t/, ""); print "+\tunsafe-inventory.txt\t" $0 } }
     END { exit !found }' "$work/status" >>"$work/entries" ||
@@ -400,7 +426,7 @@ for path in "$@"; do
 done
 LC_ALL=C sort -u -o "$work/entries" "$work/entries"
 if [[ ! -s "$work/entries" ]]; then
-  echo "Every unsafe site on main in $* is signed already; nothing to sign."
+  echo "Everything on main in $* is signed already; nothing to sign."
   exit 0
 fi
 fi
@@ -669,7 +695,9 @@ done < <(git ls-remote --refs origin "refs/tags/$ns" "refs/tags/$ns/$digest" \
 git push --quiet --force origin "refs/tags/$tag"
 echo "Signed and pushed $tag."
 if [[ "$mode" == later ]]; then
-  echo "Unsafe sites on main still unsigned: $((n_open - n_entries)) of $n_all."
+  n_allow="$(p="$allow_path" awk -F'\t' '$2 == ENVIRON["p"]' "$work/entries" | wc -l | tr -d ' ')"
+  echo "Unsafe sites on main still unsigned: $((n_open - n_entries + n_allow)) of $n_all."
+  echo "Allow-list entries still unsigned: $((a_open - n_allow)) of $a_all."
   exit 0
 fi
 
