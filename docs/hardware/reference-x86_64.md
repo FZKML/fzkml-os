@@ -34,7 +34,7 @@ The **Source** column says how each value is obtained:
 Collected on 2026-12-22 from **search-result summaries** of the pages linked
 here. The pages themselves could not be opened from the development
 environment, and nobody has read the manual for this record. Check each row in
-the manual (MNL-2088, chapters 1, 2 and 4) **before buying**, then on the board.
+the manual (MNL-2088, chapters 1, 2 and 4), then on the board, which has arrived.
 
 | Criterion | Published claim | Source | State |
 |---|---|---|---|
@@ -44,7 +44,7 @@ the manual (MNL-2088, chapters 1, 2 and 4) **before buying**, then on the board.
 | M4 storage | Four SATA ports on the Intel C242 chipset; one M.2 2280 M-key slot, SATA or PCIe 3.0 x4 | [product page][product] | **Not confirmed:** that SATA can run in AHCI mode, and that NVMe is not behind a RAID remapping option |
 | M5 Ethernet | Two Intel I210 ports | [product page][product] | To confirm: exact part and PCI ID |
 | M6 power restore | — | — | **Not found.** Look for "Restore on AC Power Loss" |
-| M7 obtainable | One distributor lists the board as end of life | [SHI][shi] | **Risk:** price and stock to be checked, and a second unit bought or reserved early |
+| M7 obtainable | One distributor lists the board as end of life | [SHI][shi] | One unit obtained. **Risk:** a replacement may be hard to find; a second unit is the maintainer's decision |
 | S1 legacy boot | "Boot Mode Select" offers Legacy, UEFI and Dual | [manual][manual] | To confirm. If it holds, no second board is needed for KOS-112 |
 | S2 IOMMU | — | — | **Not found** for this board. Needs VT-d in the chosen CPU as well |
 | S3 firmware | Vendor firmware | — | Not inspectable. Recovery procedure to be read from the manual |
@@ -53,8 +53,9 @@ the manual (MNL-2088, chapters 1, 2 and 4) **before buying**, then on the board.
 | S6 headless | Graphics from the BMC | [product page][product] | Met if the claim holds |
 | Memory | Two DDR4 ECC UDIMM slots. Manual revision 1.1 says 64 GB, revision 1.0 says 32 GB | [manual][manual] | Sources differ by revision |
 
-**Do not buy** if M3, M4 or M6 turns out not to hold: the board would then
-fail a **must** criterion, and the choice goes back to the maintainer.
+The board was obtained before these rows were checked. If M3, M4 or M6 turns
+out not to hold, it fails a **must** criterion, and the choice goes back to the
+maintainer. Measure those three first.
 
 [product]: https://www.supermicro.com/en/products/motherboard/x11scl-if
 [manual]: https://www.supermicro.com/manuals/motherboard/X11/MNL-2088.pdf
@@ -169,3 +170,4 @@ Needed only if legacy boot is unavailable above.
 |---|---|---|---|
 | 0 | — | Template; no board named | — |
 | 1 | 2026-12-22 | Board model chosen by the maintainer; published claims listed for checking; nothing measured | — |
+| 2 | 2026-12-23 | Arrival, test owner and location recorded as the owner reported them; nothing measured | — |
