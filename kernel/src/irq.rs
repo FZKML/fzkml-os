@@ -48,21 +48,25 @@ pub(crate) fn handle(vector: u8) {
 #[allow(unsafe_code)]
 pub(crate) fn enable() {
     // SAFETY: the IDT has a gate for every vector, so any interrupt that
-    // arrives is handled.
-    unsafe { core::arch::asm!("sti", options(nomem, nostack)) };
+    // arrives is handled. No `nomem`: a compiler barrier, so accesses made
+    // with interrupts masked cannot move after it.
+    unsafe { core::arch::asm!("sti", options(nostack)) };
 }
 
 /// Mask interrupts on this CPU.
 #[allow(unsafe_code)]
 pub(crate) fn disable() {
-    // SAFETY: masking interrupts cannot break any invariant.
-    unsafe { core::arch::asm!("cli", options(nomem, nostack)) };
+    // SAFETY: masking interrupts cannot break any invariant. No `nomem`: a
+    // compiler barrier, so accesses that need interrupts masked cannot move
+    // before it.
+    unsafe { core::arch::asm!("cli", options(nostack)) };
 }
 
 /// Wait for the next interrupt.
 #[allow(unsafe_code)]
 pub(crate) fn wait() {
     // SAFETY: `sti; hlt` takes the interrupt that ends the halt (the `sti`
-    // shadow covers the `hlt`), and leaves interrupts enabled.
-    unsafe { core::arch::asm!("sti", "hlt", options(nomem, nostack)) };
+    // shadow covers the `hlt`), and leaves interrupts enabled. No `nomem`:
+    // the handler writes memory, which the caller may read next.
+    unsafe { core::arch::asm!("sti", "hlt", options(nostack)) };
 }
