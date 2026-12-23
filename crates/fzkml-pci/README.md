@@ -34,7 +34,10 @@ Record them again with the pinned QEMU:
 python3 -I tools/fixtures/pci_snapshot.py write
 ```
 
-BAR sizes are measured against a model of the registers built from the sizes
-in QEMU's list, because a recording cannot answer writes. Measuring on a live
-machine is part of KOS-403's acceptance test, and so is the comparison with
-the reference board's IDs. Neither has been done.
+A recording cannot answer writes, so there the BAR sizes are measured against
+a model of the registers. [`tools/qtest`](../../tools/qtest) measures them on
+QEMU's live devices instead, and reads their MSI-X tables. It runs in
+`os-qemu` and needs no guest.
+
+Not done: running inside FZKML OS, and the comparison with the reference
+board's IDs that KOS-403's acceptance test asks for.

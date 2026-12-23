@@ -1,0 +1,19 @@
+[package]
+name = "fzkml-qtest"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Drive QEMU's device models from host tests, without a guest (KOS-403)"
+
+[lib]
+doctest = false
+
+[dependencies]
+fzkml-pci = { path = "../../crates/fzkml-pci" }
+serde_json = "=1.0.157"
+
+[lints]
+workspace = true

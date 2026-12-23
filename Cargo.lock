@@ -271,6 +271,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "fzkml-qtest"
+version = "0.1.0"
+dependencies = [
+ "fzkml-pci",
+ "serde_json",
+]
+
+[[package]]
 name = "fzkml-symbolize"
 version = "0.1.0"
 dependencies = [
