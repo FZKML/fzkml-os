@@ -1,0 +1,20 @@
+[package]
+name = "fzkml-abi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "ABI v0 numbers and layouts (ADR 0007, ADR 0008), shared by the kernel and user space"
+
+[lib]
+bench = false
+doctest = false
+
+[dependencies]
+# Ledger: compliance/dependencies.toml. Only `derive`; no `std`, no `alloc`.
+zerocopy = { version = "=0.8.66", default-features = false, features = ["derive"] }
+
+[lints]
+workspace = true

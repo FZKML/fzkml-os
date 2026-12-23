@@ -37,6 +37,7 @@
 #![no_std]
 
 mod build;
+mod dump;
 mod encode;
 mod validate;
 
@@ -44,6 +45,7 @@ mod validate;
 pub mod fuzz;
 
 pub use build::{BuildError, Range, build_map};
+pub use dump::{DUMP_PREFIX, DUMP_VERSION, dump};
 pub use encode::{BootInfoParts, EncodeError};
 pub use validate::{BootInfo, parse, validate};
 

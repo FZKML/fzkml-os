@@ -28,6 +28,10 @@ class Rules(unittest.TestCase):
     def test_hardware_docs_select_the_matrix(self):
         self.assertEqual(on(classify.classify(["docs/hardware/test-matrix.md"])), {"test-matrix"})
 
+    def test_abi_adrs_select_the_build(self):
+        for adr in ("0007-capabilities.md", "0008-process-and-ipc-abi.md"):
+            self.assertEqual(on(classify.classify([f"docs/adr/{adr}"])), {"build"})
+
     def test_kernel_change(self):
         self.assertEqual(
             on(classify.classify(["kernel/src/vm.rs"])),
@@ -49,6 +53,7 @@ class Rules(unittest.TestCase):
         self.assertEqual(on(classify.classify(["tools/ci/os-qemu.sh"])), {"qemu"})
         self.assertEqual(on(classify.classify(["tools/ci/unsafe-review-gate.sh"])), {"unsafe"})
         self.assertEqual(on(classify.classify(["tools/ci/milestones.py"])), {"build", "kernel"})
+        self.assertEqual(on(classify.classify(["tools/ci/deps-tool-negative.sh"])), {"deps"})
 
     def test_unknown_path_selects_everything(self):
         v = classify.classify(["docs/x.md", "brand-new-dir/file"])
@@ -65,6 +70,8 @@ class Rules(unittest.TestCase):
         for path, lanes in [
             ("tools/ci/dual_boot.py", {"build", "qemu", "kernel"}),
             ("tools/ci/test_dual_boot.py", {"build"}),
+            ("tools/ci/bootinfo_diff.py", {"build", "kernel"}),
+            ("tools/ci/test_bootinfo_diff.py", {"build"}),
             ("tools/ci/ci-diag.sh", {"build", "qemu", "image", "kernel"}),
             ("tools/ci/install-qemu.sh", {"qemu", "kernel"}),
         ]:
