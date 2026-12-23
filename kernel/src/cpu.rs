@@ -18,8 +18,10 @@
 //! them. They live in the kernel image and are never freed.
 
 use core::arch::asm;
-use core::arch::x86_64::__cpuid_count;
+use core::arch::x86_64::{__cpuid, __cpuid_count};
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
+
+use fzkml_entropy::Instruction;
 
 pub(crate) const KERNEL_CS: u16 = 0x08;
 pub(crate) const KERNEL_DS: u16 = 0x10;
@@ -367,6 +369,41 @@ fn disable_vector_state() {
     unsafe { asm!("mov cr0, {}", in(reg) cr0, options(nostack, preserves_flags)) };
     // FSGSBASE too: the FS and GS bases are not saved either (A11).
     write_cr4(read_cr4() & !(CR4_OSFXSR | CR4_OSXMMEXCPT | CR4_FSGSBASE | CR4_OSXSAVE));
+}
+
+/// Whether the CPU reports `RDSEED`, and `RDRAND`.
+pub(crate) fn random_instructions() -> (bool, bool) {
+    let max = __cpuid(0).eax;
+    let rdseed = max >= 7 && __cpuid_count(7, 0).ebx & (1 << 18) != 0;
+    let rdrand = max >= 1 && __cpuid(1).ecx & (1 << 30) != 0;
+    (rdseed, rdrand)
+}
+
+/// A random word, or `None` if the CPU has none for some time.
+#[allow(unsafe_code)]
+pub(crate) fn random_word(instruction: Instruction) -> Option<u64> {
+    // Both may run dry while others use them. Intel's advice is 10 tries for
+    // `RDRAND`, which then is broken, and to pause between those of `RDSEED`.
+    for _ in 0..100 {
+        let word: u64;
+        let ok: u8;
+        match instruction {
+            // SAFETY: the CPU has it, or `Entropy` would not ask for it. It
+            // only writes the register and the flags.
+            Instruction::Seed => unsafe {
+                asm!("rdseed {}", "setc {}", out(reg) word, out(reg_byte) ok, options(nomem, nostack));
+            },
+            // SAFETY: as above.
+            Instruction::Rand => unsafe {
+                asm!("rdrand {}", "setc {}", out(reg) word, out(reg_byte) ok, options(nomem, nostack));
+            },
+        }
+        if ok != 0 {
+            return Some(word);
+        }
+        core::hint::spin_loop();
+    }
+    None
 }
 
 fn setup_protection() {

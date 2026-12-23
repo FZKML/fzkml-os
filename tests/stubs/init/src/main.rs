@@ -9,9 +9,16 @@ use core::arch::{asm, naked_asm};
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use fzkml_abi::{
-    ABI_VERSION, CapEntry, Error, ObjectType, Right, START_FLAG_INIT, START_MAGIC, StartInfoHeader,
-    Syscall, slot,
+    ABI_VERSION, CapEntry, EntropyState, Error, ObjectType, Right, START_FLAG_ENTROPY_TEST,
+    START_FLAG_INIT, START_MAGIC, StartInfoHeader, Syscall, slot,
 };
+
+/// The first 32 bytes of the test configuration (KOS-311), as Python's `hmac`
+/// has them too.
+const TEST_OUTPUT: [u8; 32] = [
+    0xea, 0x41, 0xf6, 0x13, 0xc0, 0x7b, 0xb6, 0x18, 0xdd, 0xfe, 0x4a, 0x7e, 0x63, 0xed, 0xa8, 0x93,
+    0x6c, 0xb4, 0x5b, 0x0c, 0xce, 0xa8, 0x3d, 0xd7, 0xd2, 0xae, 0xd9, 0x8a, 0x12, 0x42, 0x4d, 0xe7,
+];
 
 /// In `.data` and `.bss`.
 static DATA: AtomicU64 = AtomicU64::new(0x1234_5678);
@@ -75,6 +82,22 @@ fn exit(status: u64) -> ! {
     }
 }
 
+fn entropy_state() -> EntropyState {
+    let (status, r) = call(Syscall::EntropyStatus, [0; 6]);
+    match EntropyState::from_code(r[0]) {
+        Some(state) if status == 0 => state,
+        _ => exit(98),
+    }
+}
+
+/// What `entropy_get` returned, and what it left in the buffer.
+fn entropy_get() -> (u64, [u8; 32]) {
+    let mut out = [0xAA; 32];
+    let at = (&raw mut out) as u64;
+    let status = call(Syscall::EntropyGet, [at, 32, 0, 0, 0, 0]).0;
+    (status, out)
+}
+
 /// Exit with `number` unless `ok`.
 fn check(number: u64, ok: bool) {
     if !ok {
@@ -104,7 +127,10 @@ extern "sysv64" fn main(start: *const StartInfoHeader, rsp: u64, others: u64) ->
     // SAFETY: the kernel says that StartInfo is here, and nothing changes it.
     let h = unsafe { &*start };
     check(3, h.magic == START_MAGIC && h.abi_version == ABI_VERSION);
-    check(4, h.flags == START_FLAG_INIT);
+    let entropy = entropy_state();
+    let test = entropy == EntropyState::TestDeterministic;
+    let flags = START_FLAG_INIT | if test { START_FLAG_ENTROPY_TEST } else { 0 };
+    check(4, h.flags == flags);
     check(
         5,
         h.stack_virt + h.stack_size == rsp + 8 && h.stack_size == 64 << 10,
@@ -201,7 +227,27 @@ extern "sysv64" fn main(start: *const StartInfoHeader, rsp: u64, others: u64) ->
         core::slice::from_raw_parts(bytes.wrapping_add(h.args_off as usize), h.args_len as usize)
     };
     let wants = |what: &[u8]| args.windows(what.len()).any(|w| w == what);
-    if wants(b"init=null") {
+    let random = [entropy_get(), entropy_get()];
+    let ok = match entropy {
+        EntropyState::Ready => {
+            random.iter().all(|r| r.0 == 0 && r.1 != [0xAA; 32]) && random[0].1 != random[1].1
+        }
+        // The first that anybody asked for.
+        EntropyState::TestDeterministic => random[0] == (0, TEST_OUTPUT),
+        // Nothing, rather than something weak.
+        EntropyState::NotReady | EntropyState::Unavailable => {
+            random == [(Error::NotReady.code(), [0xAA; 32]); 2]
+        }
+    };
+    check(16, ok && entropy_state() == entropy);
+    if wants(b"init=entropy") {
+        // For long enough that timer interrupts come during calls: together
+        // they need the most of the kernel's stack.
+        for _ in 0..500 {
+            check(17, entropy_get().0 == random[0].0);
+        }
+        exit(200 + entropy.code());
+    } else if wants(b"init=null") {
         word(0);
     } else if wants(b"init=guard") {
         word(h.stack_virt - 8);

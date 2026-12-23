@@ -188,6 +188,12 @@ pub(crate) static TESTS: &[Test] = &[
         run: clock_calibrated,
     },
     Test {
+        name: "entropy.firmware-seed-erased",
+        expect: Expect::Pass,
+        suite: true,
+        run: entropy_seed_erased,
+    },
+    Test {
         name: "clock.monotonic",
         expect: Expect::Pass,
         suite: true,
@@ -1067,6 +1073,14 @@ fn clock_hpet_wrap(_: &BootInfo<'_>) -> Result<(), &'static str> {
         }
     }
     Ok(())
+}
+
+/// The firmware's seed is gone once the generator has it (ADR 0003).
+fn entropy_seed_erased(info: &BootInfo<'_>) -> Result<(), &'static str> {
+    let h = info.header();
+    let given = h.entropy_flags.get() & fzkml_boot_info::ENTROPY_FIRMWARE_SEED != 0;
+    kprintln!("ktest: firmware seed given: {given}");
+    check(h.entropy_seed == [0; 32], "the seed is still there")
 }
 
 /// 10^6 reads of the clock never go backwards, nor does the source under
@@ -2695,7 +2709,7 @@ fn syscall_registers_and_errors(info: &BootInfo<'_>) -> Result<(), &'static str>
         match s {
             Syscall::ProcExit | Syscall::EntropyGet | Syscall::TimeMonotonic => {}
             Syscall::ThreadYield => add(with(0), Error::Ok, results),
-            Syscall::EntropyStatus => add(with(0), Error::Ok, &[0]), // NotReady
+            Syscall::EntropyStatus => add(with(0), Error::Ok, &[crate::entropy::state().code()]),
             Syscall::EpReply => add(with(0), Error::NoReplyPending, results),
             _ => {
                 add(with(1), Error::InvalidSlot, results);
@@ -2725,8 +2739,12 @@ fn syscall_registers_and_errors(info: &BootInfo<'_>) -> Result<(), &'static str>
 
 /// A pointer a process may not write, however it is wrong, is an error.
 fn syscall_bad_pointers(info: &BootInfo<'_>) -> Result<(), &'static str> {
-    use fzkml_abi::Error;
+    use fzkml_abi::{EntropyState, Error};
     let end = USER_DATA + PAGE_SIZE;
+    let good = match crate::entropy::state() {
+        EntropyState::NotReady | EntropyState::Unavailable => Error::NotReady,
+        EntropyState::Ready | EntropyState::TestDeterministic => Error::Ok,
+    };
     let cases = [
         (0, 16, Error::InvalidAddress),
         (vm::USER_START - 8, 16, Error::InvalidAddress),
@@ -2741,9 +2759,9 @@ fn syscall_bad_pointers(info: &BootInfo<'_>) -> Result<(), &'static str> {
         (u64::MAX - 7, 16, Error::InvalidAddress), // wraps around
         (USER_DATA, 257, Error::InvalidArgument),
         (USER_DATA, u64::MAX, Error::InvalidArgument),
-        // Good pointers, but there is no generator yet (KOS-311).
-        (end - 16, 16, Error::NotReady),
-        (USER_STACK, 256, Error::NotReady),
+        // Good pointers.
+        (end - 16, 16, good),
+        (USER_STACK, 256, good),
     ];
     scheduled(|| {
         let calls = cases.map(|(addr, len, _)| [74, addr, len, 0, 0, 0, 0]);

@@ -26,8 +26,8 @@
   ],
   "properties": {
     "schema_version": {
-      "description": "1.1.0 adds the optional `screenshots` array; a 1.0.0 record has none.",
-      "enum": ["1.0.0", "1.1.0"]
+      "description": "1.1.0 adds the optional `screenshots` array; a 1.0.0 record has none. 1.2.0 adds the optional `entropy` object.",
+      "enum": ["1.0.0", "1.1.0", "1.2.0"]
     },
     "record_kind": { "enum": ["emulator", "physical"] },
     "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$" },
@@ -150,6 +150,21 @@
         "detected": { "type": "boolean" },
         "message": { "type": ["string", "null"] }
       }
+    },
+    "entropy": {
+      "description": "The kernel's entropy as it last reported it on serial (schema 1.2.0), absent if it did not. `TestDeterministic` is the test configuration (KOS-311): every number `entropy_get` returned is public.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state", "sources"],
+      "properties": {
+        "state": { "enum": ["NotReady", "Ready", "Unavailable", "TestDeterministic"] },
+        "sources": {
+          "enum": ["none", "rdseed", "rdrand", "firmware", "rdseed+firmware", "rdrand+firmware", "fixed-seed"]
+        }
+      },
+      "if": { "properties": { "state": { "const": "TestDeterministic" } } },
+      "then": { "properties": { "sources": { "const": "fixed-seed" } } },
+      "else": { "properties": { "sources": { "not": { "const": "fixed-seed" } } } }
     },
     "environment": {
       "type": "object",

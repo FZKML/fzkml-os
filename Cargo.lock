@@ -242,6 +242,14 @@ name = "fzkml-elf"
 version = "0.0.0"
 
 [[package]]
+name = "fzkml-entropy"
+version = "0.0.0"
+dependencies = [
+ "fzkml-abi",
+ "sha2",
+]
+
+[[package]]
 name = "fzkml-ipc"
 version = "0.0.0"
 dependencies = [
@@ -260,6 +268,7 @@ dependencies = [
  "fzkml-cap",
  "fzkml-cpio",
  "fzkml-elf",
+ "fzkml-entropy",
  "fzkml-ipc",
  "fzkml-maps",
  "fzkml-memory",

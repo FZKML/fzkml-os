@@ -17,7 +17,7 @@ use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use fzkml_abi::{EntropyState, Error, Syscall};
 use fzkml_syscall::{Kernel, Registers};
 
-use crate::{apic, caps, clock, cpu, irq, process, sched, usercopy, vm};
+use crate::{apic, caps, clock, cpu, entropy, irq, process, sched, usercopy, vm};
 
 const MSR_EFER: u32 = 0xC000_0080;
 const MSR_STAR: u32 = 0xC000_0081;
@@ -145,12 +145,11 @@ impl Kernel for Current {
     }
 
     fn entropy_state(&mut self) -> EntropyState {
-        // There is no generator yet (KOS-311).
-        EntropyState::NotReady
+        entropy::state()
     }
 
-    fn entropy_fill(&mut self, _: &mut [u8]) -> Result<(), Error> {
-        Err(Error::NotReady)
+    fn entropy_fill(&mut self, buf: &mut [u8]) -> Result<(), Error> {
+        entropy::fill(buf).then_some(()).ok_or(Error::NotReady)
     }
 
     fn user_can_write(&mut self, addr: u64, len: usize) -> bool {

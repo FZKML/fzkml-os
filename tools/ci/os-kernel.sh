@@ -28,6 +28,8 @@
 #    and what shared memory did into OUT_DIR/shared-memory.txt (KOS-307).
 # 6. `init` started from an initramfs on both boot paths, and the initramfs
 #    images the kernel must reject, into OUT_DIR/init.txt (KOS-308).
+# 7. `entropy_get` without a source, with `RDRAND`, with `RDSEED` and in the
+#    test configuration, into OUT_DIR/entropy.txt (KOS-311).
 #
 # Evidence records and serial logs go to OUT_DIR. The script fails if any
 # case differs from its expectation or a record fails validation.
@@ -61,6 +63,7 @@ cargo "+$nightly" miri test --locked -p fzkml-syscall --test dispatch -- --skip 
 cargo "+$nightly" miri test --locked -p fzkml-cap --test model -- --skip exhaustively
 cargo "+$nightly" miri test --locked -p fzkml-ipc --test model
 cargo "+$nightly" miri test --locked -p fzkml-maps --test model
+cargo "+$nightly" miri test --locked -p fzkml-entropy
 cargo "+$nightly" miri test --locked -p fzkml-cpio --test archive -- --skip fuzz_target
 cargo "+$nightly" miri test --locked -p fzkml-paging --test model -- --skip random_operations
 MIRIFLAGS="-Zmiri-disable-isolation" cargo "+$nightly" miri test --locked -p fzkml-acpi --lib --test tables -- --skip fuzz_target
@@ -266,6 +269,84 @@ PY
   done
 done
 cat "$started"
+
+step "entropy (KOS-311)"
+# image | kernel | CPU | what the test init found, 200 + the state (ADR 0008) |
+# state and sources. SeaBIOS has no seed to give. OVMF has, with --rng.
+cp "$kernel" "$work/kernel-usual.elf"
+CARGO_TARGET_DIR=target/deterministic cargo build -p fzkml-kernel \
+  --target x86_64-unknown-none --features deterministic-entropy --locked
+cp target/deterministic/x86_64-unknown-none/debug/fzkml-kernel "$work/kernel-deterministic.elf"
+runs=(
+  "masked|usual|qemu64,-rdrand,-rdseed|202|Unavailable none"
+  "rdrand|usual|qemu64,+rdrand,-rdseed|201|Ready rdrand"
+  "rdseed|usual|qemu64,+rdrand,+rdseed|201|Ready rdseed"
+  "firmware|usual|qemu64,-rdrand,-rdseed|201|Ready firmware"
+  "deterministic|deterministic|qemu64,+rdrand,+rdseed|203|TestDeterministic fixed-seed"
+)
+printf 'init=entropy\n' > "$work/entropy-cmdline.txt"
+entropy="$out/entropy.txt"
+: > "$entropy"
+marker="DETERMINISTIC TEST ENTROPY, NOT FOR KEYS"
+for r in "${runs[@]}"; do
+  IFS='|' read -r image build cpu status want <<<"$r"
+  k="$work/kernel-$build.elf"
+  target/debug/fzkml-mkimage --loader-efi "$loader" --kernel "$k" \
+    --file init="$init" --cmdline "$work/entropy-cmdline.txt" \
+    --bios-stage1 target/x86_64-unknown-none/debug/fzkml-bios-stage1 \
+    --bios-stage2 "$stage2" \
+    --out "$work/entropy.img" --manifest "$out/inputs/entropy-$image-manifest.json"
+  for fw in ovmf seabios; do
+    rng=none
+    if [[ "$image" == firmware ]]; then
+      [[ "$fw" == ovmf ]] || continue
+      rng=virtio
+    fi
+    name="$fw-entropy-$image"
+    l="$loader"
+    [[ "$fw" == seabios ]] && l="$stage2"
+    "$harness" run --name "$name" --expect fail --out "$out/$name" --cpu "$cpu" --rng "$rng" \
+      --payload kernel --firmware "$fw" --disk "$work/entropy.img" \
+      --artifact "kernel=$k" --artifact "loader=$l" || failed=1
+    log="$out/$name/serial.log"
+    if ! grep -qx "INIT-EXIT exit $status 0x0" <(tr -d '\r' < "$log"); then
+      echo "$name: init did not exit with $status" >&2
+      failed=1
+    fi
+    # The banner says it if, and only if, it is the test configuration.
+    banner=usual
+    grep -q "^FZKML kernel .*$marker" "$log" && banner=deterministic
+    if [[ "$banner" != "$build" ]]; then
+      echo "$name: wrong banner" >&2
+      failed=1
+    fi
+    got="$(python3 -I -c 'import json, sys
+e = json.load(open(sys.argv[1])).get("entropy", {})
+print(e.get("state"), e.get("sources"))' "$out/$name/record.json")"
+    if [[ "$got" != "$want" ]]; then
+      echo "$name: the record says '$got', not '$want'" >&2
+      failed=1
+    fi
+    echo "$fw $image ($cpu): $got; init exit $status" >> "$entropy"
+    records+=("$out/$name/record.json")
+  done
+done
+cat "$entropy"
+
+# And the kernel erases a seed it was given.
+printf 'fzkml.ktest=entropy.firmware-seed-erased\n' > "$work/entropy-cmdline.txt"
+target/debug/fzkml-mkimage --loader-efi "$loader" --kernel "$kernel" \
+  --file init="$init" --cmdline "$work/entropy-cmdline.txt" \
+  --out "$work/entropy.img" --manifest "$out/inputs/entropy-erased-manifest.json"
+name=ovmf-ktest-entropy-seed-erased
+"$harness" run --name "$name" --expect pass --out "$out/$name" --rng virtio \
+  --payload kernel --firmware ovmf --disk "$work/entropy.img" \
+  --artifact "kernel=$kernel" --artifact "loader=$loader" || failed=1
+if ! grep -q '^ktest: firmware seed given: true' "$out/$name/serial.log"; then
+  echo "$name: the firmware gave no seed" >&2
+  failed=1
+fi
+records+=("$out/$name/record.json")
 
 step "validate records"
 "$harness" validate "${records[@]}" || failed=1
