@@ -262,6 +262,55 @@ class CommandLine(unittest.TestCase):
         self.assertIn("DEFECT: kernel_size", (out / "report.txt").read_text())
         self.assertEqual(self.run_main(text(uefi()), "")[0], 2)
 
+    def test_bad_firmware_log_is_an_error(self):
+        for log in ("", e820_log() * 2, e820_log().replace("= 1 RAM", "RAM", 1),
+                    "\n".join(e820_log().split("\n")[:3])):
+            with self.subTest(log[:40]), self.assertRaises(bd.BadDump):
+                bd.parse_e820(log)
+
+
+# What SeaBIOS logs for the machine bios() describes: conventional memory ends
+# at 0x9fc00, inside a page.
+E820 = [(0, 0x9FC00, 1), (0x9FC00, 640 * K, 2), (960 * K, 1 * M, 2),
+        (1 * M, 64 * M - 128 * K, 1), (64 * M - 128 * K, 64 * M, 2), (0xB000_0000, 0xC000_0000, 2)]
+
+
+def e820_log() -> str:
+    rows = [f"  {i}: {s:016x} - {e:016x} = {t} {'RAM' if t == 1 else 'RESERVED'}"
+            for i, (s, e, t) in enumerate(E820)]
+    return "\n".join(["SeaBIOS", f"e820 map has {len(rows)} items:", *rows, "enter handle_19:", ""])
+
+
+class FirmwareMap(unittest.TestCase):
+    """The BIOS map against the firmware's own, with no tolerance."""
+
+    def defects(self, map_: list) -> list[str]:
+        r = bd.Report()
+        bd.check_e820(bd.parse(text((bios()[0], map_))), bd.parse_e820(e820_log()), r)
+        return r.defects
+
+    def test_the_real_map_agrees(self):
+        self.assertEqual(self.defects(bios()[1]), [])
+
+    def test_reserved_memory_given_to_the_kernel(self):
+        at = 64 * M - 128 * K
+        found = self.defects(replace(bios()[1], at, (at, 64 * M, "Usable")))
+        self.assertEqual(len(found), 1)
+        self.assertIn("0x3fe0000-0x4000000, which is not RAM", found[0])
+
+    def test_one_page_of_ram_lost(self):
+        end = 16 * M
+        for kind in ("Reserved", None):
+            page = [(end - 4 * K, end, kind)] if kind else []
+            found = self.defects(replace(bios()[1], 1 * M, (1 * M, end - 4 * K, "Usable"), *page))
+            with self.subTest(kind):
+                self.assertEqual(len(found), 1)
+                self.assertIn("keeps 0xfff000-0x1000000 from the kernel", found[0])
+
+    def test_the_partial_page_is_not_ram(self):
+        found = self.defects(replace(bios()[1], 636 * K, (636 * K, 640 * K, "Usable")))
+        self.assertEqual(len(found), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

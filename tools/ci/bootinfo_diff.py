@@ -4,7 +4,7 @@
 KOS-110. Run by tools/ci/os-kernel.sh on the serial logs of the two in-kernel
 suite boots; tested by tools/ci/test_bootinfo_diff.py.
 
-    python3 -I tools/ci/bootinfo_diff.py [--tolerance-kib N] [--out DIR] UEFI_LOG BIOS_LOG
+    python3 -I tools/ci/bootinfo_diff.py [--tolerance-kib N] [--bios-e820 FIRMWARE_LOG] [--out DIR] UEFI_LOG BIOS_LOG
 
 Each log holds one dump, printed by the kernel test `boot-info.dump`
 (crates/fzkml-boot-info/src/dump.rs). Every difference is either *expected*,
@@ -31,8 +31,15 @@ Two bounds keep "expected" from hiding a wrong map. Both use the tolerance:
 - so does, separately in each direction, the memory one path treats as RAM
   the kernel owns and the other as the firmware's.
 
+The bounds still let a range of the wrong kind through if it is smaller than
+the tolerance. --bios-e820 closes that for the BIOS path: it takes SeaBIOS's
+debug log, which lists the E820 map the firmware built, and compares page by
+page with no tolerance. Every page the kernel owns must be RAM there, and
+every whole page of RAM there must be the kernel's. OVMF logs no such map, so
+the UEFI path has no check like it.
+
 Exit code: 0 when every difference is expected, 1 on a defect, 2 when a log
-has no complete, well-formed dump. With --out, also writes uefi.txt, bios.txt
+has no complete, well-formed dump or E820 map. With --out, also writes uefi.txt, bios.txt
 (the dumps alone) and report.txt.
 """
 
@@ -367,9 +374,58 @@ def render(r: Report) -> str:
     return "\n".join(out) + "\n"
 
 
+PAGE = 4096
+E820_RAM = 1
+
+
+def parse_e820(log: str) -> list[tuple[int, int, int]]:
+    """The E820 map in a SeaBIOS debug log: start, end, type."""
+    lines = log.replace("\r", "").split("\n")
+    heads = [i for i, l in enumerate(lines) if re.fullmatch(r"e820 map has \d+ items:", l)]
+    if len(heads) != 1:
+        raise BadDump(f"{len(heads)} E820 maps in the firmware log, expected 1")
+    count = int(lines[heads[0]].split()[3])
+    out = []
+    for i, line in enumerate(lines[heads[0] + 1 : heads[0] + 1 + count]):
+        m = re.fullmatch(rf"\s*{i}: ([0-9a-f]{{16}}) - ([0-9a-f]{{16}}) = (\d+) .*", line)
+        if not m:
+            raise BadDump(f"bad E820 line {line!r}")
+        out.append((int(m[1], 16), int(m[2], 16), int(m[3])))
+    if len(out) != count:
+        raise BadDump(f"E820 map cut short: {len(out)} of {count} lines")
+    return out
+
+
+def outside(ranges: list[tuple[int, int]], cover: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """The parts of `ranges` that `cover` does not reach."""
+    out = []
+    for start, end in ranges:
+        for a, b in sorted(cover):
+            if b <= start or a >= end:
+                continue
+            if a > start:
+                out.append((start, a))
+            start = max(start, b)
+        if start < end:
+            out.append((start, end))
+    return out
+
+
+def check_e820(bios: Dump, e820: list[tuple[int, int, int]], r: Report) -> None:
+    owned = [(s, e) for s, e, kind in bios.map if kind in FREE | LOADED]
+    ram = [(-(-s // PAGE) * PAGE, e // PAGE * PAGE) for s, e, t in e820 if t == E820_RAM]
+    ram = [(s, e) for s, e in ram if s < e]
+    for s, e in outside(owned, ram):
+        r.defect(f"BIOS map gives the kernel {s:#x}-{e:#x}, which is not RAM in the firmware's E820 map")
+    for s, e in outside(ram, owned):
+        r.defect(f"BIOS map keeps {s:#x}-{e:#x} from the kernel, which is RAM in the firmware's E820 map")
+    r.notes.append(f"BIOS map checked against the firmware's E820 map: {sum(e - s for s, e in ram) // 1024} KiB of RAM")
+
+
 def main(argv: list[str]) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--tolerance-kib", type=int, default=TOLERANCE_KIB)
+    p.add_argument("--bios-e820", type=Path, metavar="FIRMWARE_LOG")
     p.add_argument("--out", type=Path)
     p.add_argument("uefi", type=Path)
     p.add_argument("bios", type=Path)
@@ -382,6 +438,12 @@ def main(argv: list[str]) -> int:
             print(f"bootinfo_diff.py: {path}: {e}", file=sys.stderr)
             return 2
     r = compare(*dumps, a.tolerance_kib)
+    if a.bios_e820:
+        try:
+            check_e820(dumps[1], parse_e820(a.bios_e820.read_text(errors="replace")), r)
+        except (OSError, BadDump) as e:
+            print(f"bootinfo_diff.py: {a.bios_e820}: {e}", file=sys.stderr)
+            return 2
     text = render(r)
     print(text, end="")
     if a.out:
