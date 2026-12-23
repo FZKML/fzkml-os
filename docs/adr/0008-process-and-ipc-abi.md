@@ -6,7 +6,9 @@ request that set this line.
 
 Required review: the maintainer, plus the owner of Session C (portability
 and FZKML services), whose `fzkml-runtime` (KOS-309) is the first consumer.
-The Session C review has not been recorded yet.
+The Session C review is recorded in
+[#45](https://github.com/FZKML/fzkml-os/issues/45) (2026-12-23). It is an AI
+session's review, not a human or independent one.
 No independent reviewer has been appointed
 ([ADR 0001](0001-scope-and-independence.md), U1).
 
