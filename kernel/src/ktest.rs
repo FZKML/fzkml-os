@@ -3937,7 +3937,8 @@ fn shm_partial_unmap(info: &BootInfo<'_>) -> Result<(), &'static str> {
 
         // Through a window, page 0 is the first in the window.
         let window = fzkml_cap::Refine::Window(5, 2);
-        caps::with(|c| c.copy(KERNEL, region, 0, TEST_SLOT + 5, R, window)).map_err(failed)?;
+        let rights = R | Right::Copy.bit();
+        caps::with(|c| c.copy(KERNEL, region, 0, TEST_SLOT + 5, rights, window)).map_err(failed)?;
         caps::with(|c| c.grant(TEST_SLOT + 5, (p.id, 8), R)).map_err(failed)?;
         let a = [2, 8, A + PAGE_SIZE, 1, 1, u64::from(R)];
         caps::call_as(p.id, fzkml_abi::Syscall::AsMap, &a).map_err(failed)?;
