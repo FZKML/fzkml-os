@@ -31,6 +31,7 @@
     .set    HANDOFF_SEG, 0x8600
     .set    E820_OFF, 128               # entries start here in the handoff block
     .set    E820_MAX, 128
+    .set    E820_CALLS, 1024
     .set    FILES, 0x1000000
     .set    BOOTMAP, 0x7E00
     .set    COM1, 0x3F8
@@ -64,6 +65,13 @@ stage2_entry:
     movw    $(err_e820 - B), %si
     jc      fail
     call    unreal
+    # The bounce buffer, the page tables and the handoff block. Stage 1 has
+    # already loaded stage 2 below them.
+    movl    $BOUNCE, %eax
+    movl    $(HANDOFF + 0x1000), %edx
+    call    check_usable
+    movw    $(err_low - B), %si
+    jc      fail
 
     # Files, per the boot map at 0x7E00: records at +16, 48 bytes each.
     movl    $FILES, %eax
@@ -148,43 +156,59 @@ load_record:
     ret
 
 # CF clear when the ECX bytes at `dest`, in whole sectors as read_file
-# copies them, lie in one usable (type 1) E820 entry. Without this check a
-# file larger than the memory at 16 MiB would be copied over memory the
-# firmware reserved, or to where there is none. dest + ECX stays below
-# 4 GiB: three files of at most 512 MiB from 16 MiB up.
-# Clobbers EAX, EBX, ECX, EDX, ESI and EDI.
+# copies them, are usable memory. Without this check a file larger than the
+# memory at 16 MiB would be copied over memory the firmware reserved, or to
+# where there is none. dest + ECX stays below 4 GiB: three files of at most
+# 512 MiB from 16 MiB up.
 check_room:
-    movl    (dest - B), %eax            # start
+    movl    (dest - B), %eax
     leal    511(%eax,%ecx), %edx
-    andl    $0xFFFFFE00, %edx           # end
+    andl    $0xFFFFFE00, %edx
+    # fall through
+
+# CF clear when EAX..EDX (below 4 GiB) lies in one usable (type 1) E820
+# entry and no entry of another type overlaps it: where entries overlap, the
+# stricter one wins (ADR 0003). Reads the handoff block through FS.
+# Clobbers EBX, ECX, ESI, EDI and BP.
+check_usable:
     movl    $HANDOFF, %ebx
     movzwl  %fs:4(%ebx), %ecx           # number of entries
     movl    $(HANDOFF + E820_OFF), %edi
+    xorw    %bp, %bp                    # 1 once an entry covers the range
 1:
     testl   %ecx, %ecx
-    jz      3f
-    cmpl    $1, %fs:16(%edi)            # usable?
-    jne     2f
+    jz      5f
     cmpl    $0, %fs:4(%edi)             # base at or above 4 GiB
-    jne     2f
-    movl    %fs:(%edi), %ebx
-    cmpl    %eax, %ebx                  # base above start
-    ja      2f
-    addl    %fs:8(%edi), %ebx           # entry end, low
-    movl    %fs:12(%edi), %esi
-    adcl    $0, %esi                    # entry end, high
-    jnz     4f                          # ends above 4 GiB
+    jne     4f
+    movl    %fs:(%edi), %ebx            # base
     cmpl    %edx, %ebx
-    jae     4f
+    jae     4f                          # starts after the range
+    movl    %ebx, %esi
+    addl    %fs:8(%edi), %esi           # end
+    jc      2f
+    cmpl    $0, %fs:12(%edi)
+    je      3f
 2:
+    movl    $0xFFFFFFFF, %esi           # ends at or above 4 GiB
+3:
+    cmpl    %eax, %esi
+    jbe     4f                          # ends before the range
+    cmpl    $1, %fs:16(%edi)
+    jne     6f                          # overlaps, and is not usable
+    cmpl    %eax, %ebx
+    ja      4f
+    cmpl    %edx, %esi
+    jb      4f
+    movw    $1, %bp
+4:
     addl    $24, %edi
     decl    %ecx
     jmp     1b
-3:
-    stc
+5:
+    cmpw    $1, %bp                     # CF set when BP is 0
     ret
-4:
-    clc
+6:
+    stc
     ret
 
 # Read ECX bytes from LBA `rd_lba` to linear `dest` through the bounce
@@ -300,7 +324,9 @@ unreal:
     sti
     ret
 
-# E820 into the handoff block; CF on failure. ES:DI walks the entries.
+# E820 into the handoff block; CF on failure. ES:DI walks the entries. At
+# most E820_CALLS calls, so a firmware list without an end cannot hang the
+# loader: it goes on with the entries it has.
 e820:
     pushw   %es
     movw    $HANDOFF_SEG, %ax
@@ -308,6 +334,7 @@ e820:
     movw    $E820_OFF, %di
     xorl    %ebx, %ebx
     xorw    %bp, %bp
+    movw    $E820_CALLS, (e820_left - B)
 1:
     movl    $1, %es:20(%di)             # ACPI 3.0 attributes: valid by default
     movl    $0xE820, %eax
@@ -329,6 +356,8 @@ e820:
     addw    $24, %di
 2:
     testl   %ebx, %ebx
+    jz      6f
+    decw    (e820_left - B)
     jz      6f
     cmpw    $E820_MAX, %bp
     jb      1b
@@ -442,7 +471,9 @@ com1_init:
     outb    %al, %dx
     ret
 
-# Print the NUL-terminated string at DS:SI on COM1 and the screen.
+# Print the NUL-terminated string at DS:SI on COM1 and the screen. It waits
+# for COM1 only so long, so a port that is never ready cannot hang the
+# loader. Clobbers AX, BX, CX and DX.
 print:
 1:
     lodsb
@@ -450,10 +481,11 @@ print:
     jz      3f
     movb    %al, %bl
     movw    $(COM1 + 5), %dx
+    xorw    %cx, %cx                    # 65536 tries
 2:
     inb     %dx, %al
     testb   $0x20, %al
-    jz      2b
+    loopz   2b
     movw    $COM1, %dx
     movb    %bl, %al
     outb    %al, %dx
@@ -535,6 +567,8 @@ rd_dest:
     .long   0
 dest:
     .long   0
+e820_left:
+    .word   0
 drive:
     .byte   0
 
@@ -545,6 +579,7 @@ msg_crlf:    .asciz "\r\n"
 err_a20:     .asciz "a20: cannot enable the A20 line"
 err_cpu:     .asciz "unsupported-cpu: long mode, NX and PAE are required"
 err_e820:    .asciz "out-of-memory: no E820 memory map"
+err_low:     .asciz "out-of-memory: 0x70000-0x86fff is not usable memory"
 err_room:    .asciz "out-of-memory: the files do not fit in usable memory at 16 MiB"
 err_missing: .asciz "missing-kernel: the boot map has no KERNEL.ELF"
 err_size:    .asciz "read-error: file larger than 512 MiB"
