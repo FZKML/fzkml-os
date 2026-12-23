@@ -1,6 +1,8 @@
 # Reference machine `ref-x86_64-01`
 
-Status: **pending: no board has been named.** This record is the KOS-003
+Status: **board chosen and arrived, not measured.** The maintainer chose the
+**Supermicro X11SCL-IF** on 2026-12-22 and reported its arrival on
+2026-12-23. Nothing has been read from the machine yet. This record is the KOS-003
 ([#4](https://github.com/FZKML/fzkml-os/issues/4)) deliverable. Its acceptance
 test is a record that names:
 
@@ -10,9 +12,11 @@ test is a record that names:
 - the capture method;
 - the owner.
 
-None of those has been decided or measured yet, so every field below reads
-`pending`. **Nothing here has been guessed.** A field changes from `pending`
-only when it has been measured on the board, or decided by the owner.
+Only the board is decided. Every other field below reads `pending`.
+**Nothing here has been guessed.** A field changes from `pending` only when it
+has been measured on the board, or decided by the owner. What the vendor
+publishes is kept apart, under "Published claims to check": it is not a
+measurement, and no evidence record may cite it.
 
 Selection criteria, the bill of materials and the lab rules are in
 [`README.md`](README.md).
@@ -24,22 +28,53 @@ The **Source** column says how each value is obtained:
 - `setup` means read from the firmware setup screens;
 - `owner` means decided or reported by the owner.
 
+## Published claims to check
+
+Collected on 2026-12-22 from **search-result summaries** of the pages linked
+here. The pages themselves could not be opened from the development
+environment, and nobody has read the manual for this record. Check each row in
+the manual (MNL-2088, chapters 1, 2 and 4) **before buying**, then on the board.
+
+| Criterion | Published claim | Source | State |
+|---|---|---|---|
+| M1 CPU | LGA1151; Xeon E-2100/E-2200, and 8th and 9th generation Core i3, Pentium and Celeron; up to 95 W. E-2200 and 9th generation parts need BIOS 1.0b or later | [product page][product] | To confirm. Choose the CPU with the board's BIOS revision in mind |
+| M2 firmware settings | BIOS setup, entered with Delete | [manual][manual] | To confirm: revision string, IOMMU setting |
+| M3 UART at `0x3F8` | One COM header (serial port 1), configured under "Super IO Configuration" | [product page][product], [manual][manual] | **Not confirmed:** I/O address and IRQ, and the header's pinout |
+| M4 storage | Four SATA ports on the Intel C242 chipset; one M.2 2280 M-key slot, SATA or PCIe 3.0 x4 | [product page][product] | **Not confirmed:** that SATA can run in AHCI mode, and that NVMe is not behind a RAID remapping option |
+| M5 Ethernet | Two Intel I210 ports | [product page][product] | To confirm: exact part and PCI ID |
+| M6 power restore | — | — | **Not found.** Look for "Restore on AC Power Loss" |
+| M7 obtainable | One distributor lists the board as end of life | [SHI][shi] | **Risk:** price and stock to be checked, and a second unit bought or reserved early |
+| S1 legacy boot | "Boot Mode Select" offers Legacy, UEFI and Dual | [manual][manual] | To confirm. If it holds, no second board is needed for KOS-112 |
+| S2 IOMMU | — | — | **Not found** for this board. Needs VT-d in the chosen CPU as well |
+| S3 firmware | Vendor firmware | — | Not inspectable. Recovery procedure to be read from the manual |
+| S4 management controller | ASPEED AST2500 BMC, with its own network port | [product page][product] | In the TCB (ADR 0002). **Not found:** whether it can be disabled |
+| S5 TPM | A TPM header; no module included as far as the sources say | [manual][manual] | To confirm: module type |
+| S6 headless | Graphics from the BMC | [product page][product] | Met if the claim holds |
+| Memory | Two DDR4 ECC UDIMM slots. Manual revision 1.1 says 64 GB, revision 1.0 says 32 GB | [manual][manual] | Sources differ by revision |
+
+**Do not buy** if M3, M4 or M6 turns out not to hold: the board would then
+fail a **must** criterion, and the choice goes back to the maintainer.
+
+[product]: https://www.supermicro.com/en/products/motherboard/x11scl-if
+[manual]: https://www.supermicro.com/manuals/motherboard/X11/MNL-2088.pdf
+[shi]: https://www.shi.com/product/35418551/SUPERMICRO-X11SCL-IF
+
 ## Owner and access
 
 | Field | Value | Source |
 |---|---|---|
-| Test owner (named person) | pending | owner |
+| Test owner (named person) | GitHub `guillaumelauzier`, as reported on 2026-12-23 | owner |
 | Location of the lab | pending | owner |
 | How others request a run | pending | owner |
-| Decision date | pending | owner |
+| Decision date | 2026-12-22 (board model only) | owner |
 
 ## Identity
 
 | Field | Value | Source |
 |---|---|---|
-| Selection class (README, A/B/C) | pending | owner |
+| Selection class (README, A/B/C) | B (single-socket server board with a BMC) | owner |
 | System vendor and product | pending | script (`/sys/class/dmi/id`) |
-| Board vendor and model | pending | script |
+| Board vendor and model | Chosen: Supermicro X11SCL-IF. Board revision and confirmation on the machine: pending | owner; script |
 | Criteria met (M1–M7, S1–S6) | pending | owner, from the values below |
 
 ## Firmware
@@ -132,3 +167,4 @@ Needed only if legacy boot is unavailable above.
 | Revision | Date | Change | Raw outputs |
 |---|---|---|---|
 | 0 | — | Template; no board named | — |
+| 1 | 2026-12-22 | Board model chosen by the maintainer; published claims listed for checking; nothing measured | — |
