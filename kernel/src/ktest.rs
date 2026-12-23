@@ -23,6 +23,7 @@
 use core::sync::atomic::{AtomicUsize, Ordering};
 
 use fzkml_boot_info::{BootInfo, MemoryKind, PAGE_SIZE};
+use fzkml_sync::{IrqSpinLock, LocksHeld, SpinLock, assert_no_locks_held, check_no_locks_held};
 
 use crate::{
     EXIT_FAIL, EXIT_PASS, apic, arch, clock, devmap, frames, irq, kprintln, serial, stack, vm,
@@ -196,6 +197,18 @@ pub(crate) static TESTS: &[Test] = &[
         expect: Expect::Pass,
         suite: true,
         run: frames_bad_free_refused,
+    },
+    Test {
+        name: "sync.held-locks-counted",
+        expect: Expect::Pass,
+        suite: true,
+        run: held_locks_counted,
+    },
+    Test {
+        name: "sync.lock-held-across-switch",
+        expect: Expect::Panic,
+        suite: false,
+        run: lock_held_across_switch,
     },
     Test {
         name: "selftest.should-panic",
@@ -541,6 +554,41 @@ fn frames_bad_free_refused(_: &BootInfo<'_>) -> Result<(), &'static str> {
         check(f.alloc.stats() == start, "statistics changed")
     })
     .unwrap_or(Err("frame allocator not initialised"))
+}
+
+/// The held-lock counter in the kernel (KOS-208): zero with no lock held,
+/// one per live guard of either lock type, and back to zero, so the check
+/// before a context switch passes once every guard is gone.
+fn held_locks_counted(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    let irq_lock = IrqSpinLock::new(());
+    let lock = SpinLock::new(());
+    check(check_no_locks_held().is_ok(), "a lock is held already")?;
+    let outer = irq_lock.lock();
+    let inner = lock.lock();
+    let both = check_no_locks_held();
+    drop(inner);
+    let one = check_no_locks_held();
+    drop(outer);
+    check(
+        both == Err(LocksHeld { count: 2 }),
+        "two held locks not counted",
+    )?;
+    check(
+        one == Err(LocksHeld { count: 1 }),
+        "one held lock not counted",
+    )?;
+    assert_no_locks_held();
+    Ok(())
+}
+
+/// Holding a spinlock where the scheduler would switch context panics. There
+/// is no scheduler yet, so this calls the check it will make immediately
+/// before each switch (KOS-209).
+fn lock_held_across_switch(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    let lock = SpinLock::new(());
+    let _guard = lock.lock();
+    assert_no_locks_held();
+    Ok(())
 }
 
 fn selftest_should_panic(_: &BootInfo<'_>) -> Result<(), &'static str> {
