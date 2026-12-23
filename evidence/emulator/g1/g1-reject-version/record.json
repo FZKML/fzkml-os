@@ -1,17 +1,17 @@
 {
   "artifacts": [
     {
-      "bytes": 2868224,
+      "bytes": 2904576,
       "path": "target/g1/build/reject-version.efi",
       "role": "efi-app",
-      "sha256": "defa3c2e37bfe88d55734658e1678f00359fb00e728b663187551db5196c5262",
+      "sha256": "c892226672543f2690713cd1d749e63ee32a6b54707285106fa9773a0bf435e1",
       "version": null
     },
     {
-      "bytes": 2689512,
+      "bytes": 2725544,
       "path": "target/g1/build/fzkml-kernel",
       "role": "kernel",
-      "sha256": "8c2e920ec53708047a8a7b6fb4e3ac6fa1b6095f5968154fe886735f3d0c86d1",
+      "sha256": "6153c25f6d4a3bf8761e71add4ea605c05f6d1d5601fe0668d230d4c0896fb93",
       "version": null
     }
   ],
@@ -46,7 +46,7 @@
     "-drive",
     "if=pflash,format=raw,unit=1,file=/home/user/fzkml-os/target/g1/g1-reject-version/ovmf-vars.fd"
   ],
-  "created_utc": "2026-12-22T21:01:21Z",
+  "created_utc": "2026-12-23T15:22:14Z",
   "environment": {
     "harness": "fzkml-qemu",
     "harness_version": "0.1.0",
@@ -55,7 +55,7 @@
   },
   "exit": {
     "debug_exit_value": 17,
-    "duration_ms": 2458,
+    "duration_ms": 2808,
     "process_exit_code": 35,
     "timed_out": false
   },
@@ -103,9 +103,9 @@
   "serial": {
     "bytes": 484,
     "path": "serial.log",
-    "sha256": "877ef5cf416ae4cfe82fd0b6c48600b1ff819d7127c28b2b51d33ba8ac87401e"
+    "sha256": "bac95cca1d1553f6eaa98bcc76aaed8b8b152b566355224126169a2ca17b3a27"
   },
-  "source_revision": "b495643719a344c6a95322a50e97f67610bf1e5e",
+  "source_revision": "7abffc7c655089c39215db20e7afbeebf614d540",
   "source_tree_clean": true,
   "tests": []
 }

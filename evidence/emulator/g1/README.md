@@ -21,6 +21,7 @@ revision is its first line.
 | Frame allocator initialised | The `frames:` and `frames total=` lines; `ktest.frames.exhaustion` passes |
 | Timer initialised | The `clock:` and `fzkml-timer:` lines; `ktest.clock.calibrated` and `ktest.timer.tick-rate` pass |
 | Diagnostics after handoff | `g1-*-diagnostics`: a page fault three calls deep prints the registers and a backtrace |
+| The two BootInfos differ only as ADR 0003 expects | [`bootinfo/report.txt`](bootinfo/report.txt): every difference has a class, and free memory agrees within the tolerance (KOS-110) |
 | Incompatible BootInfo rejected | `g1-reject-magic`, `g1-reject-version`, `g1-reject-overlap` |
 
 The two loaders always write a valid BootInfo, so the rejection runs enter the
@@ -30,14 +31,15 @@ equivalent; the check is in the kernel and does not depend on the loader.
 ## Reproduce it
 
 You need Ubuntu 24.04 (x86-64) with `git`, a C compiler, `python3` and
-`rustup`. Use a fresh clone. Its path does not matter.
+`rustup`. Use a fresh clone. Its path does not matter, nor does where cargo
+and rustup are installed.
 
 ```bash
 git clone https://github.com/FZKML/fzkml-os
 ```
 
 ```bash
-cd fzkml-os && git checkout --detach b495643719a344c6a95322a50e97f67610bf1e5e
+cd fzkml-os && git checkout --detach 7abffc7c655089c39215db20e7afbeebf614d540
 ```
 
 ```bash
@@ -45,7 +47,7 @@ rustup toolchain install && tools/ci/install-qemu.sh
 ```
 
 ```bash
-tools/ci/g1.sh --expect-kernel 8c2e920ec53708047a8a7b6fb4e3ac6fa1b6095f5968154fe886735f3d0c86d1
+tools/ci/g1.sh --expect-kernel 6153c25f6d4a3bf8761e71add4ea605c05f6d1d5601fe0668d230d4c0896fb93
 ```
 
 `install-qemu.sh` uses `sudo apt-get`. If Ubuntu has withdrawn a pinned
@@ -55,9 +57,9 @@ because the pin has to be updated first (ADR 0005).
 **Expected result:** exit code 0, and these lines:
 
 ```text
-ok: the kernel has the expected digest 8c2e920ec53708047a8a7b6fb4e3ac6fa1b6095f5968154fe886735f3d0c86d1
-ok: both runs booted one disk image (c1944d0f408ecd788c935520a8b13c292d2ce9d179968f6d99de37afbf76027c)
-G1 emulator runs: ok, kernel 8c2e920ec53708047a8a7b6fb4e3ac6fa1b6095f5968154fe886735f3d0c86d1
+ok: the kernel has the expected digest 6153c25f6d4a3bf8761e71add4ea605c05f6d1d5601fe0668d230d4c0896fb93
+ok: both runs booted one disk image (1907b3bec54ce0bdc56dd7e8ecb78357ed4c3d946279fd350656488eac180e36)
+G1 emulator runs: ok, kernel 6153c25f6d4a3bf8761e71add4ea605c05f6d1d5601fe0668d230d4c0896fb93
 ```
 
 `target/g1/digests.txt` must equal `digests.txt` here.
@@ -66,13 +68,13 @@ G1 emulator runs: ok, kernel 8c2e920ec53708047a8a7b6fb4e3ac6fa1b6095f5968154fe88
 `target/g1/g1-seabios-suite/serial.log`:
 
 ```text
-kernel-sha256 8c2e920ec53708047a8a7b6fb4e3ac6fa1b6095f5968154fe886735f3d0c86d1
-FZKML kernel 0.0.0 (source b495643719a3)
+kernel-sha256 6153c25f6d4a3bf8761e71add4ea605c05f6d1d5601fe0668d230d4c0896fb93
+FZKML kernel 0.0.0 (source 7abffc7c6550)
 bootinfo: v1 from uefi        (from bios under SeaBIOS)
 cpu: nx on wp on smep off smap off umip off
 fzkml-test: ktest.frames.exhaustion pass
 fzkml-test: ktest.timer.tick-rate pass
-ktest: 16 passed, 0 failed
+ktest: 18 passed, 0 failed
 ```
 
 SMEP, SMAP and UMIP are off because QEMU's default CPU model has none of
@@ -85,8 +87,8 @@ run, so the serial logs' own digests are not expected to match.
 
 | Path | Result |
 |---|---|
-| UEFI cold boot on the reference board (KOS-111, [#28](https://github.com/FZKML/fzkml-os/issues/28)) | **None.** No reference board has been named |
-| Legacy BIOS boot (KOS-112, [#29](https://github.com/FZKML/fzkml-os/issues/29)) | **None** |
+| UEFI cold boot on the reference board (KOS-111, [#28](https://github.com/FZKML/fzkml-os/issues/28)) | **None.** No reference board has been bought or measured (KOS-003, [#4](https://github.com/FZKML/fzkml-os/issues/4)) |
+| Legacy BIOS boot (KOS-112, [#29](https://github.com/FZKML/fzkml-os/issues/29)) | **None.** Same reason |
 
 ## BootInfo v1
 

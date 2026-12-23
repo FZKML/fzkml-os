@@ -2,22 +2,22 @@
 fzkml-boot-bios stage 2
 stage 2: entering long mode
 fzkml-boot-bios 0.0.0
-kernel-sha256 8c2e920ec53708047a8a7b6fb4e3ac6fa1b6095f5968154fe886735f3d0c86d1
-loader: kernel 0x1293000+0x70000 entry 0xffffffff80000000, 21 map entries; entering kernel
+kernel-sha256 6153c25f6d4a3bf8761e71add4ea605c05f6d1d5601fe0668d230d4c0896fb93
+loader: kernel 0x129c000+0x72000 entry 0xffffffff80000000, 21 map entries; entering kernel
 
-FZKML kernel 0.0.0 (source b495643719a3)
+FZKML kernel 0.0.0 (source 7abffc7c6550)
 framebuffer: none; serial only
 bootinfo: v1 from bios, 888 bytes
 loader: fzkml-boot-bios 0.0.0
-memory: 21 map entries, 253796 KiB usable
-kernel: phys 0x1293000 virt 0xffffffff80000000 size 0x70000
+memory: 21 map entries, 253752 KiB usable
+kernel: phys 0x129c000 virt 0xffffffff80000000 size 0x72000
 cpu: nx on wp on smep off smap off umip off
-fzkml-diag: build-id c8eb9b0edd9c5650a5069560c4011dd4bd148aab source b495643719a3
+fzkml-diag: build-id 4666ac3b6139860fada62deec38dc7eb77bca385 source 7abffc7c6550
 cmdline: "fzkml.ktest=diag.nested-fault-backtrace"
 frames: span 0x0-0x10000000, bitmap 28 KiB at 0xffd8000, 2 regions, 0 KiB above 64 TiB ignored
-frames total=63410 (247 MiB) free=63410 (247 MiB) largest=4096 KiB
-initramfs: phys 0x1291000 size 0x15
-vm: kernel tables at 0x1727000: 140 table pages, physmap 255 MiB, 0 x 1 GiB + 125 x 2 MiB + 1518 x 4 KiB pages; pat wb/wc/uc
+frames total=63399 (247 MiB) free=63399 (247 MiB) largest=4096 KiB
+initramfs: phys 0x129a000 size 0x15
+vm: kernel tables at 0x1731000: 140 table pages, physmap 255 MiB, 0 x 1 GiB + 125 x 2 MiB + 1520 x 4 KiB pages; pat wb/wc/uc
 vm: running on guarded stack 0xffffe40000070000-0xffffe40000080000; ist stacks guarded
 acpi: rsdp revision 0 at 0xf52c0, rsdt at 0xffe229d with 5 tables
 acpi: madt at 0xffe2189: 1 processors, local apic 0xfee00000, 8259 pair present
@@ -30,26 +30,26 @@ acpi: irq 11 -> gsi 11 ActiveHigh Level
 acpi: hpet 0 at 0xfed00000
 apic: xapic id 0 version 0x14; 1 io-apic(s), 24 pins masked; 8259s masked
 clock: source hpet, calibrated against hpet over 50 ms
-clock: hpet 100000000 Hz, tsc 2310846048 Hz (invariant no), lapic timer 62892586 Hz at divide 16
+clock: hpet 100000000 Hz, tsc 2307879144 Hz (invariant no), lapic timer 62778274 Hz at divide 16
 devmap: 4 pages mapped
 ktest: run diag.nested-fault-backtrace alone, expecting Fault(14)
 fzkml-exception: vector 14 (page fault) error 0x3
-  rip 0xffffffff80023e8b cs 0x8 rflags 0x82 rsp 0xffffe4000007f4f0 ss 0x10
-  cr2 0xffffffff8004fb70 (faulting address)
+  rip 0xffffffff80025e2b cs 0x8 rflags 0x82 rsp 0xffffe4000007f7f0 ss 0x10
+  cr2 0xffffffff80052228 (faulting address)
   rax 0x0000000000000001 rbx 0x0000000000080007 rcx 0x0000000000000007 rdx 0x3333333333333333
-  rsi 0x0000000000000008 rdi 0x0000000000000003 rbp 0xffffe4000007f520 r8  0x0000000000000000
-  r9  0x0000000000000002 r10 0xffffe4000007f550 r11 0x0000000000000000 r12 0x0000000000000000
+  rsi 0x0000000000000008 rdi 0x0000000000000003 rbp 0xffffe4000007f820 r8  0x0000000000000000
+  r9  0x0000000000000002 r10 0xffffe4000007f850 r11 0x0000000000000000 r12 0x0000000000000000
   r13 0x0000000000000000 r14 0x0000000000000000 r15 0x0000000000000000
-fzkml-diag: build-id c8eb9b0edd9c5650a5069560c4011dd4bd148aab source b495643719a3
+fzkml-diag: build-id 4666ac3b6139860fada62deec38dc7eb77bca385 source 7abffc7c6550
 fzkml-diag: thread boot
-fzkml-backtrace: #0 0xffffffff80023e8b
-fzkml-backtrace: #1 0xffffffff80024b10
-fzkml-backtrace: #2 0xffffffff80023ed0
-fzkml-backtrace: #3 0xffffffff80026b26
-fzkml-backtrace: #4 0xffffffff80027b91
-fzkml-backtrace: #5 0xffffffff80024c1a
-fzkml-backtrace: #6 0xffffffff8001b6ef
-fzkml-backtrace: #7 0xffffffff80004fca
+fzkml-backtrace: #0 0xffffffff80025e2b
+fzkml-backtrace: #1 0xffffffff80026ab0
+fzkml-backtrace: #2 0xffffffff80025e70
+fzkml-backtrace: #3 0xffffffff80029156
+fzkml-backtrace: #4 0xffffffff8002a1c1
+fzkml-backtrace: #5 0xffffffff80026bba
+fzkml-backtrace: #6 0xffffffff8001d260
+fzkml-backtrace: #7 0xffffffff800192ba
 fzkml-diag: backtrace ends (end of chain), 8 frames
 ktest: diag.nested-fault-backtrace raised vector 14 as expected
 fzkml-test: ktest.diag.nested-fault-backtrace pass
