@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["boot/bios", "boot/uefi", "crates/fzkml-abi", "crates/fzkml-acpi", "crates/fzkml-allocator", "crates/fzkml-boot-info", "crates/fzkml-cap", "crates/fzkml-cpio", "crates/fzkml-elf", "crates/fzkml-ipc", "crates/fzkml-maps", "crates/fzkml-memory", "crates/fzkml-paging", "crates/fzkml-runtime", "crates/fzkml-sched", "crates/fzkml-sync", "crates/fzkml-syscall", "kernel", "tests/services/echo", "tests/services/hello", "tests/services/init", "tests/stubs/efi", "tests/stubs/init", "tests/stubs/kernel-boot", "tools/deps-ledger", "tools/mkimage", "tools/qemu", "tools/symbolize", "tools/unsafe-audit"]
+members = ["boot/bios", "boot/uefi", "crates/fzkml-abi", "crates/fzkml-acpi", "crates/fzkml-allocator", "crates/fzkml-boot-info", "crates/fzkml-cap", "crates/fzkml-cpio", "crates/fzkml-elf", "crates/fzkml-entropy", "crates/fzkml-ipc", "crates/fzkml-klog", "crates/fzkml-maps", "crates/fzkml-memory", "crates/fzkml-paging", "crates/fzkml-runtime", "crates/fzkml-sched", "crates/fzkml-sync", "crates/fzkml-syscall", "kernel", "tests/services/echo", "tests/services/hello", "tests/services/init", "tests/stubs/efi", "tests/stubs/init", "tests/stubs/kernel-boot", "tools/deps-ledger", "tools/mkimage", "tools/qemu", "tools/symbolize", "tools/unsafe-audit"]
 
 [workspace.package]
 version = "0.0.0"
@@ -27,6 +27,11 @@ missing_safety_doc = "deny"
 # The kernel and loaders cannot unwind.
 [profile.dev]
 panic = "abort"
+
+# Unoptimised, one SHA-256 block takes more than 4 KiB of stack, instead of
+# 320 bytes. System calls run on 16 KiB, with interrupts on top (KOS-311).
+[profile.dev.package.sha2]
+opt-level = 3
 
 [profile.release]
 panic = "abort"

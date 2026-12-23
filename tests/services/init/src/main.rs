@@ -1,7 +1,7 @@
 //! An `init` for the tests of `fzkml-runtime` (KOS-309): starts `echo` and
 //! three times `hello` from the initramfs, as separate processes that share
 //! one endpoint, and checks how they end. The second `hello` runs out of heap
-//! in a way that ends it.
+//! in a way that ends it. Both may write to the log.
 //!
 //! It exits with 0x309 if all is as it should be, else with the number of the
 //! check that failed. The real `init` is KOS-310's.
@@ -136,13 +136,22 @@ fn spawn(
         reports: REPORT_BADGED[n as usize],
         quota,
         table_slots: 32,
-        grants: &[Grant {
-            from: SERVICE,
-            to: slots::FIRST_FREE,
-            kind: ObjectType::Endpoint,
-            rights: right.bit(),
-            role: 0,
-        }],
+        grants: &[
+            Grant {
+                from: slots::LOG,
+                to: slots::LOG,
+                kind: ObjectType::KernelLog,
+                rights: Right::Write.bit(),
+                role: 0,
+            },
+            Grant {
+                from: SERVICE,
+                to: slots::FIRST_FREE,
+                kind: ObjectType::Endpoint,
+                rights: right.bit(),
+                role: 0,
+            },
+        ],
         args,
     })
 }

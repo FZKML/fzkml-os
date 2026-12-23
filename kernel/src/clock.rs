@@ -63,7 +63,7 @@ fn hpet_write(reg: u64, value: u64) {
 }
 
 #[allow(unsafe_code)]
-fn rdtsc() -> u64 {
+pub(crate) fn rdtsc() -> u64 {
     // SAFETY: every x86-64 CPU has RDTSC, and CR4.TSD is clear, so it does
     // not fault in ring 0.
     unsafe { _rdtsc() }

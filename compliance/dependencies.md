@@ -41,6 +41,8 @@ A crate in more than one class is counted once per class.
 | `fzkml-allocator` | `guest` | `x86_64-unknown-none` |
 | `fzkml-memory` | `guest` | `x86_64-unknown-none` |
 | `fzkml-cpio` | `guest` | `x86_64-unknown-none` |
+| `fzkml-entropy` | `guest` | `x86_64-unknown-none` |
+| `fzkml-klog` | `guest` | `x86_64-unknown-none` |
 | `fzkml-elf` | `guest` | `x86_64-unknown-none` |
 | `fzkml-kernel` | `guest` | `x86_64-unknown-none` |
 | `fzkml-boot-bios` | `guest` | `x86_64-unknown-none` |
@@ -69,7 +71,7 @@ that added its ledger entry.
 | `serde` | 1.0.228 | `fzkml-qemu` | Derive serialisation for evidence records. | KOS-011 (#12) |
 | `rustc-demangle` | 0.1.28 | `fzkml-symbolize` | Demangle the kernel's v0 symbol names when symbolising a panic backtrace (KOS-210). Host tool only; no dependencies of its own. | KOS-210 (#41) |
 | `serde_json` | 1.0.157 | `fzkml-deps-ledger`, `fzkml-mkimage`, `fzkml-qemu`, `fzkml-unsafe-audit` | Read `cargo metadata` and pins.json; write evidence records. | KOS-011 (#12); raised from 1.0.145 in KOS-009 (#10) for RUSTSEC-2026-0649 and RUSTSEC-2026-0650 |
-| `sha2` | 0.10.9 | `fzkml-boot-bios`, `fzkml-boot-uefi`, `fzkml-kernel`, `fzkml-mkimage`, `fzkml-qemu`, `fzkml-unsafe-audit` | SHA-256 of boot images and firmware; digests of unsafe sites; the image manifest and boot map. In the loaders (guest class, ADR 0004): the `kernel-sha256` line, and in the BIOS loader the boot-map check (`stale-boot-map`), with default features off and `force-soft`, because the soft-float UEFI target cannot use its SIMD backends. The kernel uses it the same way for the digest of the initramfs, `initramfs: sha256`. | KOS-011 (#12); guest use KOS-104 (#21), KOS-106 (#23) and KOS-308 (#51) |
+| `sha2` | 0.10.9 | `fzkml-boot-bios`, `fzkml-boot-uefi`, `fzkml-entropy`, `fzkml-kernel`, `fzkml-mkimage`, `fzkml-qemu`, `fzkml-unsafe-audit` | SHA-256 of boot images and firmware; digests of unsafe sites; the image manifest and boot map. In the loaders (guest class, ADR 0004): the `kernel-sha256` line, and in the BIOS loader the boot-map check (`stale-boot-map`), with default features off and `force-soft`, because the soft-float UEFI target cannot use its SIMD backends. The kernel uses it the same way for the digest of the initramfs, `initramfs: sha256`, and fzkml-entropy for the HMAC_DRBG behind `entropy_get`. | KOS-011 (#12); guest use KOS-104 (#21), KOS-106 (#23), KOS-308 (#51) and KOS-311 (#54) |
 | `spin` | 0.12.3 | `fzkml-sync` | Spin mutex behind fzkml-sync's plain SpinLock. default-features = false, only `spin_mutex`: no lock_api, no std. The first third-party crate in the guest class. | KOS-208 (#39) |
 | `syn` | 2.0.119 | `fzkml-unsafe-audit` | Parse workspace Rust source to inventory unsafe sites. | KOS-008 (#9) |
 | `toml` | 1.2.3 | `fzkml-deps-ledger`, `fzkml-unsafe-audit` | Read Cargo.toml manifests, the unsafe allow-list and this ledger. | KOS-008 (#9) |

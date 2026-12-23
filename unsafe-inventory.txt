@@ -74,6 +74,10 @@ fzkml-kernel	kernel/src/cpu.rs	load_gdt	unsafe-block	06db4333bbee
 fzkml-kernel	kernel/src/cpu.rs	load_gdt	unsafe-block	14e1f9e6509d
 fzkml-kernel	kernel/src/cpu.rs	load_idt	asm	8dee5d874844
 fzkml-kernel	kernel/src/cpu.rs	load_idt	unsafe-block	dc444db420fb
+fzkml-kernel	kernel/src/cpu.rs	random_word	asm	2cf36cd303d2
+fzkml-kernel	kernel/src/cpu.rs	random_word	asm	c40d903e1ee6
+fzkml-kernel	kernel/src/cpu.rs	random_word	unsafe-block	138471c8af02
+fzkml-kernel	kernel/src/cpu.rs	random_word	unsafe-block	a8b3f4f1e46c
 fzkml-kernel	kernel/src/cpu.rs	read_cr0	asm	3c30c3285dd8
 fzkml-kernel	kernel/src/cpu.rs	read_cr0	unsafe-block	fc6440a907c3
 fzkml-kernel	kernel/src/cpu.rs	read_cr2	asm	062fdda98426
@@ -163,6 +167,7 @@ fzkml-kernel	kernel/src/ktest.rs	write_read_only_faults	unsafe-block	131572c2106
 fzkml-kernel	kernel/src/main.rs	_start	unsafe-attr:no_mangle	54425dc6ad4e
 fzkml-kernel	kernel/src/main.rs	boot_info_bytes	unsafe-block	7cfe4a60d892
 fzkml-kernel	kernel/src/main.rs	boot_info_bytes	unsafe-block	f55f9e7b3521
+fzkml-kernel	kernel/src/main.rs	erase_entropy_seed	unsafe-block	44358e34da23
 fzkml-kernel	kernel/src/platform.rs	<impl PhysMemory for Firmware<'_>>::read	unsafe-block	0a359fd3bb01
 fzkml-kernel	kernel/src/process.rs	before_user	unsafe-block	e011f7b962b2
 fzkml-kernel	kernel/src/region.rs	<impl Drop for Region>::drop	unsafe-block	69cc43a64622
@@ -175,7 +180,7 @@ fzkml-kernel	kernel/src/sched.rs	switch	unsafe-block	e73668779396
 fzkml-kernel	kernel/src/sched.rs	switch_stacks	naked_asm	3eab951959bf
 fzkml-kernel	kernel/src/sched.rs	switch_stacks	unsafe-attr:naked	60049aab7648
 fzkml-kernel	kernel/src/sched.rs	switch_stacks	unsafe-fn	68f514807892
-fzkml-kernel	kernel/src/serial.rs	kprintln!	macro-def	34d212ff61d6
+fzkml-kernel	kernel/src/serial.rs	kprintln!	macro-def	7abf9888c0d0
 fzkml-kernel	kernel/src/stack.rs	release	unsafe-block	4e34ab736dba
 fzkml-kernel	kernel/src/stack.rs	run_on	asm	c0e38c88b42b
 fzkml-kernel	kernel/src/stack.rs	run_on	unsafe-block	2dd2ea60227c

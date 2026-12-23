@@ -61,6 +61,7 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 step "cargo clippy (fzkml-kernel on x86_64-unknown-none)"
 cargo clippy -p fzkml-kernel --target x86_64-unknown-none --locked -- -D warnings
 cargo clippy -p fzkml-kernel --target x86_64-unknown-none --features qemu-test --locked -- -D warnings
+cargo clippy -p fzkml-kernel --target x86_64-unknown-none --features deterministic-entropy --locked -- -D warnings
 cargo clippy -p fzkml-test-stub-init --target x86_64-unknown-none --locked -- -D warnings
 
 step "cargo clippy (UEFI loader and test stubs on x86_64-unknown-uefi)"
@@ -73,7 +74,7 @@ cargo clippy -p fzkml-boot-bios --target x86_64-unknown-none --features qemu-tes
 
 # Libraries the kernel and loaders link (KOS-101 onward): lint and build
 # them for the bare-metal target too. They produce no artifact.
-guest_libs=(fzkml-abi fzkml-acpi fzkml-allocator fzkml-boot-info fzkml-cap fzkml-cpio fzkml-elf fzkml-ipc fzkml-maps fzkml-memory fzkml-paging fzkml-runtime fzkml-sched fzkml-syscall)
+guest_libs=(fzkml-abi fzkml-acpi fzkml-allocator fzkml-boot-info fzkml-cap fzkml-cpio fzkml-elf fzkml-entropy fzkml-ipc fzkml-klog fzkml-maps fzkml-memory fzkml-paging fzkml-runtime fzkml-sched fzkml-syscall)
 for lib in "${guest_libs[@]}"; do
   step "cargo clippy ($lib on x86_64-unknown-none)"
   cargo clippy -p "$lib" --target x86_64-unknown-none --locked -- -D warnings
@@ -129,6 +130,13 @@ for b in "${builds[@]}"; do
     cp "target/$target/$dir/$name$ext" "$out/$name-$target-$profile$ext"
   done
 done
+
+# KOS-311: only a kernel built for it has the test configuration's fixed seed.
+step "no deterministic entropy in the kernels"
+if grep -l "NOT FOR KEYS" "$out"/fzkml-kernel-*; then
+  echo "a kernel built without deterministic-entropy has its seed" >&2
+  exit 1
+fi
 
 # --- Kernel link layout -----------------------------------------------------
 # The built kernel, parsed on the host with the loaders' own parser, must

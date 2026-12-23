@@ -235,12 +235,13 @@ an initramfs. The kernel starts `init`, which loads the others from there with
 - each end arrives as an EXIT report with the right badge and status;
 - `echo` runs until `init` destroys it.
 
-Any other status is the number of the check that failed. The panic message is lost:
-the children get no `KernelLog`, whose calls the kernel does not have yet.
+Any other status is the number of the check that failed. The script also compares
+what the services wrote to the kernel's log: that `echo` is ready, once, and the
+panic message of the second `hello`.
 
 The crate's host tests cover the heap's bookkeeping against a model, StartInfo in
-both directions, and messages. The `runtime` lines of `init.txt` are the evidence
-artifact.
+both directions, and messages. The `runtime` lines of `init.txt`, and
+`runtime.txt`, are the evidence artifact.
 
 ## Symbolising a kernel backtrace (KOS-210)
 

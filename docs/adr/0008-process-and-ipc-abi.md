@@ -727,8 +727,20 @@ boot?", with ADR 0002's recommended default.
   (ADR 0007). A service writes its own prefix, which is not evidence of
   origin. Lifecycle events that must be attributable are written by `init`
   (KOS-310), which knows whom it started.
-- `log_read`, with `READ`, copies records from a cursor. If records have
-  been overwritten since that cursor, the next cursor skips past them.
+- **The log is lines of text**, each as it is on the serial mirror, the
+  kernel's and the programs' in the order they were printed. In a user
+  record, printable ASCII stays as it is, a backslash becomes `\\`, and
+  every other byte `\x` and two hex digits, a newline included. So one record
+  is always one line.
+- `log_read`, with `READ`, copies text from a cursor, at most 512 bytes in
+  one call. A cursor counts the bytes since boot; reading starts at 0.
+  r0 = 0 means that there is nothing new, and a cursor past the end is
+  `InvalidArgument`. If the text at the cursor has been overwritten, reading
+  goes on at the first whole line that is left. A reader sees that lines were
+  lost when r1 − r0 is not the cursor it passed.
+- **Tools that search the serial log for the kernel's lines or for harness
+  markers must skip lines that start with `user: `.** The prefix and the
+  escapes protect only a reader that heeds them.
 - **An interactive console is a user-space service** (KOS-707), which would
   be granted a serial or framebuffer device of its own.
 
