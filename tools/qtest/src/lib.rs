@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use fzkml_pci::{Address, Bar, ConfigSpace, Function, Space, Window, bars, enumerate};
+use fzkml_virtio::{Platform, transport::Layout};
 use serde_json::{Value, json};
 
 /// Where [`Machine::start`] puts the configuration-space window.
@@ -348,5 +349,146 @@ impl Drop for Machine {
         let _ = self.qemu.kill();
         let _ = self.qemu.wait();
         let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// One device of a [`Machine`] with a DMA buffer, as a driver process will
+/// have it.
+#[derive(Debug)]
+pub struct Driver {
+    pub machine: Machine,
+    /// The device.
+    pub function: Function,
+    bars: [Option<Bar>; fzkml_pci::MAX_BARS],
+    dma: (u64, usize),
+    /// How often [`Platform::wait`] says yes. Each is a millisecond.
+    pub patience: u32,
+    /// Remove this device at this attempt of a wait.
+    pub unplug_during_wait: Option<(u32, &'static str)>,
+    /// The last attempt that [`Platform::wait`] was called with.
+    pub last_wait: u32,
+}
+
+impl Driver {
+    /// Take the only device with this vendor and one of these device IDs,
+    /// turn its bus mastering on, and give it `bytes` of DMA memory.
+    pub fn new(mut machine: Machine, vendor: u16, devices: &[u16], bytes: usize) -> Self {
+        machine.assign();
+        let mut found = machine.functions(0, 255);
+        found.retain(|f| f.vendor == vendor && devices.contains(&f.device));
+        assert_eq!(found.len(), 1, "one such device");
+        let function = found[0];
+        let bars = bars(&mut machine, &function).expect("QEMU's BARs are valid");
+        fzkml_pci::allow_bus_master(&mut machine, function.at).expect("it can master the bus");
+        let dma = (0x10_0000, bytes);
+        assert!(dma.0 + bytes as u64 <= MEMORY);
+        // What was in the memory before must not matter.
+        machine.command(&format!("memset {:#x} {bytes:#x} 0xa5", dma.0));
+        Self {
+            machine,
+            function,
+            bars,
+            dma,
+            patience: 5000,
+            unplug_during_wait: None,
+            last_wait: 0,
+        }
+    }
+
+    /// Where the device keeps its VirtIO structures.
+    pub fn virtio(&mut self) -> Result<Layout, fzkml_virtio::Error> {
+        Layout::find(&mut self.machine, &self.function, &self.bars)
+    }
+
+    /// Remove device `id` from its root port's slot, as a person
+    /// pulling a card would after the operating system powered it off.
+    pub fn unplug(&mut self, id: &str) {
+        self.machine.monitor("device_del", json!({"id": id}));
+        // Switch the slot's power off; then QEMU lets the device go.
+        let (bus, all) = (self.function.at.bus, self.machine.functions(0, 0));
+        let port = all
+            .into_iter()
+            .find(|f| f.bridge.is_some_and(|b| b.secondary == bus))
+            .expect("the device is behind a port");
+        let mut slot = None;
+        fzkml_pci::capabilities(&mut self.machine, &port, &mut |_, id, o| {
+            if id == 0x10 {
+                slot = Some(u16::from(o) + 0x18);
+            }
+            Ok(())
+        })
+        .expect("the port's capabilities are valid");
+        // Power controller off, power indicator off.
+        let slot = slot.expect("a PCI Express port");
+        self.machine.write32(port.at, slot, 1 << 10 | 3 << 8);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while self.machine.read32(self.function.at, 0) != u32::MAX {
+            assert!(Instant::now() < deadline, "the device is still there");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn register(&self, bar: u8, offset: u64, bytes: u8) -> u64 {
+        let bar = self.bars[usize::from(bar)].expect("a BAR the device has");
+        assert!(offset + u64::from(bytes) <= bar.size && offset.is_multiple_of(bytes.into()));
+        bar.address + offset
+    }
+
+    fn place(&self, offset: usize, bytes: usize) -> u64 {
+        assert!(offset + bytes <= self.dma.1, "outside the DMA buffer");
+        self.dma.0 + offset as u64
+    }
+}
+
+impl Platform for Driver {
+    fn read(&mut self, bar: u8, offset: u64, bytes: u8) -> u32 {
+        let address = self.register(bar, offset, bytes);
+        self.machine.load(address, bytes.into()) as u32
+    }
+
+    fn write(&mut self, bar: u8, offset: u64, bytes: u8, value: u32) {
+        let address = self.register(bar, offset, bytes);
+        self.machine.store(address, bytes.into(), value.into());
+    }
+
+    fn dma_address(&self) -> u64 {
+        self.dma.0
+    }
+
+    fn dma_len(&self) -> usize {
+        self.dma.1
+    }
+
+    fn dma_read(&mut self, offset: usize, out: &mut [u8]) {
+        let address = self.place(offset, out.len());
+        self.machine.read_memory(address, out);
+    }
+
+    fn dma_write(&mut self, offset: usize, bytes: &[u8]) {
+        let address = self.place(offset, bytes.len());
+        self.machine.write_memory(address, bytes);
+    }
+
+    // One socket command at a time: QEMU sees them in order.
+    fn dma_load(&mut self, offset: usize) -> u16 {
+        let address = self.place(offset, 2);
+        self.machine.load(address, 2) as u16
+    }
+
+    fn dma_store(&mut self, offset: usize, value: u16) {
+        let address = self.place(offset, 2);
+        self.machine.store(address, 2, value.into());
+    }
+
+    fn wait(&mut self, attempt: u32) -> bool {
+        std::thread::sleep(Duration::from_millis(1));
+        self.last_wait = attempt;
+        if let Some((at, id)) = self.unplug_during_wait
+            && at == attempt
+        {
+            self.unplug_during_wait = None;
+            self.unplug(id);
+        }
+        attempt < self.patience
     }
 }
