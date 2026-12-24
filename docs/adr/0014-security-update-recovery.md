@@ -3,6 +3,12 @@
 Status: proposed (KOS-701, [#97](https://github.com/FZKML/fzkml-os/issues/97)).
 Decision owner: maintainer. Approval: pending.
 
+**The part on boot signing may be accepted before gate G4, the rest may not.** The
+maintainer decided this on 2026-12-24
+([#98](https://github.com/FZKML/fzkml-os/issues/98#issuecomment-8033718635)). That part is "Four claims,
+kept apart", "The trust root", and questions R1, R4, R6 and R7. The other sections are
+here so that it can be judged with what depends on it.
+
 Required review: maintainer approval, and an independent security reviewer when one
 exists. None has been appointed ([ADR 0001](0001-scope-and-independence.md), U1).
 
@@ -10,7 +16,10 @@ Related records: claims, [ADR 0001](0001-scope-and-independence.md); the trusted
 computing base, [ADR 0002](0002-microkernel-and-tcb.md); the disk and the loaders,
 [ADR 0004](0004-boot-strategy.md); capabilities, [ADR 0007](0007-capabilities.md);
 drivers and DMA, [ADR 0009](0009-drivers-and-hal.md); storage, ADR 0010 (proposed,
-[PR 177](https://github.com/FZKML/fzkml-os/pull/177)).
+[PR 177](https://github.com/FZKML/fzkml-os/pull/177)); the format and the checks of signed
+images, the proposal `docs/proposals/verified-boot.md`
+([PR 214](https://github.com/FZKML/fzkml-os/pull/214)). This ADR has the policy, and that
+proposal the bytes. Where they differ, it is said here.
 
 Once approved, this ADR is the test oracle for signed images (KOS-702,
 [#98](https://github.com/FZKML/fzkml-os/issues/98)), updates (KOS-703,
@@ -53,14 +62,21 @@ Today none of the first three exists here.
 
 ## The trust root
 
-**Decision:** one **release key**, used offline, signs a **manifest**. The manifest
-has the version, the floor (below), and the length and SHA-256 of the kernel and the
-initramfs. The loaders have the public key built in. They check the signature over
-the manifest's bytes first, then the digests, and only then parse either file.
+**Decided by the maintainer on 2026-12-24:** an offline root key signs releases directly.
+There is no second key in between, and no key exists yet. Here it is called the
+**release key**.
+
+**Proposed:** it signs a **manifest** that has the image's version and the length and
+SHA-256 of the kernel, the initramfs and the command line, which can change what the
+kernel does. The loaders have the public key built in. They check the signature over the
+manifest's bytes first, then the digests, and only then parse any of the files. Without a
+manifest, or with a file that is not in it, nothing boots.
 
 - **Two public keys** are built in: the one in use, and a next one whose private half
   is kept somewhere else and has signed nothing. If the first is lost or stolen, a
-  release signed by the second brings a loader with a new pair.
+  release signed by the second brings a loader with a new pair. **A stolen key stays good
+  for every loader that has it built in,** also for an old loader that someone puts back,
+  unless Secure Boot revokes that loader.
 - **Test keys are visibly test keys.** Their private halves are in the repository. A
   loader accepts them only if it was built for tests, and then says so in its first
   line. A release build with a test key fails.
@@ -113,6 +129,15 @@ separate step for an operator with a recovery medium at hand (R2).
 for it is confirmed, and never lowered. An image below it is neither installed nor
 started. A release that closes a hole raises the floor to itself. Others leave it, so
 that the version before stays a way back.
+
+A loader also has a floor built in, and the higher of the two holds. If the stored one
+cannot be read from either copy, nothing boots.
+
+**This differs from the proposal in PR 214,** whose manifest has one number, the security
+version, to which the floor is raised. Here an image has a version and, apart from it, the
+floor it asks for. "What survives" needs both: a release that writes a new format raises
+the floor to the release before it, which can read that format, and not to itself. With
+one number, confirming it would take away the way back. R7 asks which it is to be.
 
 Raising it at confirmation and not before matters: if the new image does not work, the
 old one must still be allowed.
@@ -203,12 +228,13 @@ machine keeps its secrets.
 
 | ID | Question | Recommended default | Owner | Needed by |
 |---|---|---|---|---|
-| R1 | Which library verifies Ed25519 in the loaders? | `ed25519-dalek`, at the version the portable verifier pins, so that there is one implementation to review | Maintainer, upstream | KOS-702 |
+| R1 | Which library verifies Ed25519 in the loaders? | `ed25519-dalek`, at the version the portable verifier pins, so that there is one implementation to review. Only its `serial` backend builds for the loaders (PR 214) | Maintainer, upstream | KOS-702 |
 | R2 | Are the loaders ever updated on a running system? | Not in this milestone | Maintainer | KOS-703 |
 | R3 | May a release build show general registers? | No | Maintainer | KOS-706 |
 | R4 | Who holds the release key and the next one? | Two people, or one person and two places. U1 of ADR 0001 applies: with one maintainer it is one person | Maintainer | First signed release |
 | R5 | How many attempts does an image get? | Three | Session C | KOS-703 |
 | R6 | Is a post-quantum signature needed beside Ed25519? | Not now. The manifest names its scheme, so another can be added with a new loader | Maintainer | First signed release |
+| R7 | Does a manifest have one number against downgrades, or a version and a floor? | A version and a floor, for the reason under "Downgrades". The format of PR 214 has room in its reserved bytes | Maintainer | KOS-702 |
 
 ## Consequences
 
