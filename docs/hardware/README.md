@@ -143,7 +143,8 @@ These apply to every physical record (ADR 0005), in addition to ADR 0001 D1:
    MAC addresses, because this repository is public. Check the raw files before
    committing them anyway.
 4. Copy the summary values into `reference-x86_64.md`. Commit the raw outputs
-   under `docs/hardware/raw/ref-x86_64-01/<firmware revision>/`.
+   and the record made from them under
+   `evidence/lab/ref-x86_64-01/r<revision>/machine/` ([lab checklist](lab-checklist.md), section 3).
 5. Fill in by hand what no OS can read:
    - whether CSM is available;
    - settings changed from default;

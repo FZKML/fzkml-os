@@ -6,6 +6,7 @@
     records.py session LOGS --machine FILE --firmware uefi|legacy-bios
         --digests FILE [--boots N] [--reference FILE]
     records.py check FILE [--machine FILE] [--qualify]
+    records.py check-all evidence/lab
 
 machine reads what collect-machine-record.sh wrote and writes
 COLLECTED/machine.json (schemas/lab-machine-v1.json). What was not measured is
@@ -21,6 +22,10 @@ its schema or its files: every digest is computed again and every boot is
 judged again, so a record cannot claim more than its logs show. --qualify also
 fails unless the record meets the acceptance test, and says what is missing. A
 record of a failed series is valid and is kept; it does not qualify.
+
+check-all checks every record kept under evidence/lab/<machine>/r<revision>/:
+the machine's in machine/, and each session in a folder of its own beside it.
+CI runs it.
 
 No check here can tell a real board from an emulator. The operator's name on
 the record answers for that.
@@ -447,6 +452,33 @@ def check(args: argparse.Namespace) -> int:
     return 1 if gaps and args.qualify else 0
 
 
+def check_all(root: pathlib.Path) -> int:
+    paths, bad = sorted(root.rglob("*.json")), 0
+    count = 0
+    for path in paths:
+        if path.name not in ("machine.json", "session.json"):
+            continue
+        count += 1
+        machine = path if path.name == "machine.json" else path.parent.parent / "machine/machine.json"
+        try:
+            bad += main(["check", str(path), "--machine", str(machine)])
+        except (OSError, ValueError, KeyError, SystemExit) as e:
+            print(f"{path}: REFUSED: {type(e).__name__}: {e}")
+            bad += 1
+        want = json.loads(machine.read_text(encoding="utf-8")) if machine.is_file() else {}
+        place = pathlib.Path(str(want.get("machine_id")), f"r{want.get('revision')}", "machine")
+        if machine.parent.relative_to(root) != place:
+            print(f"{path}: REFUSED: its machine record is not in {place}")
+            bad += 1
+    # A log that no record names proves nothing.
+    for log in sorted(root.rglob("*.log")):
+        if not any((log.parent / n).is_file() for n in ("session.json",)):
+            print(f"{log}: REFUSED: no record beside it")
+            bad += 1
+    print(f"{count} lab records, {bad} problems")
+    return 1 if bad else 0
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -466,7 +498,11 @@ def main(argv: list[str]) -> int:
     c.add_argument("--machine")
     c.add_argument("--firmware", choices=sorted(cold_boots.PATHS), help="for a machine record: the boot path to be used")
     c.add_argument("--qualify", action="store_true")
+    a = sub.add_parser("check-all")
+    a.add_argument("path")
     args = parser.parse_args(argv)
+    if args.command == "check-all":
+        return check_all(pathlib.Path(args.path))
     if args.command == "machine":
         folder = pathlib.Path(args.path)
         return write_new(folder / "machine.json", machine_from(folder, args.machine_id, args.revision))

@@ -86,8 +86,8 @@ python3 tools/hardware/records.py check /tmp/ref-x86_64-01/machine.json --firmwa
 
 - [ ] It qualifies for `uefi`; for `legacy-bios` before section 7.
 - [ ] Every raw file read for serial numbers, MAC addresses and UUIDs the
-      script missed (`check` refuses the usual forms), then committed under
-      `docs/hardware/raw/ref-x86_64-01/<firmware revision>/`.
+      script missed (`check` refuses the usual forms), then the whole folder
+      committed as `evidence/lab/ref-x86_64-01/r2/machine/`.
 - [ ] `reference-x86_64.md` filled in, with a new revision row.
 
 **DMA trust.** A DMAR table shows that the hardware can isolate devices, not
@@ -197,7 +197,8 @@ python3 tools/hardware/records.py session uefi-boots --machine machine.json --fi
 python3 tools/hardware/records.py check uefi-boots/session.json --machine machine.json --qualify
 ```
 
-`machine.json` stays in its folder, beside its raw files.
+Commit the folder as `evidence/lab/ref-x86_64-01/r2/uefi-boots/`, beside
+`machine/`. CI checks every record there again.
 
 - [ ] The session qualifies. If it does not, commit it as it is: a failed
       series is a result.

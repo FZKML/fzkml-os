@@ -315,6 +315,41 @@ class Session(Series):
         self.judge(self.session(folder, setup_photo={"path": "bench.jpg", "sha256": "0" * 64}), "refused: bench.jpg: is missing")
 
 
+class Kept(Series):
+    """check-all, which CI runs on evidence/lab."""
+
+    def setUp(self):
+        super().setUp()
+        self.lab = self.dir / "lab"
+        folder = self.lab / "lab-1/r1"
+        folder.mkdir(parents=True)
+        self.machine = (self.machine.parent.rename(folder / "machine")) / "machine.json"
+        path = self.session(self.boots("lab/lab-1/r1/uefi-boots", 10, bad=4))
+        self.folder = path.parent
+
+    def all(self, text: str, code: int) -> None:
+        got, out = run("check-all", self.lab)
+        self.assertIn(text, out)
+        self.assertEqual(got, code, out)
+
+    def test_valid_records_pass_whether_or_not_they_qualify(self):
+        self.all("2 lab records, 0 problems", 0)
+        self.assertEqual(run("check-all", self.dir / "nothing"), (0, "0 lab records, 0 problems\n"))
+
+    def test_each_problem(self):
+        (self.lab / "stray.log").write_text("")
+        self.all("stray.log: REFUSED: no record beside it", 1)
+        (self.lab / "stray.log").unlink()
+        self.edit(self.folder / "session.json", passed=10)
+        self.all("refused: passed", 1)
+        (self.folder / "session.json").write_text("{")
+        self.all("session.json: REFUSED: JSONDecodeError", 1)
+        (self.lab / "lab-1/r1").rename(self.lab / "lab-1/r2")
+        self.all("its machine record is not in lab-1/r1/machine", 1)
+        (self.lab / "lab-1/r2/machine/machine.json").unlink()
+        self.all("session.json: REFUSED", 1)
+
+
 class Verifier(Series):
     MEASURED = "ram 1048576 stack 8192"
     ELAPSED = "elapsed 1500 ms"

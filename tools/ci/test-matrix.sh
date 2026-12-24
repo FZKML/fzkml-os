@@ -23,6 +23,15 @@ printf '\n== generator tests\n'
 python3 -I -m unittest discover -s tools/matrix -p 'test_*.py'
 python3 -I -m unittest discover -s tools/hardware -p 'test_*.py'
 
+printf '\n== lab records\n'
+if ! python3 -I tools/hardware/records.py check-all evidence/lab; then
+  echo '{"lane": "test-matrix", "result": "invalid", "records": 0, "invalid": ["a lab record was refused (tools/hardware/records.py)"]}' \
+    > "$out/result.json"
+  echo "test matrix result: invalid (lab records)"
+  printf '## Test matrix\n\n**invalid**: a record under `evidence/lab` was refused.\n' >> "$summary"
+  exit 1
+fi
+
 records=()
 for kind in emulator physical; do
   [[ -d "evidence/$kind" ]] || continue
