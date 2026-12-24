@@ -36,6 +36,12 @@ before it signs, here for #39:
 tools/ci/unsafe-signoff.sh main crates/fzkml-sync
 ```
 
+4. **Let the trusted check run again.** `unsafe-review` last ran on 2026-12-23
+   at 12:11 UTC. Every run since 12:51 UTC failed at start-up, before any job.
+   The workflow file did not change. S05 traced it to GitHub's block of
+   `pull_request_target` in public repositories, which an Actions event policy
+   can lift. Until then a missing result is a hold, not a pass.
+
 ## The sites
 
 `unsafe-inventory.txt` has 185 entries. An `asm!` inside an `unsafe` block
@@ -49,11 +55,12 @@ counts as two.
 | #35 | `kernel/src/cpu.rs`, `exceptions.rs` | 19 | descriptors and the `lgdt`/`retfq`/`ltr` order; which vectors push an error code (8, 10–14, 17, 21, 29, 30); 22 words keep the stack aligned; the stack of double fault, NMI and machine check |
 | #36 | `kernel/src/vm.rs`, `stack.rs`, `devmap.rs` | 13 | everything in use is mapped in the new tables before `CR3` is loaded; the TLB is flushed before a table is freed; the PAT change |
 | #39 | `crates/fzkml-sync` | 17 | the bounds on `Send` and `Sync`; acquire and release order; the lock is free before interrupts are on again |
-| Not in this package's issues | `heap.rs`, `apic.rs`, `clock.rs`, `irq.rs`, `diag.rs`, `platform.rs`, `ktest.rs`, `boot/`, `tests/stubs/` | 116 | covered by the same command, one path at a time |
+| [#37](https://github.com/FZKML/fzkml-os/issues/37), closed without this review | `kernel/src/apic.rs`, `clock.rs`, `irq.rs` | 15 | register addresses come from firmware tables (finding 8); only this module's registers are written |
+| Not in this package's issues | `heap.rs`, `diag.rs`, `platform.rs`, `ktest.rs`, `boot/`, `tests/stubs/` | 101 | covered by the same command, one path at a time |
 
-S02 read the six issues' files, and of the last row `heap.rs`, `irq.rs`,
-`clock.rs`, `diag.rs` and `platform.rs`. It did not read `boot/`,
-`tests/stubs/`, `apic.rs` beyond `wrmsr`, or the unsafe code of `ktest.rs`.
+S02 read the files of these seven issues, and of the last row `heap.rs`,
+`diag.rs` and `platform.rs`. It did not read `boot/`, `tests/stubs/`, or the
+unsafe code of `ktest.rs`.
 
 ## Findings
 
@@ -68,6 +75,8 @@ None of these is a memory error that S02 could trigger.
 | 5 | The kernel went on booting when no-execute or write-protect was off | Fixed on the branch of this file |
 | 6 | UMIP, which ADR 0006 requires, is not turned on | Fixed in [#170](https://github.com/FZKML/fzkml-os/pull/170) |
 | 7 | An `IrqSpinLock` still counts as held when its release turns interrupts on. Harmless on `main`, which has no scheduler. With one, an interrupt that waited could not switch threads | Fixed in #183, with a test |
+| 8 | The addresses of the APICs and the HPET come from ACPI tables, and only their alignment was checked. A wrong table could make the kernel write registers into RAM | Fixed on the branch of this file: an address in RAM is refused. Test: `platform.registers-are-not-in-ram` |
+| 9 | An I/O APIC register is reached in two steps, index and then data. Nothing protects the pair. Harmless today: no handler uses it, and there is one CPU | Needs a lock with [#64](https://github.com/FZKML/fzkml-os/issues/64) or [#42](https://github.com/FZKML/fzkml-os/issues/42) |
 
 ## Evidence for the acceptance tests
 

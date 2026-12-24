@@ -73,7 +73,8 @@ revocation easy to reason about. #55's measurements decide when to split it.
 
 ## Interrupt routing
 
-Device interrupts go to the first CPU at first. Each CPU has its own timer.
+An I/O APIC register is reached through an index and a data register, so the
+pair needs a lock. Device interrupts go to the first CPU at first. Each CPU has its own timer.
 Reserved vectors: shootdown, reschedule, and stop for a panic.
 
 ## Steps

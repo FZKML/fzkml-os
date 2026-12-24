@@ -7,7 +7,7 @@
 //! RSDP itself may sit in the BIOS area) is mapped through the device
 //! window first.
 
-use fzkml_acpi::{ApicInfo, Error, PhysMemory};
+use fzkml_acpi::{ApicInfo, Error, PhysMemory, Table};
 use fzkml_boot_info::BootInfo;
 
 use crate::{apic, clock, devmap, kprintln};
@@ -60,6 +60,29 @@ impl PhysMemory for Firmware<'_> {
     }
 }
 
+/// Whether any byte of `[phys, phys + len)` is RAM. Device registers never
+/// are: a table that says so is wrong, and writing there would change memory.
+pub(crate) fn overlaps_ram(info: &BootInfo<'_>, phys: u64, len: u64) -> bool {
+    let end = u128::from(phys) + u128::from(len);
+    info.memory_map().iter().any(|e| {
+        e.memory_kind().is_some_and(|k| k.is_ram())
+            && u128::from(e.phys_start.get()) < end
+            && u128::from(phys) < e.end()
+    })
+}
+
+/// The address of a register page or block, unless it is in RAM.
+fn registers(info: &BootInfo<'_>, table: &Table, phys: u64, len: u64) -> Result<(), Error> {
+    if overlaps_ram(info, phys, len) {
+        return Err(Error::BadTable {
+            sig: table.sig,
+            phys: table.phys,
+            why: "device registers inside RAM",
+        });
+    }
+    Ok(())
+}
+
 fn find_tables(info: &BootInfo<'_>) -> Result<(ApicInfo, Option<u64>), Error> {
     let h = info.header();
     let len = (h.rsdp_len.get() as usize).min(h.rsdp.len());
@@ -97,6 +120,10 @@ fn find_tables(info: &BootInfo<'_>) -> Result<(ApicInfo, Option<u64>), Error> {
             a.gsi_base
         );
     }
+    registers(info, &madt, apic.local_apic_phys, 4096)?;
+    for a in apic.io_apics() {
+        registers(info, &madt, u64::from(a.phys), 4096)?;
+    }
     for o in apic.overrides() {
         kprintln!(
             "acpi: irq {} -> gsi {} {:?} {:?}",
@@ -110,6 +137,7 @@ fn find_tables(info: &BootInfo<'_>) -> Result<(ApicInfo, Option<u64>), Error> {
         Some(t) => {
             let hp = fzkml_acpi::hpet(&mut fw, &t)?;
             kprintln!("acpi: hpet {} at {:#x}", hp.number, hp.phys);
+            registers(info, &t, hp.phys, 1024)?;
             Some(hp.phys)
         }
         None => None,
