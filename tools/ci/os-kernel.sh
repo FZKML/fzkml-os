@@ -25,7 +25,8 @@
 #    their system calls returned into OUT_DIR/syscalls.txt (KOS-304),
 #    and their capability calls into OUT_DIR/capabilities.txt (KOS-305),
 #    and IPC results and latencies into OUT_DIR/ipc-latency.txt (KOS-306),
-#    and what shared memory did into OUT_DIR/shared-memory.txt (KOS-307).
+#    and what shared memory did into OUT_DIR/shared-memory.txt (KOS-307),
+#    and how long a log record takes into OUT_DIR/log-latency.txt (KOS-309).
 # 6. `init` started from an initramfs on both boot paths, and the initramfs
 #    images the kernel must reject, into OUT_DIR/init.txt (KOS-308). One
 #    `init` starts services on fzkml-runtime (KOS-309), whose log lines go to
@@ -103,6 +104,7 @@ images=(
   "sched-spawn-irq|fzkml.ktest=sched.spawn-in-handler-panics"
   "sched-block-irq|fzkml.ktest=sched.block-in-handler-panics"
   "sched-overflow|fzkml.ktest=sched.thread-stack-overflow"
+  "log-panic|fzkml.ktest=log.panic-in-a-record"
   "selftest-fail|fzkml.ktest=selftest.fail"
 )
 for i in "${images[@]}"; do
@@ -134,6 +136,7 @@ for fw in ovmf seabios; do
     "$fw-ktest-sched-spawn-irq|pass|panicked as expected: thread creation in interrupt context (ADR 0006)|sched-spawn-irq"
     "$fw-ktest-sched-block-irq|pass|panicked as expected: blocking in interrupt context (ADR 0006)|sched-block-irq"
     "$fw-ktest-sched-overflow|pass|fzkml-test: ktest.sched.thread-stack-overflow pass|sched-overflow"
+    "$fw-ktest-log-panic|pass|log.panic-in-a-record panicked as expected: in the middle of a record|log-panic"
     "$fw-ktest-selftest-fail|fail|fzkml-test: ktest.selftest.fail fail|selftest-fail"
   )
 done
@@ -517,6 +520,22 @@ for fw in ovmf seabios; do
   grep '^fzkml-shm: ' "$log" | sed "s/^/$fw: /" >> "$shared" || true
 done
 cat "$shared"
+
+step "logging latency (KOS-309)"
+# How long one record keeps every other thread from running, on each boot path.
+# Measured on an emulated UART, which takes a byte at once; the time on a real
+# wire is calculated.
+latency="$out/log-latency.txt"
+: > "$latency"
+for fw in ovmf seabios; do
+  log="$out/$fw-ktest-suite/serial.log"
+  if ! grep -q '^fzkml-log: ' "$log"; then
+    echo "$fw: the suite log lacks the logging latency" >&2
+    failed=1
+  fi
+  grep '^fzkml-log: ' "$log" | sed "s/^/$fw: /" >> "$latency" || true
+done
+cat "$latency"
 
 step "capabilities (KOS-305)"
 # The evidence for KOS-305: what a process could do with the slots it holds and
