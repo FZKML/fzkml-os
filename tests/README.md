@@ -260,6 +260,26 @@ The script also compares what `init` logged, every event in order, with
 `services/restart.log` and `services/bad-services.log`. In these images nobody else can
 write to the log. `lifecycle.txt` is the evidence artifact.
 
+## The verify protocol (KOS-315)
+
+`crates/fzkml-verifyd` is tested on the host with buffers that record what is done to
+them: an envelope is checked only after its buffer was taken back, each client has its
+own, and whatever is not exactly a message of the protocol is refused, on both sides.
+
+`os-kernel.sh` boots `init` with `services/verify.services`. **Its service verifies
+nothing:** a stub stands in for the verifier and answers with a mix of all the bytes it
+read, so that the client sees whether these are the ones it wrote.
+
+- `verify-client` sends malformed messages, comes with an unknown badge, asks for a
+  buffer without a slot for it, and hands in envelopes of every length around a page's
+  and the limit's, also through two badges at once.
+- Meanwhile `verify-late` writes to an envelope after it got its verdict. The memory is
+  no longer there, so it faults, on each of its two runs, and it dies with another
+  buffer lent to it. The service must not notice, and the next run gets its buffer.
+- The manifest also gives `verify-client` a file to read, as a region.
+
+What `init` logged is compared with `services/verify.log`.
+
 ## Symbolising a kernel backtrace (KOS-210)
 
 A panic or fatal exception prints `fzkml-diag: build-id ...` and
