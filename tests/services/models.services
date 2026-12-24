@@ -1,0 +1,48 @@
+fzkml-services 1
+# KOS-605: a model over IPC. `models` reads them through `vfs`. `client` has a
+# capability for each of the first five models and one with a number that is no
+# model's, and the outputs of the Python reference to compare with.
+endpoint files
+endpoint models
+region archive models.cpio
+region grants etc/files
+region list etc/models
+region cases etc/cases
+
+service vfs
+file bin/vfs
+memory 1M
+slots 32
+restart never
+grant 2 space control
+grant 4 log write
+grant 16 files send receive copy grant
+grant 17 archive read
+grant 18 grants read
+
+service models
+file bin/models
+memory 1M
+slots 32
+restart never
+grant 2 space control
+grant 4 log write
+grant 16 models receive
+grant 17 list read
+grant 18 files send badge 1
+
+service client
+file bin/client
+memory 1M
+slots 32
+restart never
+grant 2 space control
+grant 16 models send badge 1
+grant 17 models send badge 2
+grant 18 models send badge 3
+grant 19 models send badge 4
+grant 20 models send badge 5
+grant 21 models send badge 9
+grant 22 cases read
+
+main client

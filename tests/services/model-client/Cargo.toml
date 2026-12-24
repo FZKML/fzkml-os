@@ -1,0 +1,23 @@
+[package]
+name = "fzkml-test-model-client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Test service (KOS-605): runs a model and compares with the reference"
+
+[[bin]]
+name = "fzkml-test-model-client"
+path = "src/main.rs"
+# Freestanding binary: never built as a host test or bench harness.
+test = false
+bench = false
+
+[dependencies]
+fzkml-runtime = { path = "../../../crates/fzkml-runtime" }
+fzkml-models = { path = "../../../crates/fzkml-models" }
+
+[lints]
+workspace = true

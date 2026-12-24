@@ -340,6 +340,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "fzkml-model-runtime"
+version = "0.0.0"
+dependencies = [
+ "fzkml-model-format",
+ "fzkml-models",
+ "fzkml-runtime",
+ "fzkml-vfs",
+]
+
+[[package]]
+name = "fzkml-models"
+version = "0.0.0"
+dependencies = [
+ "fzkml-graph",
+ "fzkml-model-format",
+ "fzkml-runtime",
+ "zerocopy",
+]
+
+[[package]]
 name = "fzkml-package"
 version = "0.0.0"
 dependencies = [
@@ -435,6 +455,14 @@ dependencies = [
 name = "fzkml-test-hello"
 version = "0.0.0"
 dependencies = [
+ "fzkml-runtime",
+]
+
+[[package]]
+name = "fzkml-test-model-client"
+version = "0.0.0"
+dependencies = [
+ "fzkml-models",
  "fzkml-runtime",
 ]
 
