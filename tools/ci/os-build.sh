@@ -152,6 +152,26 @@ if grep -l "NOT FOR KEYS" "$out"/fzkml-kernel-*; then
   echo "a kernel built without deterministic-entropy has its seed" >&2
   exit 1
 fi
+# And the search would find it: a kernel built for tests has it.
+CARGO_TARGET_DIR=target/deterministic cargo build -p fzkml-kernel \
+  --target x86_64-unknown-none --features deterministic-entropy --locked
+if ! grep -q "NOT FOR KEYS" target/deterministic/x86_64-unknown-none/debug/fzkml-kernel; then
+  echo "the deterministic kernel lacks the seed this check looks for" >&2
+  exit 1
+fi
+# A release build with the feature must fail, and for this reason.
+refusal="$(mktemp)"
+if CARGO_TARGET_DIR=target/deterministic cargo check --release -p fzkml-kernel \
+    --target x86_64-unknown-none --features deterministic-entropy --locked 2> "$refusal"; then
+  echo "a release kernel can be built with deterministic-entropy" >&2
+  exit 1
+fi
+if ! grep -q "cannot be in a release build (KOS-311)" "$refusal"; then
+  cat "$refusal" >&2
+  echo "the release build with deterministic-entropy failed for another reason" >&2
+  exit 1
+fi
+rm -f "$refusal"
 
 # --- Kernel link layout -----------------------------------------------------
 # The built kernel, parsed on the host with the loaders' own parser, must

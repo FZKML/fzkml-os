@@ -50,7 +50,8 @@ pub fn without_interrupts<R>(f: impl FnOnce() -> R) -> R {
     f()
 }
 
-struct RestoreOnDrop(Saved);
+/// Calls [`restore`] when dropped.
+pub(crate) struct RestoreOnDrop(pub(crate) Saved);
 
 impl Drop for RestoreOnDrop {
     fn drop(&mut self) {

@@ -308,6 +308,12 @@ pub(crate) static TESTS: &[Test] = &[
         run: sched_lock_defers_preemption,
     },
     Test {
+        name: "sched.irq-lock-release-switches",
+        expect: Expect::Pass,
+        suite: true,
+        run: sched_irq_lock_release_switches,
+    },
+    Test {
         name: "sched.cleanup",
         expect: Expect::Pass,
         suite: true,
@@ -464,6 +470,12 @@ pub(crate) static TESTS: &[Test] = &[
         run: ipc_capability_transfer,
     },
     Test {
+        name: "ipc.message-is-read-at-the-call",
+        expect: Expect::Pass,
+        suite: true,
+        run: ipc_message_is_read_at_the_call,
+    },
+    Test {
         name: "ipc.round-trips",
         expect: Expect::Pass,
         suite: true,
@@ -480,6 +492,18 @@ pub(crate) static TESTS: &[Test] = &[
         expect: Expect::Pass,
         suite: true,
         run: shm_shared_and_revoked,
+    },
+    Test {
+        name: "shm.service-owns-the-buffer",
+        expect: Expect::Pass,
+        suite: true,
+        run: shm_service_owns_the_buffer,
+    },
+    Test {
+        name: "shm.unmap-without-quota",
+        expect: Expect::Pass,
+        suite: true,
+        run: shm_unmap_without_quota,
     },
     Test {
         name: "shm.calls-from-ring3",
@@ -504,6 +528,18 @@ pub(crate) static TESTS: &[Test] = &[
         expect: Expect::Pass,
         suite: true,
         run: shm_ipc_buffer_revoked,
+    },
+    Test {
+        name: "log.record-latency",
+        expect: Expect::Pass,
+        suite: true,
+        run: log_record_latency,
+    },
+    Test {
+        name: "log.panic-in-a-record",
+        expect: Expect::Panic,
+        suite: false,
+        run: log_panic_in_a_record,
     },
     Test {
         name: "selftest.should-panic",
@@ -884,6 +920,92 @@ fn lock_held_across_switch(_: &BootInfo<'_>) -> Result<(), &'static str> {
     let _guard = lock.lock();
     sched::yield_now();
     Err("switched with a lock held")
+}
+
+/// How late a program that logs without a pause makes a thread of higher
+/// priority. A record is printed under a spinlock, so without preemption, but
+/// that thread must get its turn after the record it woke up in, not after
+/// many. An emulated UART takes a byte at once; a real one needs 87 us for
+/// each at 115200 baud, so this measures the kernel's part and says what the
+/// wire would add.
+fn log_record_latency(info: &BootInfo<'_>) -> Result<(), &'static str> {
+    const ROUNDS: u64 = 100;
+    let record = [0xFF; fzkml_abi::MAX_LOG_RECORD];
+    // Alone, for comparison.
+    let mut one = 0;
+    for _ in 0..10 {
+        let start = clock::now_ns();
+        serial::log_write(&record);
+        one = one.max(clock::now_ns() - start);
+    }
+    let result = scheduled(|| {
+        // A record that made a switch wait must do it at its end. Here a
+        // thread of higher priority wakes in the middle of most records.
+        static STOP_URGENT: AtomicBool = AtomicBool::new(false);
+        fn urgent(_: u64) {
+            while !STOP_URGENT.load(Relaxed) {
+                sched::sleep_ns(MS);
+            }
+        }
+        STOP_URGENT.store(false, Relaxed);
+        let own = sched::priority(sched::current()).map_err(|_| "no priority")?;
+        let u = sched::spawn("urgent", own + 1, urgent, 0).map_err(|_| "no thread")?;
+        let mut owed = 0;
+        for _ in 0..ROUNDS {
+            serial::log_write(&record);
+            owed += u64::from(sched::owes_switch());
+        }
+        STOP_URGENT.store(true, Relaxed);
+        sched::join(u).map_err(|_| "join refused")?;
+        kprintln!("fzkml-log: {owed} of {ROUNDS} records ended with a switch still owed");
+        check(owed == 0, "a record ended without the switch it held up")?;
+
+        let (p, data) = user_process(&record)?;
+        let id = caps::adopt(&p, TEST_SLOT, TEST_PROCESS).map_err(|_| "not adopted")?;
+        caps::with(|c| {
+            c.create_boot_object(ObjectType::KernelLog, TEST_SLOT + 2, 0, caps::Payload::None)?;
+            c.grant(TEST_SLOT + 2, (id, 1), Right::Write.bit())
+        })
+        .map_err(|_| "no log capability")?;
+        // This thread has a higher priority than the program's.
+        let t = start_program(&p, 35)?;
+        check(
+            own > sched::priority(t).map_err(|_| "no priority")?,
+            "not of higher priority",
+        )?;
+        let (mut total, mut worst, mut records) = (0, 0, 0);
+        for _ in 0..ROUNDS {
+            let (before, due) = (read_frame(info, data, 64), clock::now_ns() + MS);
+            sched::sleep_ns(MS);
+            let late = clock::now_ns().saturating_sub(due);
+            total += late;
+            worst = worst.max(late);
+            records = records.max(read_frame(info, data, 64) - before);
+        }
+        p.kill();
+        sched::join(t).map_err(|_| "join refused")?;
+        // The prefix, four characters for each byte, and CR LF; ten bits each.
+        let sent = fzkml_klog::USER_PREFIX.len() as u64 + 4 * record.len() as u64 + 2;
+        kprintln!(
+            "fzkml-log: a record of {sent} characters takes up to {} us; a thread of higher priority woke {} us late on average, {} us at worst, and {records} records at most were logged while it slept 1 ms; at 115200 baud a record takes {} us on the wire",
+            one / 1000,
+            total / ROUNDS / 1000,
+            worst / 1000,
+            sent * 10 * 1_000_000 / 115_200
+        );
+        check(records > 0, "the program did not log")
+    });
+    clear_test_slots();
+    result
+}
+
+/// A panic while a program's record is being printed is the kernel's own line,
+/// not the rest of that record, which the harness skips.
+fn log_panic_in_a_record(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    use core::fmt::Write as _;
+    let mut line = serial::line();
+    let _ = write!(line, "{}half of a record", fzkml_klog::USER_PREFIX);
+    panic!("in the middle of a record");
 }
 
 fn selftest_should_panic(_: &BootInfo<'_>) -> Result<(), &'static str> {
@@ -1888,6 +2010,44 @@ fn sched_lock_defers_preemption(_: &BootInfo<'_>) -> Result<(), &'static str> {
     })
 }
 
+/// An interrupt that arrived while an [`IrqSpinLock`] was held runs as soon as
+/// the lock is released, and must be able to switch there and then: the lock
+/// no longer counts as held.
+fn sched_irq_lock_release_switches(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    const ROUNDS: u64 = 20;
+    reset_counts();
+    scheduled(|| {
+        let high = spawn(
+            "high",
+            sched::BOOT_PRIORITY + 1,
+            |_| {
+                for _ in 0..ROUNDS {
+                    sched::sleep_ns(MS);
+                    COUNTS[0].fetch_add(1, Relaxed);
+                }
+            },
+            0,
+        )?;
+        let lock = IrqSpinLock::new(());
+        let mut owed = 0;
+        for _ in 0..ROUNDS {
+            let guard = lock.lock();
+            let end = clock::now_ns() + 3 * MS;
+            while clock::now_ns() < end {
+                core::hint::spin_loop();
+            }
+            drop(guard);
+            owed += u64::from(sched::owes_switch());
+        }
+        sched::join(high).map_err(|_| "join refused")?;
+        kprintln!("fzkml-sched: {owed} of {ROUNDS} releases of an IRQ lock left a switch owed");
+        check(
+            owed == 0,
+            "an interrupt at the release of the lock did not switch",
+        )
+    })
+}
+
 /// Threads leave nothing behind: more of them than the table and the stack
 /// area hold, then as many at once as fit, and the frame allocator's
 /// counters and the heap's are what they were.
@@ -2249,6 +2409,22 @@ mod user_programs {
         "    inc rax",
         "    mov [rbx], rax",
         "    mov rax, [0x800000]",
+        "    ud2",
+        ".org fzkml_user_start + 35 * 128", // 35: log the data page's first 256 bytes for ever
+        "    mov rbx, rdi",
+        "2:  mov eax, 64",
+        "    mov edi, 1",
+        "    mov rsi, rbx",
+        "    mov edx, 256",
+        "    xor r10d, r10d",
+        "    xor r8d, r8d",
+        "    xor r9d, r9d",
+        "    syscall",
+        "    test rax, rax",
+        "    jne 3f",
+        "    inc qword ptr [rbx + 512]",
+        "    jmp 2b",
+        "3:  mov [rbx + 520], rax",
         "    ud2",
         "fzkml_user_end:",
         ".popsection",
@@ -3632,6 +3808,54 @@ fn ipc_latency(info: &BootInfo<'_>, data: u64) {
     }
 }
 
+/// What a thread sends is fixed when it makes the call: what another thread
+/// writes into its buffer while it waits does not arrive.
+fn ipc_message_is_read_at_the_call(info: &BootInfo<'_>) -> Result<(), &'static str> {
+    let bytes = |words: &[u64]| -> Vec<u8> { words.iter().flat_map(|w| w.to_le_bytes()).collect() };
+    let forever = u64::MAX;
+    // One word of data, behind the 32 words of the header.
+    let mut message = [0; 33];
+    (message[0], message[1], message[32]) = (0xAB, 1, 1111);
+    let result = scheduled(|| {
+        caps::create_kernel_queue(ObjectType::Endpoint, TEST_SLOT + 4)
+            .map_err(|_| "no endpoint")?;
+        let ep = ObjectType::Endpoint.defined_rights();
+        let send = bytes(&[40, 1, forever, 0, 0, 0, 0, 0, forever]);
+        let sender = ipc_peer_with(TEST_SLOT, ep, &send, &bytes(&message))?;
+        let s = sender.run(21)?;
+        sched::sleep_ns(20 * MS);
+        check(
+            sender.process.state() == fzkml_abi::ProcessState::Running,
+            "the sender did not wait",
+        )?;
+        let page = sender
+            .process
+            .space()
+            .shared_page(USER_BUFFER)
+            .ok_or("no buffer")?;
+        page.write(0, 0xCD);
+        page.write(32, 2222);
+
+        let receive = bytes(&[42, 1, forever, 0, 0, 0, 0, 0, forever]);
+        let receiver = ipc_peer_with(TEST_SLOT + 2, ep, &receive, &[])?;
+        let r = receiver.run(21)?;
+        for p in [&sender, &receiver] {
+            p.process.wait();
+            check(read_frame(info, p.data, 0) == 0, "a call failed")?;
+        }
+        let got = [0, 1, 32].map(|i| read_frame(info, receiver.buffer, i));
+        kprintln!("fzkml-ipc: changed while it waited; arrived: {got:?}");
+        for t in [&s, &r] {
+            t.end();
+        }
+        sender.process.kill();
+        receiver.process.kill();
+        check(got == [0xAB, 1, 1111], "the later bytes arrived")
+    });
+    clear_test_slots();
+    result
+}
+
 /// A capability goes from one process to another with a message, which arrives
 /// whole and changes nothing else in the receiver's buffer.
 fn ipc_capability_transfer(info: &BootInfo<'_>) -> Result<(), &'static str> {
@@ -3837,6 +4061,169 @@ fn reader_flag(p: &Peer) -> Result<frames::SharedPage, &'static str> {
     )?;
     // SAFETY: a frame of the process, which `p` keeps.
     Ok(unsafe { frames::SharedPage::new(p.data) })
+}
+
+/// A region of `owner`'s own, in its slot 4, mapped by it, and a copy of it in
+/// slot 4 of another process. Returns its frame. `slot` and `to` are the
+/// kernel's slots with the two processes.
+fn shm_lend(slot: u32, owner: &Peer, to: u32) -> Result<u64, &'static str> {
+    use fzkml_abi::Syscall;
+    caps::with(|c| {
+        c.grant(slot, (owner.id, 3), Right::Create.bit())?;
+        c.grant(to, (owner.id, 5), Right::Control.bit())
+    })
+    .map_err(|_| "process not granted")?;
+    let call = |call, a: [u64; 6]| {
+        caps::call_as(owner.id, call, &a).map_err(|e| {
+            kprintln!("ktest: {call:?}: {e:?}");
+            "refused"
+        })
+    };
+    call(Syscall::ObjCreate, [3, 6, 4, 1, 0, 0])?;
+    let access = u64::from(R | W);
+    call(Syscall::AsMap, [2, 4, USER_SHARED, 0, 1, access])?;
+    call(Syscall::CapCopy, [4, 5, 4, access, 0, 0])?;
+    let m = owner.process.space().translate(USER_SHARED);
+    Ok(m.ok_or("not mapped")?.phys)
+}
+
+/// How ADR 0008 has a service take a large message: the service owns the
+/// buffer, and takes it back from the client before it reads. Then what the
+/// rule is for: with a buffer of the client's, the client's end is a fault in
+/// the service.
+fn shm_service_owns_the_buffer(info: &BootInfo<'_>) -> Result<(), &'static str> {
+    use fzkml_abi::Syscall;
+    const SERVICE: u32 = TEST_SLOT;
+    const CLIENT: u32 = TEST_SLOT + 2;
+    let result = scheduled(|| {
+        let failed = |_| "refused";
+        // `shm_peer` wants a region to grant; nothing here uses it.
+        caps::create_kernel_region(TEST_SLOT + 4, 1).map_err(failed)?;
+        let map = |p: &Peer| {
+            let a = [2, 4, USER_SHARED, 0, 1, u64::from(R | W)];
+            caps::call_as(p.id, Syscall::AsMap, &a).map_err(|_| "not mapped")
+        };
+
+        let (service, client) = (shm_peer(SERVICE, R)?, shm_peer(CLIENT, R)?);
+        let used = |p: &Peer| caps::with(|c| c.quota(p.id)).map(|(_, used)| used);
+        let before = (used(&service), used(&client));
+        let frame = shm_lend(SERVICE, &service, CLIENT)?;
+        let lent = (used(&service), used(&client));
+        map(&client)?;
+        kprintln!(
+            "fzkml-shm: quota used by service and client: {before:?}, lent {lent:?}, mapped {:?}",
+            used(&client)
+        );
+        // The client pays only for its own page tables, once it maps it.
+        check(
+            lent.1 == before.1 && lent.0 >= before.0.map(|b| b + PAGE_SIZE),
+            "the service does not pay for its buffer",
+        )?;
+        // The client writes for ever; the service must get a stable view.
+        let writer = start_program(&client.process, 31)?;
+        sched::sleep_ns(50 * MS);
+        check(read_frame(info, frame, 0) > 0, "the client did not write")?;
+        caps::call_as(service.id, Syscall::CapRevoke, &[4, 0, 0, 0, 0, 0]).map_err(failed)?;
+        let taken = read_frame(info, frame, 0);
+        let end = client.faulted()?;
+        kprintln!("fzkml-shm: service's buffer: taken back at {taken}, then the client: {end:x?}");
+        check(end == [14, 6, USER_SHARED], "wrong fault for the client")?;
+        check(
+            map(&client).is_err() && !client.maps(USER_SHARED),
+            "the client can map it again",
+        )?;
+        // The service reads what it took, also when the client is gone.
+        let reader = start_program(&service.process, 32)?;
+        client.process.kill();
+        sched::sleep_ns(50 * MS);
+        check(
+            service.process.state() == fzkml_abi::ProcessState::Running,
+            "the client's end reached the service",
+        )?;
+        check(
+            read_frame(info, service.data, 0) == taken && read_frame(info, frame, 0) == taken,
+            "changed after it was taken back",
+        )?;
+        service.process.kill();
+        for t in [writer, reader] {
+            sched::join(t).map_err(|_| "join refused")?;
+        }
+        clear_test_slots();
+
+        // The other way round, which the ADR forbids to services.
+        caps::create_kernel_region(TEST_SLOT + 4, 1).map_err(failed)?;
+        let (service, client) = (shm_peer(SERVICE, R)?, shm_peer(CLIENT, R)?);
+        shm_lend(CLIENT, &client, SERVICE)?;
+        map(&service)?;
+        let reader = start_program(&service.process, 32)?;
+        sched::sleep_ns(20 * MS);
+        check(
+            service.process.state() == fzkml_abi::ProcessState::Running,
+            "the service ended early",
+        )?;
+        client.process.kill();
+        let end = service.faulted()?;
+        kprintln!("fzkml-shm: client's buffer: the client ends, then the service: {end:x?}");
+        check(end == [14, 4, USER_SHARED], "wrong fault for the service")?;
+        service.process.kill();
+        sched::join(reader).map_err(|_| "join refused")?;
+        Ok(())
+    });
+    clear_test_slots();
+    result
+}
+
+/// A hole in a mapping needs a record more. Without quota for it, `as_unmap`
+/// fails and unmaps nothing; from an end, it needs none and works.
+fn shm_unmap_without_quota(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    use fzkml_abi::{Error, Syscall};
+    const PAGES: u64 = 9;
+    let result = scheduled(|| {
+        let failed = |_| "refused";
+        caps::create_kernel_region(TEST_SLOT + 4, PAGES).map_err(failed)?;
+        let p = shm_peer(TEST_SLOT, R | W)?;
+        caps::with(|c| c.grant(TEST_SLOT, (p.id, 3), Right::Create.bit())).map_err(failed)?;
+        p.map(USER_SHARED, 0, PAGES, R | W).map_err(failed)?;
+        // Leave little: pages first, then endpoints.
+        let left = || caps::with(|c| c.quota(p.id)).map_or(0, |(all, used)| all - used);
+        let region = [3, 6, 4, left() / PAGE_SIZE - 1, 0, 0];
+        caps::call_as(p.id, Syscall::ObjCreate, &region).map_err(failed)?;
+        let mut slot = 5;
+        while caps::call_as(p.id, Syscall::ObjCreate, &[3, 4, slot, 0, 0, 0]).is_ok() {
+            slot += 1;
+        }
+        // An endpoint costs more than a record, so some holes may still fit.
+        let there = || -> Vec<bool> {
+            let page = |i| p.maps(USER_SHARED + i * PAGE_SIZE);
+            (0..PAGES).map(page).collect()
+        };
+        let mut expect = there();
+        let mut refused = false;
+        for hole in (1..PAGES - 1).step_by(2) {
+            let before = left();
+            match p.unmap(USER_SHARED + hole * PAGE_SIZE, 1) {
+                Ok(()) => expect[hole as usize] = false,
+                Err(Error::QuotaExceeded) => {
+                    kprintln!("fzkml-shm: {before} bytes of quota left: no hole at page {hole}");
+                    check(left() == before, "the refusal cost something")?;
+                    refused = true;
+                    break;
+                }
+                Err(_) => return Err("another error"),
+            }
+        }
+        check(refused, "never refused")?;
+        check(there() == expect, "the refusal unmapped something")?;
+        let last = PAGES as usize - 1;
+        p.unmap(USER_SHARED + (PAGES - 1) * PAGE_SIZE, 1)
+            .map_err(|_| "refused from the end")?;
+        expect[last] = false;
+        check(there() == expect, "wrong pages left")?;
+        p.process.kill();
+        Ok(())
+    });
+    clear_test_slots();
+    result
 }
 
 /// `obj_create`, `as_map` and `as_unmap` from ring 3, with what each refuses.
