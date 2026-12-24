@@ -8,4 +8,9 @@ the manifest `etc/services` in the initramfs, whose format
 has the protocol, the buffers and the client, tested with a stub. [What it still waits
 for](../docs/porting/verifyd.md).
 
-Planned: `vfs` (KOS-407), `stored` (KOS-408), `identity` (KOS-409), `netd` (KOS-504), `cryptod` (KOS-507), federated roles (KOS-509), `model-runtime` (KOS-605).
+[`vfs`](vfs) (KOS-407) gives other services files to read, each only those it was granted,
+through handles that are capabilities. It serves one archive in the format of the initramfs.
+[`fzkml-vfs`](../crates/fzkml-vfs/src/lib.rs) has the rules, the messages and the client.
+FAT32 for the ESP waits for a block device (KOS-404).
+
+Planned: `stored` (KOS-408), `identity` (KOS-409), `netd` (KOS-504), `cryptod` (KOS-507), federated roles (KOS-509), `model-runtime` (KOS-605).

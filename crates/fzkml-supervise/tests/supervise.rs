@@ -222,6 +222,18 @@ fn bad_manifests_are_refused() {
         ("16 answers receive", "16 answers copy", 11, Problem::Rights),
         (
             "16 answers receive",
+            "16 answers send grant copy",
+            11,
+            Problem::Rights,
+        ),
+        (
+            "16 answers receive",
+            "16 answers receive copy badge 1",
+            11,
+            Problem::Rights,
+        ),
+        (
+            "16 answers receive",
             "16 answers write",
             11,
             Problem::Rights,
@@ -371,7 +383,9 @@ fn damaged_manifests() {
             assert!(s.grants.is_sorted_by(|a, b| a.slot < b.slot));
             for g in &s.grants {
                 assert!(g.slot < s.slots && g.rights != 0);
-                assert_eq!(g.rights & Right::Copy.bit(), 0);
+                // Only of what leads to this service.
+                let endpoint = g.rights & Right::Receive.bit() != 0 && g.badge == 0;
+                assert!(g.rights & Right::Copy.bit() == 0 || endpoint);
                 let own = Right::Control.bit() | Right::Create.bit();
                 match g.source {
                     Source::Process => assert_eq!((g.slot, g.rights), (1, 1 << 8)),
@@ -446,5 +460,26 @@ fn events_are_lines() {
     ];
     for (event, want) in cases {
         assert_eq!(event.to_string(), want);
+    }
+}
+
+#[test]
+fn a_service_can_copy_what_leads_to_itself() {
+    let text = "fzkml-services 1\nendpoint e\nnotification n\nregion r f\n\nservice a\nfile a\n\
+                memory 1M\nslots 32\nrestart never\ngrant 16 ";
+    let rights = |g: &str| {
+        let text = format!("{text}{g}\n");
+        manifest::parse(text.as_bytes()).map(|m| m.services[0].grants[0].rights)
+    };
+    let all = [Right::Send, Right::Receive, Right::Grant, Right::Copy];
+    let bits = all.iter().fold(0, |b, r| b | r.bit());
+    assert_eq!(rights("e send receive grant copy"), Ok(bits));
+    for bad in [
+        "n receive copy",
+        "r read copy",
+        "e copy",
+        "e copy copy receive",
+    ] {
+        assert!(rights(bad).is_err(), "{bad}");
     }
 }

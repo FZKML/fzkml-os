@@ -215,20 +215,28 @@ elves=crates/fzkml-elf/tests/corpus
 # with 777 if they all end as they should. Then the real one (KOS-310): with
 # 0 if a crashing service comes back as often as it may and its peer answers
 # all the while, with 0 if the verify protocol holds though a client faults on
-# memory that was taken from it (KOS-315), and with 227 if it refuses the
-# manifest.
+# memory that was taken from it (KOS-315), with 0 if files are opened, shared and
+# closed as they should be (KOS-407), and with 227 if it refuses the manifest.
 cargo build --release -p fzkml-test-hello -p fzkml-test-echo \
   -p fzkml-test-runtime-init -p fzkml-init -p fzkml-test-crash \
   -p fzkml-test-witness -p fzkml-test-verify-client \
-  -p fzkml-test-verify-late -p fzkml-test-verify-stub --target x86_64-unknown-none --locked
+  -p fzkml-test-verify-late -p fzkml-test-verify-stub -p fzkml-vfsd \
+  -p fzkml-test-files-client --target x86_64-unknown-none --locked
 real_init=target/x86_64-unknown-none/release/fzkml-init
 services=target/x86_64-unknown-none/release/fzkml-test
+# What `vfs` serves: an archive like the initramfs, which mkimage writes too.
+printf '\n' > "$work/files-cmdline.txt"
+target/debug/fzkml-mkimage --loader-efi "$loader" --kernel "$kernel" \
+  --file etc/long=README.md --file etc/short=.gitattributes \
+  --initramfs-out "$work/files.cpio" --cmdline "$work/files-cmdline.txt" \
+  --out "$work/files.img" --manifest "$work/files-manifest.json"
 boots=(
   "good|INIT-EXIT exit 42 0x0|console=ttyS0|--file init=$init --file etc/motd=README.md"
   "junk-behind|INIT-EXIT exit 42 0x0||--file init=$init"
   "runtime|INIT-EXIT exit 777 0x0||--file init=$services-runtime-init --file echo=$services-echo --file hello=$services-hello"
   "restart|INIT-EXIT exit 0 0x0||--file init=$real_init --file etc/services=tests/services/restart.services --file bin/echo=$services-echo --file bin/crash=$services-crash --file bin/witness=$services-witness"
   "verify|INIT-EXIT exit 0 0x0||--file init=$real_init --file etc/services=tests/services/verify.services --file bin/stub=$services-verify-stub --file bin/client=$services-verify-client --file bin/late=$services-verify-late"
+  "files|INIT-EXIT exit 0 0x0||--file init=$real_init --file etc/services=tests/services/files.services --file bin/vfs=target/x86_64-unknown-none/release/fzkml-vfsd --file bin/client=$services-files-client --file files.cpio=$work/files.cpio --file etc/files=tests/services/files.grants --file etc/long=README.md"
   "bad-services|INIT-EXIT exit 227 0x0||--file init=$real_init --file etc/services=tests/services/restart.log"
   "log|INIT-EXIT exit 42 0x0|init=log|--file init=$init"
   "null|INIT-EXIT exception 14 0x4|init=null|--file init=$init"
@@ -307,7 +315,7 @@ PY
     fi
     # What `init` wrote, which nobody else in these images can: every event,
     # in order. Addresses depend on the build.
-    if [[ "$image" == restart || "$image" == verify || "$image" == bad-services ]]; then
+    if [[ "$image" == restart || "$image" == verify || "$image" == files || "$image" == bad-services ]]; then
       grep -a '^user: ' "$log" | tr -d '\r' | sed 's/^user: //' > "$work/said.txt" || true
       sed "s/^/$fw $image: /" "$work/said.txt" >> "$out/lifecycle.txt"
       if ! sed -E 's/ (rip|address)=0x[0-9a-f]+/ \1=*/g' "$work/said.txt" |
