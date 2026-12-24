@@ -26,6 +26,7 @@ builds=(
   "fzkml-test-verify-stub x86_64-unknown-none release"
   "fzkml-test-verify-client x86_64-unknown-none release"
   "fzkml-test-verify-late x86_64-unknown-none release"
+  "fzkml-test-verify-vectors x86_64-unknown-none release"
   "fzkml-test-hello x86_64-unknown-none release"
   "fzkml-test-echo x86_64-unknown-none release"
   "fzkml-test-runtime-init x86_64-unknown-none release"
@@ -97,7 +98,7 @@ cargo clippy -p fzkml-sync --target x86_64-unknown-none --locked -- -D warnings
 step "cargo clippy (services on x86_64-unknown-none)"
 cargo clippy -p fzkml-init -p fzkml-test-crash -p fzkml-test-echo -p fzkml-test-hello \
   -p fzkml-test-runtime-init -p fzkml-test-verify-client \
-  -p fzkml-test-verify-late -p fzkml-test-verify-stub -p fzkml-test-witness \
+  -p fzkml-test-verify-late -p fzkml-test-verify-stub -p fzkml-test-verify-vectors -p fzkml-test-witness \
   --target x86_64-unknown-none --locked -- -D warnings
 
 step "acceptance checker tests (freestanding, boot milestones, dual boot, BootInfo)"

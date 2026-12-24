@@ -445,6 +445,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "fzkml-test-verify-vectors"
+version = "0.0.0"
+dependencies = [
+ "fzkml-cpio",
+ "fzkml-runtime",
+ "fzkml-verifyd",
+]
+
+[[package]]
 name = "fzkml-test-witness"
 version = "0.0.0"
 dependencies = [
