@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import concurrent.futures
 import hashlib
 import pathlib
 import struct
@@ -26,6 +27,20 @@ def make(files=None, version=5, profile=bm.DEVELOPMENT, key=0, **kw) -> bytes:
 
 
 GOOD = make()
+
+
+def accepted_flips(byte: int) -> list[int]:
+    """The bits of `byte` whose change GOOD survives; there must be none."""
+    accepted = []
+    for bit in range(8):
+        bad = bytearray(GOOD)
+        bad[byte] ^= 1 << bit
+        try:
+            bm.verify(bytes(bad), FILES, ANCHORS, 1)
+        except bm.Refused:
+            continue
+        accepted.append(byte * 8 + bit)
+    return accepted
 
 
 class Case(unittest.TestCase):
@@ -87,11 +102,9 @@ class Accepts(Case):
 
 class Tampering(Case):
     def test_every_single_bit_flip_is_refused(self):
-        for i in range(len(GOOD) * 8):
-            bad = bytearray(GOOD)
-            bad[i // 8] ^= 1 << i % 8
-            with self.assertRaises(bm.Refused, msg=f"bit {i}"):
-                bm.verify(bytes(bad), FILES, ANCHORS, 1)
+        with concurrent.futures.ProcessPoolExecutor() as pool:
+            accepted = [i for found in pool.map(accepted_flips, range(len(GOOD))) for i in found]
+        self.assertEqual(accepted, [])
 
     def test_every_length_but_the_right_one_is_refused(self):
         for n in range(len(GOOD)):
