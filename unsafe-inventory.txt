@@ -237,15 +237,26 @@ fzkml-runtime	crates/fzkml-runtime/src/heap.rs	<impl Heap<BLOCKS>>::with_books	u
 fzkml-runtime	crates/fzkml-runtime/src/heap.rs	<impl Sync for Heap<BLOCKS>>	unsafe-impl	bf3cfaeae264
 fzkml-runtime	crates/fzkml-runtime/src/ipc.rs	<impl Ipc>::make	unsafe-block	b1f69e6c9500
 fzkml-runtime	crates/fzkml-runtime/src/lib.rs	service!	macro-def	72c5bfc05140
-fzkml-runtime	crates/fzkml-runtime/src/spawn.rs	<impl Memory>::add	unsafe-block	3e7ff7c24a83
+fzkml-runtime	crates/fzkml-runtime/src/memory.rs	<impl Borrowed>::replace	unsafe-block	06fdad15acf6
+fzkml-runtime	crates/fzkml-runtime/src/memory.rs	<impl Borrowed>::replace	unsafe-block	bd1d22b38076
+fzkml-runtime	crates/fzkml-runtime/src/memory.rs	<impl Borrowed>::write	unsafe-block	5fd2ed5aa83d
+fzkml-runtime	crates/fzkml-runtime/src/memory.rs	<impl Loan>::take_back	unsafe-block	81a920a6f978
+fzkml-runtime	crates/fzkml-runtime/src/memory.rs	<impl Loan>::take_back	unsafe-block	a9d614d39220
+fzkml-runtime	crates/fzkml-runtime/src/memory.rs	<impl Memory>::borrow	unsafe-block	bd1d22b38076
+fzkml-runtime	crates/fzkml-runtime/src/memory.rs	<impl Memory>::input	unsafe-block	841dc1909e13
+fzkml-runtime	crates/fzkml-runtime/src/memory.rs	<impl Memory>::input	unsafe-block	af2e7dae8a47
+fzkml-runtime	crates/fzkml-runtime/src/memory.rs	<impl Memory>::loan	unsafe-block	7e54860cef9d
+fzkml-runtime	crates/fzkml-runtime/src/memory.rs	<impl Memory>::loan	unsafe-block	fa37408e43e5
 fzkml-runtime	crates/fzkml-runtime/src/spawn.rs	<impl Memory>::add	unsafe-block	7f4a3ef5e349
-fzkml-runtime	crates/fzkml-runtime/src/spawn.rs	<impl Memory>::add	unsafe-block	8e58ea601a3b
-fzkml-runtime	crates/fzkml-runtime/src/spawn.rs	<impl Memory>::add	unsafe-block	b6b95fda0f35
 fzkml-runtime	crates/fzkml-runtime/src/spawn.rs	<impl Running>::destroy	unsafe-block	6438d587c5c9
 fzkml-runtime	crates/fzkml-runtime/src/spawn.rs	configure	unsafe-block	254612a6be67
+fzkml-runtime	crates/fzkml-runtime/src/spawn.rs	fill	unsafe-block	026462a11098
+fzkml-runtime	crates/fzkml-runtime/src/spawn.rs	fill	unsafe-block	3e7ff7c24a83
+fzkml-runtime	crates/fzkml-runtime/src/spawn.rs	fill	unsafe-block	8e58ea601a3b
 fzkml-runtime	crates/fzkml-runtime/src/spawn.rs	map_archive	unsafe-block	121467e808c0
 fzkml-runtime	crates/fzkml-runtime/src/spawn.rs	map_archive	unsafe-block	39673d65ebfe
 fzkml-runtime	crates/fzkml-runtime/src/spawn.rs	map_archive	unsafe-fn	6598a2e533a3
+fzkml-runtime	crates/fzkml-runtime/src/start.rs	<impl Stack>::peak	unsafe-block	240818ac5ffb
 fzkml-runtime	crates/fzkml-runtime/src/sys.rs	as_map	unsafe-block	d024906ef727
 fzkml-runtime	crates/fzkml-runtime/src/sys.rs	as_map	unsafe-fn	4ce78fda330d
 fzkml-runtime	crates/fzkml-runtime/src/sys.rs	as_unmap	unsafe-block	d12afb9862a4
@@ -348,4 +359,7 @@ fzkml-test-stub-init	tests/stubs/init/src/main.rs	main	unsafe-block	7ea24dc9df19
 fzkml-test-stub-init	tests/stubs/init/src/main.rs	main	unsafe-block	b248645bced4
 fzkml-test-stub-init	tests/stubs/init/src/main.rs	overwrite	unsafe-block	dca30d3cdb83
 fzkml-test-stub-init	tests/stubs/init/src/main.rs	word	unsafe-block	240818ac5ffb
+fzkml-test-verify-client	tests/services/verify-client/build.rs	(build-script)	build-script	a898717bc5c7
+fzkml-test-verify-late	tests/services/verify-late/build.rs	(build-script)	build-script	a898717bc5c7
+fzkml-test-verify-stub	tests/services/verify-stub/build.rs	(build-script)	build-script	a898717bc5c7
 fzkml-test-witness	tests/services/witness/build.rs	(build-script)	build-script	b6f6a10494b7

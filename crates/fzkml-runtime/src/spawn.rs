@@ -14,7 +14,7 @@ const PAGE: u64 = 4096;
 /// Where `init` finds the initramfs, and where a creator briefly maps a
 /// child's memory to fill it. Both are far above any image, below the kernel's
 /// own area.
-const ARCHIVE: u64 = 0x7FF0_0000_0000;
+pub(crate) const ARCHIVE: u64 = 0x7FF0_0000_0000;
 const WINDOW: u64 = 0x7FF8_0000_0000;
 
 // What the image does not say. The kernel uses the same places for `init`.
@@ -25,7 +25,8 @@ const STACK: u64 = AREA + (3 << 20);
 const STACK_SIZE: u64 = 64 << 10;
 
 const LIMITS: Limits = Limits {
-    vaddr_max: ARCHIVE - 1,
+    // Below what `memory` uses.
+    vaddr_max: crate::memory::FIRST - 1,
     ..Limits::PROCESS
 };
 
@@ -163,6 +164,38 @@ impl Spawner {
     }
 }
 
+impl Spawner {
+    /// Create a region of this process's in the empty slot `to` that starts with
+    /// `contents` and is zero up to a whole page, to give to children. Give it
+    /// without `WRITE`, and keep it for as long as one of them runs.
+    pub fn region(&mut self, to: Slot, contents: &[u8]) -> Result<(), Error> {
+        let pages = (contents.len() as u64).div_ceil(PAGE).max(1);
+        sys::obj_create(slots::PROCESS, ObjectType::MemoryRegion, to, pages)?;
+        fill(to, contents)
+    }
+}
+
+/// Write `contents` to the start of a region that was just created, is all
+/// zeroes, and is large enough.
+#[allow(unsafe_code)]
+fn fill(region: Slot, contents: &[u8]) -> Result<(), Error> {
+    if contents.is_empty() {
+        return Ok(());
+    }
+    let used = (contents.len() as u64).div_ceil(PAGE);
+    let read_write = Right::Read.bit() | Right::Write.bit();
+    // SAFETY: nobody else has the region, whose original stays in this slot
+    // until after `as_unmap`.
+    unsafe { sys::as_map(slots::ADDRESS_SPACE, region, WINDOW, 0, used, read_write) }?;
+    // SAFETY: `contents` fits in the `used` pages, which were just mapped for
+    // writing where nothing was, so they do not overlap it.
+    unsafe {
+        core::ptr::copy_nonoverlapping(contents.as_ptr(), WINDOW as *mut u8, contents.len());
+    }
+    // SAFETY: nothing refers to it any more.
+    unsafe { sys::as_unmap(slots::ADDRESS_SPACE, WINDOW, used) }
+}
+
 #[allow(unsafe_code)]
 fn configure(thread: Slot, entry: u64) -> Result<(), Error> {
     let stack = STACK + STACK_SIZE - 8;
@@ -186,24 +219,7 @@ impl Memory {
         // The slot was empty, or this fails: the region is new.
         sys::obj_create(self.process, ObjectType::MemoryRegion, region, pages)?;
         self.next.0 += 1;
-        if !contents.is_empty() {
-            let used = (contents.len() as u64).div_ceil(PAGE);
-            let read_write = Right::Read.bit() | Right::Write.bit();
-            // SAFETY: nobody else has the region, whose original stays in this
-            // slot until after `as_unmap`.
-            unsafe { sys::as_map(slots::ADDRESS_SPACE, region, WINDOW, 0, used, read_write) }?;
-            // SAFETY: `contents` fits in the `used` pages, which were just
-            // mapped for writing where nothing was, so they do not overlap it.
-            unsafe {
-                core::ptr::copy_nonoverlapping(
-                    contents.as_ptr(),
-                    WINDOW as *mut u8,
-                    contents.len(),
-                );
-            }
-            // SAFETY: nothing refers to it any more.
-            unsafe { sys::as_unmap(slots::ADDRESS_SPACE, WINDOW, used) }?;
-        }
+        fill(region, contents)?;
         // SAFETY: the address space is another process's.
         unsafe { sys::as_map(self.space, region, at, 0, pages, access) }
     }
