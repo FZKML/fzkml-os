@@ -62,6 +62,86 @@ fn a_good_manifest() {
     assert_eq!(m.main, Some(1));
 }
 
+#[test]
+fn a_service_can_have_what_lending_memory_takes() {
+    let with = |grants: &str| GOOD.replace("grant 16 answers receive\n", grants);
+    let text = with("grant 1 process create\ngrant 2 space control\ngrant 16 answers receive\n");
+    let m = manifest::parse(text.as_bytes()).unwrap();
+    let got: Vec<_> = m.services[0]
+        .grants
+        .iter()
+        .map(|g| (g.slot, g.source, g.rights))
+        .collect();
+    let want = [
+        (1, Source::Process, Right::Create.bit()),
+        (2, Source::Space, Right::Control.bit()),
+        (16, Source::Object(0), Right::Receive.bit()),
+    ];
+    assert_eq!(got, want);
+    for (bad, problem) in [
+        ("grant 1 process control\n", Problem::Rights),
+        ("grant 1 process create copy\n", Problem::Rights),
+        ("grant 2 space create\n", Problem::Rights),
+        ("grant 2 process create\n", Problem::Slot),
+        ("grant 1 space control\n", Problem::Slot),
+        ("grant 17 space control\n", Problem::Slot),
+        ("grant 1 process create badge 1\n", Problem::Form),
+        ("grant 16 answers create\n", Problem::Rights),
+        ("grant 16 answers control\n", Problem::Rights),
+    ] {
+        let e = manifest::parse(with(bad).as_bytes()).unwrap_err();
+        assert_eq!((e.line, e.problem), (11, problem), "{bad}");
+    }
+    for name in ["process", "space", "log"] {
+        let text = GOOD.replace("notification ticks", &format!("notification {name}"));
+        let e = manifest::parse(text.as_bytes()).unwrap_err();
+        assert_eq!(e.problem, Problem::Duplicate, "{name}");
+    }
+}
+
+#[test]
+fn a_region_can_only_be_read() {
+    let with = |object: &str, grant: &str| {
+        let text = GOOD.replace("notification ticks", object);
+        text.replace("grant 17 ticks receive", grant)
+    };
+    let text = with("region ticks etc/data", "grant 17 ticks read");
+    let m = manifest::parse(text.as_bytes()).unwrap();
+    assert_eq!(m.objects[0].file, "");
+    assert_eq!(
+        (m.objects[1].kind, m.objects[1].file),
+        (ObjectType::MemoryRegion, "etc/data")
+    );
+    assert_eq!(m.services[1].grants[2].rights, Right::Read.bit());
+    for (object, grant, line, problem) in [
+        ("region ticks", "grant 17 ticks read", 4, Problem::Form),
+        ("region ticks ", "grant 17 ticks read", 4, Problem::Form),
+        ("region ticks a b", "grant 17 ticks read", 4, Problem::Form),
+        ("region log a", "grant 17 ticks read", 4, Problem::Duplicate),
+        (
+            "region ticks a",
+            "grant 17 ticks write",
+            20,
+            Problem::Rights,
+        ),
+        (
+            "region ticks a",
+            "grant 17 ticks read badge 1",
+            20,
+            Problem::Form,
+        ),
+        ("endpoint ticks", "grant 17 ticks read", 20, Problem::Rights),
+    ] {
+        let text = with(object, grant);
+        let refused = manifest::parse(text.as_bytes());
+        assert_eq!(
+            refused,
+            Err(ManifestError { line, problem }),
+            "{object}, {grant}"
+        );
+    }
+}
+
 /// `GOOD` with one text replaced is refused at this line.
 #[test]
 fn bad_manifests_are_refused() {
@@ -80,7 +160,7 @@ fn bad_manifests_are_refused() {
             3,
             Problem::Name,
         ),
-        ("endpoint answers", "region answers", 3, Problem::Unexpected),
+        ("endpoint answers", "region answers", 3, Problem::Form),
         (
             "endpoint answers",
             " endpoint answers",
@@ -291,8 +371,14 @@ fn damaged_manifests() {
             assert!(s.grants.is_sorted_by(|a, b| a.slot < b.slot));
             for g in &s.grants {
                 assert!(g.slot < s.slots && g.rights != 0);
-                assert_eq!(g.rights & (Right::Copy.bit() | Right::Create.bit()), 0);
-                assert_eq!(g.source == Source::Log, g.slot < 16);
+                assert_eq!(g.rights & Right::Copy.bit(), 0);
+                let own = Right::Control.bit() | Right::Create.bit();
+                match g.source {
+                    Source::Process => assert_eq!((g.slot, g.rights), (1, 1 << 8)),
+                    Source::Space => assert_eq!((g.slot, g.rights), (2, 1 << 7)),
+                    Source::Log => assert_eq!((g.slot, g.rights & own), (4, 0)),
+                    Source::Object(_) => assert!(g.slot >= 16 && g.rights & own == 0),
+                }
             }
         }
     }

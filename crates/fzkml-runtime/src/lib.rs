@@ -26,6 +26,7 @@ pub mod buddy;
 mod heap;
 pub mod ipc;
 mod log;
+pub mod memory;
 pub mod spawn;
 pub mod start;
 pub mod sys;
@@ -70,10 +71,22 @@ pub struct Context {
     pub ipc: ipc::Ipc,
     /// The kernel's log, if the creator granted it.
     pub log: Log,
+    /// To share memory with other processes.
+    pub memory: memory::Memory,
     /// To start other processes, if slots 1 and 2 allow it.
     pub spawner: spawn::Spawner,
     /// `init` only: the initramfs, with zeroes behind it up to a whole page.
     pub initramfs: Option<&'static [u8]>,
+    // Private: reading it relies on what the creator wrote.
+    stack: start::Stack,
+}
+
+impl Context {
+    /// The first thread's stack, to see how much of it is used.
+    #[must_use]
+    pub fn stack(&self) -> start::Stack {
+        self.stack
+    }
 }
 
 /// The type of `main`.
