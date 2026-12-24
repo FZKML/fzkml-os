@@ -22,16 +22,18 @@
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::alloc::Layout;
 use core::ptr::NonNull;
-use core::sync::atomic::{AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering, Ordering::Relaxed};
 
 use fzkml_boot_info::{BootInfo, MemoryKind, PAGE_SIZE};
 use fzkml_sync::{IrqSpinLock, LocksHeld, SpinLock, assert_no_locks_held, check_no_locks_held};
 
 use crate::{
-    EXIT_FAIL, EXIT_PASS, apic, arch, clock, devmap, frames, heap, irq, kprintln, serial, stack, vm,
+    EXIT_FAIL, EXIT_PASS, apic, arch, clock, devmap, frames, heap, irq, kprintln, process, sched,
+    serial, stack, usercopy, vm,
 };
 
 /// What a test must do to pass.
@@ -250,6 +252,126 @@ pub(crate) static TESTS: &[Test] = &[
         expect: Expect::Panic,
         suite: false,
         run: lock_held_across_switch,
+    },
+    Test {
+        name: "sched.equal-threads-progress",
+        expect: Expect::Pass,
+        suite: true,
+        run: sched_equal_threads_progress,
+    },
+    Test {
+        name: "sched.priority-preempts",
+        expect: Expect::Pass,
+        suite: true,
+        run: sched_priority_preempts,
+    },
+    Test {
+        name: "sched.set-priority",
+        expect: Expect::Pass,
+        suite: true,
+        run: sched_set_priority,
+    },
+    Test {
+        name: "sched.sleep-wakes-in-time",
+        expect: Expect::Pass,
+        suite: true,
+        run: sched_sleep_wakes_in_time,
+    },
+    Test {
+        name: "sched.park-and-wake",
+        expect: Expect::Pass,
+        suite: true,
+        run: sched_park_and_wake,
+    },
+    Test {
+        name: "sched.registers-survive-preemption",
+        expect: Expect::Pass,
+        suite: true,
+        run: sched_registers_survive,
+    },
+    Test {
+        name: "sched.switch-keeps-registers",
+        expect: Expect::Pass,
+        suite: true,
+        run: sched_switch_keeps_registers,
+    },
+    Test {
+        name: "sched.lock-defers-preemption",
+        expect: Expect::Pass,
+        suite: true,
+        run: sched_lock_defers_preemption,
+    },
+    Test {
+        name: "sched.irq-lock-release-switches",
+        expect: Expect::Pass,
+        suite: true,
+        run: sched_irq_lock_release_switches,
+    },
+    Test {
+        name: "sched.cleanup",
+        expect: Expect::Pass,
+        suite: true,
+        run: sched_cleanup,
+    },
+    Test {
+        name: "sched.spawn-in-handler-panics",
+        expect: Expect::Panic,
+        suite: false,
+        run: sched_spawn_in_handler,
+    },
+    Test {
+        name: "sched.block-in-handler-panics",
+        expect: Expect::Panic,
+        suite: false,
+        run: sched_block_in_handler,
+    },
+    Test {
+        name: "sched.thread-stack-overflow",
+        expect: Expect::Fault(8),
+        suite: false,
+        run: sched_thread_stack_overflow,
+    },
+    Test {
+        name: "user.faults-are-reported",
+        expect: Expect::Pass,
+        suite: true,
+        run: user_faults_are_reported,
+    },
+    Test {
+        name: "user.non-canonical-jump",
+        expect: Expect::Pass,
+        suite: true,
+        run: user_non_canonical_jump,
+    },
+    Test {
+        name: "user.entry-state",
+        expect: Expect::Pass,
+        suite: true,
+        run: user_entry_state,
+    },
+    Test {
+        name: "user.isolated-and-preempted",
+        expect: Expect::Pass,
+        suite: true,
+        run: user_isolated_and_preempted,
+    },
+    Test {
+        name: "user.copy",
+        expect: Expect::Pass,
+        suite: true,
+        run: user_copy,
+    },
+    Test {
+        name: "user.wx-walk",
+        expect: Expect::Pass,
+        suite: true,
+        run: user_wx_walk,
+    },
+    Test {
+        name: "user.teardown-erases",
+        expect: Expect::Pass,
+        suite: true,
+        run: user_teardown_erases,
     },
     Test {
         name: "selftest.should-panic",
@@ -622,14 +744,14 @@ fn held_locks_counted(_: &BootInfo<'_>) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// Holding a spinlock where the scheduler would switch context panics. There
-/// is no scheduler yet, so this calls the check it will make immediately
-/// before each switch (KOS-209).
+/// A thread that gives up the CPU while it holds a spinlock panics at the
+/// switch (KOS-209). There is a thread to switch to, so this is a real one.
 fn lock_held_across_switch(_: &BootInfo<'_>) -> Result<(), &'static str> {
     let lock = SpinLock::new(());
+    spawn("peer", sched::BOOT_PRIORITY, |_| {}, 0)?;
     let _guard = lock.lock();
-    assert_no_locks_held();
-    Ok(())
+    sched::yield_now();
+    Err("switched with a lock held")
 }
 
 fn selftest_should_panic(_: &BootInfo<'_>) -> Result<(), &'static str> {
@@ -1155,22 +1277,1037 @@ fn heap_box_out_of_memory(_: &BootInfo<'_>) -> Result<(), &'static str> {
     Err("an allocation above the cap succeeded")
 }
 
-/// The vector [`heap_alloc_in_handler`] raises; no device uses it.
+/// The vector [`raise_handler`] raises; no device uses it.
 pub(crate) const HANDLER_VECTOR: u8 = 0xE0;
+
+/// What [`in_handler`] does: 0 allocates, 1 creates a thread, 2 sleeps.
+static IN_HANDLER: AtomicUsize = AtomicUsize::new(0);
 
 /// Called by the interrupt dispatcher for [`HANDLER_VECTOR`].
 pub(crate) fn in_handler() {
-    kprintln!("ktest: allocating in an interrupt handler");
-    drop(Box::new(1u64));
+    match IN_HANDLER.load(Ordering::Relaxed) {
+        0 => {
+            kprintln!("ktest: allocating in an interrupt handler");
+            drop(Box::new(1u64));
+        }
+        1 => {
+            kprintln!("ktest: creating a thread in an interrupt handler");
+            let _ = sched::spawn("handler", 1, |_| {}, 0);
+        }
+        _ => {
+            kprintln!("ktest: sleeping in an interrupt handler");
+            sched::sleep_ns(1);
+        }
+    }
+}
+
+/// Run [`in_handler`] in an interrupt handler.
+#[allow(unsafe_code)]
+fn raise_handler(what: usize) {
+    IN_HANDLER.store(what, Ordering::Relaxed);
+    // SAFETY: the IDT has a gate for every vector; this one runs
+    // `in_handler` and returns with all registers restored.
+    unsafe { core::arch::asm!("int {v}", v = const HANDLER_VECTOR) };
 }
 
 /// Allocating in an interrupt handler panics in debug builds (ADR 0006),
 /// although the same allocation is fine outside it.
-#[allow(unsafe_code)]
 fn heap_alloc_in_handler(_: &BootInfo<'_>) -> Result<(), &'static str> {
     drop(Box::new(1u64));
-    // SAFETY: the IDT has a gate for every vector; this one runs
-    // `in_handler` and returns with all registers restored.
-    unsafe { core::arch::asm!("int {v}", v = const HANDLER_VECTOR) };
+    raise_handler(0);
     Err("the allocation in the handler did not panic")
+}
+
+// --- KOS-209: the scheduler ------------------------------------------------
+
+const MS: u64 = 1_000_000;
+const TICK_NS: u64 = 1_000_000_000 / sched::TICK_HZ;
+
+fn spawn(
+    name: &'static str,
+    priority: u8,
+    entry: fn(u64),
+    arg: u64,
+) -> Result<fzkml_sched::ThreadId, &'static str> {
+    sched::spawn(name, priority, entry, arg).map_err(|_| "no thread")
+}
+
+/// Run `f` with the timer and preemption on. The other tests run with
+/// interrupts masked, so they are again when this returns, and every thread
+/// that ended is reclaimed.
+fn scheduled(f: impl FnOnce() -> Result<(), &'static str>) -> Result<(), &'static str> {
+    sched::start()?;
+    let result = f();
+    sched::stop();
+    sched::reclaim();
+    result
+}
+
+static STOP: AtomicBool = AtomicBool::new(false);
+static COUNTS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+
+/// Count until told to stop. Never yields, so others run only if this is
+/// preempted.
+fn count_until_stopped(i: u64) {
+    while !STOP.load(Relaxed) {
+        COUNTS[i as usize].fetch_add(1, Relaxed);
+    }
+}
+
+fn counts() -> [u64; 4] {
+    [0, 1, 2, 3].map(|i: usize| COUNTS[i].load(Relaxed))
+}
+
+fn reset_counts() {
+    STOP.store(false, Relaxed);
+    for c in &COUNTS {
+        c.store(0, Relaxed);
+    }
+}
+
+/// KOS-209's first acceptance case: threads that never give up the CPU all
+/// make progress, and get equal shares of it.
+fn sched_equal_threads_progress(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    reset_counts();
+    scheduled(|| {
+        let mut threads = Vec::new();
+        for i in 0..4 {
+            threads.push(spawn("counter", 100, count_until_stopped, i)?);
+        }
+        sched::sleep_ns(400 * MS);
+        STOP.store(true, Relaxed);
+        let (mut least, mut most) = (u64::MAX, 0);
+        for (i, t) in threads.into_iter().enumerate() {
+            let c = sched::join(t)
+                .map_err(|_| "join refused")?
+                .ok_or("the thread was reclaimed before it was joined")?;
+            kprintln!(
+                "fzkml-sched: thread {t} counted to {}; {} runs, {} ticks, {} preemptions, {} ns",
+                COUNTS[i].load(Relaxed),
+                c.runs,
+                c.ticks,
+                c.preemptions,
+                c.run_ns
+            );
+            check(COUNTS[i].load(Relaxed) > 0, "a thread made no progress")?;
+            check(c.preemptions >= 2, "a thread was not preempted")?;
+            least = least.min(c.ticks);
+            most = most.max(c.ticks);
+        }
+        // Turns are counted in ticks, so the shares differ by one turn at
+        // most, and a tick at each end.
+        check(
+            most - least <= u64::from(fzkml_sched::SLICE_TICKS) + 2,
+            "the shares are not equal",
+        )
+    })
+}
+
+static LOW_AT_WAKE: AtomicU64 = AtomicU64::new(0);
+static LOW_AT_END: AtomicU64 = AtomicU64::new(0);
+
+/// A thread of higher priority takes the CPU from one that never yields as
+/// soon as it wakes, and the other gets nothing until it blocks again.
+fn sched_priority_preempts(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    reset_counts();
+    scheduled(|| {
+        let low = spawn("low", 100, count_until_stopped, 0)?;
+        let high = spawn(
+            "high",
+            110,
+            |_| {
+                sched::sleep_ns(30 * MS);
+                LOW_AT_WAKE.store(COUNTS[0].load(Relaxed), Relaxed);
+                // Several slices long.
+                let end = clock::now_ns() + 50 * MS;
+                while clock::now_ns() < end {
+                    core::hint::spin_loop();
+                }
+                LOW_AT_END.store(COUNTS[0].load(Relaxed), Relaxed);
+            },
+            0,
+        )?;
+        sched::join(high).map_err(|_| "join refused")?;
+        STOP.store(true, Relaxed);
+        let c = sched::join(low)
+            .map_err(|_| "join refused")?
+            .ok_or("the low thread was reclaimed before it was joined")?;
+        let (wake, end) = (LOW_AT_WAKE.load(Relaxed), LOW_AT_END.load(Relaxed));
+        kprintln!(
+            "fzkml-sched: low counted to {wake} when high woke, {end} after 50 ms of high; preempted {} times",
+            c.preemptions
+        );
+        check(wake > 0, "the low thread did not run first")?;
+        check(c.preemptions >= 1, "the low thread was not preempted")?;
+        check(wake == end, "the low thread ran while the high one could")
+    })
+}
+
+/// Raising a waiting thread above the caller runs it at once; lowering it
+/// again gives the caller the CPU back.
+fn sched_set_priority(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    reset_counts();
+    scheduled(|| {
+        let t = spawn("counter", 100, count_until_stopped, 0)?;
+        check(counts()[0] == 0, "a lower priority ran first")?;
+        let boot = sched::current();
+        // Equal to the caller, it runs when the caller yields, and is
+        // preempted in favour of the caller at the end of its slice.
+        sched::set_priority(t, sched::BOOT_PRIORITY).map_err(|_| "refused")?;
+        sched::yield_now();
+        let c = sched::counters(t).map_err(|_| "no counters")?;
+        check(counts()[0] > 0 && c.runs == 1, "it did not run on a yield")?;
+        sched::set_priority(t, 100).map_err(|_| "refused")?;
+        let before = counts()[0];
+        sched::yield_now();
+        check(counts()[0] == before, "a lower priority ran on a yield")?;
+        // Lowering the caller below it runs it at once, until its end.
+        STOP.store(true, Relaxed);
+        sched::set_priority(boot, 99).map_err(|_| "refused")?;
+        let ended = sched::join(t);
+        sched::set_priority(boot, sched::BOOT_PRIORITY).map_err(|_| "refused")?;
+        check(ended.is_ok(), "join refused")
+    })
+}
+
+/// A sleep never ends early, and ends within the tolerance while another
+/// thread keeps the CPU busy. The sleeper is due at the first tick after its
+/// deadline; the rest of the tolerance is for the emulator's host, which can
+/// delay the timer.
+fn sched_sleep_wakes_in_time(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    const TOLERANCE_NS: u64 = 20 * MS;
+    reset_counts();
+    scheduled(|| {
+        let busy = spawn("busy", 100, count_until_stopped, 0)?;
+        let mut late = [0; 11];
+        for (i, l) in late.iter_mut().enumerate() {
+            let ns = (1 + 3 * i as u64) * MS;
+            let start = clock::now_ns();
+            sched::sleep_ns(ns);
+            let slept = clock::now_ns() - start;
+            check(slept >= ns, "a sleep ended early")?;
+            *l = slept - ns;
+        }
+        STOP.store(true, Relaxed);
+        sched::join(busy).map_err(|_| "join refused")?;
+        late.sort_unstable();
+        let (median, worst) = (late[5], late[10]);
+        kprintln!(
+            "fzkml-sched: 11 sleeps of 1 to 31 ms: median {median} ns late, worst {worst} ns, tick {TICK_NS} ns, tolerance {TOLERANCE_NS} ns"
+        );
+        check(worst <= TOLERANCE_NS, "a sleeper woke too late")?;
+        check(median <= 2 * TICK_NS, "sleepers wake later than a tick")
+    })
+}
+
+static TURNS: AtomicU64 = AtomicU64::new(0);
+const ROUNDS: u64 = 1000;
+
+/// Two threads hand the CPU back and forth, and no wake is lost; a wake that
+/// comes before the park counts, and a park without one times out.
+fn sched_park_and_wake(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    use sched::Unparked;
+    TURNS.store(0, Relaxed);
+    scheduled(|| {
+        static MAIN: SpinLock<Option<fzkml_sched::ThreadId>> = SpinLock::new(None);
+        *MAIN.lock() = Some(sched::current());
+        let peer = spawn(
+            "peer",
+            sched::BOOT_PRIORITY,
+            |_| {
+                let main = *MAIN.lock();
+                for _ in 0..ROUNDS {
+                    sched::park(None);
+                    TURNS.fetch_add(1, Relaxed);
+                    let _ = main.map(sched::wake);
+                }
+            },
+            0,
+        )?;
+        for i in 0..ROUNDS {
+            check(TURNS.load(Relaxed) == i, "the threads are out of step")?;
+            sched::wake(peer).map_err(|_| "wake refused")?;
+            check(sched::park(None) == Unparked::Woken, "park timed out")?;
+        }
+        sched::join(peer).map_err(|_| "join refused")?;
+        check(TURNS.load(Relaxed) == ROUNDS, "turns were lost")?;
+
+        sched::wake(sched::current()).map_err(|_| "wake refused")?;
+        check(
+            sched::park(None) == Unparked::Woken,
+            "an early wake was lost",
+        )?;
+        let deadline = clock::now_ns() + 5 * MS;
+        check(
+            sched::park(Some(deadline)) == Unparked::TimedOut,
+            "a park without a wake did not time out",
+        )?;
+        check(clock::now_ns() >= deadline, "a park timed out early")
+    })
+}
+
+static BAD_REGISTERS: AtomicU64 = AtomicU64::new(0);
+
+/// Fill every general register the compiler lets go of with values that
+/// depend on `seed`, spin, and check them, until told to stop.
+#[allow(unsafe_code)]
+fn check_registers(seed: u64) {
+    while !STOP.load(Relaxed) {
+        let bad: u64;
+        // SAFETY: the block changes only registers that are declared, or
+        // saved and restored on this thread's own stack.
+        unsafe {
+            core::arch::asm!(
+                "push rbx",
+                "push rbp",
+                "mov rbx, rax",
+                "mov rbp, rax",
+                "not rbp",
+                "lea rdx, [rax + 1]",
+                "lea rsi, [rax + 2]",
+                "lea rdi, [rax + 3]",
+                "lea r8, [rax + 4]",
+                "lea r9, [rax + 5]",
+                "lea r10, [rax + 6]",
+                "lea r11, [rax + 7]",
+                "lea r12, [rax + 8]",
+                "lea r13, [rax + 9]",
+                "lea r14, [rax + 10]",
+                "lea r15, [rax + 11]",
+                "mov ecx, 200000",
+                "2:",
+                "dec rcx",
+                "jnz 2b",
+                // Each difference is zero if both registers kept their value.
+                "not rbp",
+                "xor rbp, rbx",
+                "xor rbx, rax",
+                "or rbx, rbp",
+                "or rcx, rbx",
+                ".irp pair, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11",
+                "lea rbx, [rax + \\pair]",
+                ".if \\pair == 1", "xor rbx, rdx", ".endif",
+                ".if \\pair == 2", "xor rbx, rsi", ".endif",
+                ".if \\pair == 3", "xor rbx, rdi", ".endif",
+                ".if \\pair == 4", "xor rbx, r8", ".endif",
+                ".if \\pair == 5", "xor rbx, r9", ".endif",
+                ".if \\pair == 6", "xor rbx, r10", ".endif",
+                ".if \\pair == 7", "xor rbx, r11", ".endif",
+                ".if \\pair == 8", "xor rbx, r12", ".endif",
+                ".if \\pair == 9", "xor rbx, r13", ".endif",
+                ".if \\pair == 10", "xor rbx, r14", ".endif",
+                ".if \\pair == 11", "xor rbx, r15", ".endif",
+                "or rcx, rbx",
+                ".endr",
+                "pop rbp",
+                "pop rbx",
+                inout("rax") seed => _,
+                out("rcx") bad,
+                out("rdx") _, out("rsi") _, out("rdi") _,
+                out("r8") _, out("r9") _, out("r10") _, out("r11") _,
+                out("r12") _, out("r13") _, out("r14") _, out("r15") _,
+            );
+        }
+        BAD_REGISTERS.fetch_or(bad, Relaxed);
+        COUNTS[(seed & 1) as usize].fetch_add(1, Relaxed);
+    }
+}
+
+/// Preemption at any instruction leaves every general register as it was.
+fn sched_registers_survive(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    reset_counts();
+    scheduled(|| {
+        let a = spawn("regs-a", 100, check_registers, 0x1111_2222_3333_4440)?;
+        let b = spawn("regs-b", 100, check_registers, 0xEEEE_DDDD_CCCC_BBB1)?;
+        sched::sleep_ns(200 * MS);
+        STOP.store(true, Relaxed);
+        let mut preemptions = 0;
+        for t in [a, b] {
+            let c = sched::join(t).map_err(|_| "join refused")?;
+            preemptions += c.map_or(0, |c| c.preemptions);
+        }
+        kprintln!(
+            "fzkml-sched: {} register checks, {preemptions} preemptions",
+            counts()[0] + counts()[1]
+        );
+        check(preemptions >= 4, "the threads were not preempted")?;
+        check(BAD_REGISTERS.load(Relaxed) == 0, "a register changed")
+    })
+}
+
+/// Stack pointers of [`sched_switch_keeps_registers`] and its peer.
+static SWITCHED: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+/// Overwrites every callee-saved register and switches back.
+#[allow(unsafe_code)]
+#[unsafe(naked)]
+extern "sysv64" fn overwrite_and_switch_back() -> ! {
+    core::arch::naked_asm!(
+        "mov rax, -1",
+        "mov rbx, rax",
+        "mov rbp, rax",
+        "mov r12, rax",
+        "mov r13, rax",
+        "mov r14, rax",
+        "mov r15, rax",
+        "lea rdi, [rip + {stacks} + 8]",
+        "mov rsi, [rip + {stacks}]",
+        "sub rsp, 8",
+        "call {switch}",
+        "ud2",
+        stacks = sym SWITCHED,
+        switch = sym sched::switch_stacks,
+    )
+}
+
+/// The switch itself keeps the callee-saved registers. Called from assembly, because a preempted
+/// thread gets its registers back from its interrupt frame, and compiled code
+/// around the switch may save some of them too, which would hide a mistake.
+#[allow(unsafe_code)]
+fn sched_switch_keeps_registers(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    let st = stack::alloc(1)?;
+    SWITCHED[1].store(sched::prepare(&st, overwrite_and_switch_back), Relaxed);
+    let bad: u64;
+    // SAFETY: interrupts are masked in this test. The peer's stack was just
+    // prepared, and it switches back to the one saved here, once. 32 bytes
+    // are pushed and popped again, so the call is aligned. The registers
+    // changed are declared, or saved here.
+    unsafe {
+        core::arch::asm!(
+            "push rbx",
+            "push rbp",
+            "push r12",
+            "sub rsp, 8",
+            "mov rbx, r12",
+            "lea rbp, [r12 + 1]",
+            "lea r13, [r12 + 2]",
+            "lea r14, [r12 + 3]",
+            "lea r15, [r12 + 4]",
+            "call {switch}",
+            "add rsp, 8",
+            "pop rcx",
+            "xor r12, rcx",
+            "xor rbx, rcx",
+            "sub rbp, 1",
+            "xor rbp, rcx",
+            "sub r13, 2",
+            "xor r13, rcx",
+            "sub r14, 3",
+            "xor r14, rcx",
+            "sub r15, 4",
+            "xor r15, rcx",
+            "mov rax, r12",
+            "or rax, rbx",
+            "or rax, rbp",
+            "or rax, r13",
+            "or rax, r14",
+            "or rax, r15",
+            "pop rbp",
+            "pop rbx",
+            switch = sym sched::switch_stacks,
+            clobber_abi("sysv64"),
+            in("rdi") SWITCHED[0].as_ptr(),
+            in("rsi") SWITCHED[1].load(Relaxed),
+            inout("r12") 0x1111_2222_3333_4440u64 => _,
+            out("r13") _, out("r14") _, out("r15") _,
+            lateout("rax") bad,
+        );
+    }
+    stack::free(st);
+    check(bad == 0, "a callee-saved register changed")
+}
+
+/// A thread that holds a spinlock is not preempted, even by a higher
+/// priority, and is as soon as a tick finds the lock released.
+fn sched_lock_defers_preemption(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    reset_counts();
+    scheduled(|| {
+        let high = spawn(
+            "high",
+            sched::BOOT_PRIORITY + 1,
+            |_| {
+                sched::sleep_ns(5 * MS);
+                COUNTS[0].store(1, Relaxed);
+            },
+            0,
+        )?;
+        let spin = |ns| {
+            let end = clock::now_ns() + ns;
+            while clock::now_ns() < end {
+                core::hint::spin_loop();
+            }
+        };
+        let lock = SpinLock::new(());
+        let guard = lock.lock();
+        spin(30 * MS);
+        let while_held = COUNTS[0].load(Relaxed);
+        drop(guard);
+        spin(20 * MS);
+        let after = COUNTS[0].load(Relaxed);
+        sched::join(high).map_err(|_| "join refused")?;
+        check(while_held == 0, "preempted while holding a lock")?;
+        check(after == 1, "not preempted after the lock was released")
+    })
+}
+
+/// An interrupt that arrived while an [`IrqSpinLock`] was held runs as soon as
+/// the lock is released, and must be able to switch there and then: the lock
+/// no longer counts as held.
+fn sched_irq_lock_release_switches(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    const ROUNDS: u64 = 20;
+    reset_counts();
+    scheduled(|| {
+        let high = spawn(
+            "high",
+            sched::BOOT_PRIORITY + 1,
+            |_| {
+                for _ in 0..ROUNDS {
+                    sched::sleep_ns(MS);
+                    COUNTS[0].fetch_add(1, Relaxed);
+                }
+            },
+            0,
+        )?;
+        let lock = IrqSpinLock::new(());
+        let mut owed = 0;
+        for _ in 0..ROUNDS {
+            let guard = lock.lock();
+            let end = clock::now_ns() + 3 * MS;
+            while clock::now_ns() < end {
+                core::hint::spin_loop();
+            }
+            drop(guard);
+            owed += u64::from(sched::owes_switch());
+        }
+        sched::join(high).map_err(|_| "join refused")?;
+        kprintln!("fzkml-sched: {owed} of {ROUNDS} releases of an IRQ lock left a switch owed");
+        check(
+            owed == 0,
+            "an interrupt at the release of the lock did not switch",
+        )
+    })
+}
+
+/// Threads leave nothing behind: more of them than the table and the stack
+/// area hold, then as many at once as fit, and the frame allocator's
+/// counters and the heap's are what they were.
+fn sched_cleanup(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    let (frames, heap, threads) = (frames::stats(), heap::stats(), sched::threads());
+    TURNS.store(0, Relaxed);
+    let turn = |_| {
+        TURNS.fetch_add(1, Relaxed);
+    };
+    scheduled(|| {
+        for i in 0..1000 {
+            let t = spawn("short", 100, turn, 0)?;
+            // Half are joined, and half reclaimed by the next `spawn` or
+            // the idle thread.
+            if i % 2 == 0 {
+                sched::join(t).map_err(|_| "join refused")?;
+            }
+        }
+        // They have a lower priority, so none runs until the table is full.
+        let mut fit = 0;
+        let refused = loop {
+            match sched::spawn("many", 100, turn, 0) {
+                Ok(_) => fit += 1,
+                Err(e) => break e,
+            }
+        };
+        kprintln!("fzkml-sched: {fit} more threads fit, then {refused:?}");
+        check(
+            refused == sched::SpawnError::TooManyThreads,
+            "refused for another reason than the table",
+        )?;
+        check(fit > 100, "too few threads fit")?;
+        // Until every one of them has run and is reclaimed.
+        let end = clock::now_ns() + 5000 * MS;
+        while sched::threads() > threads && clock::now_ns() < end {
+            sched::sleep_ns(5 * MS);
+        }
+        check(
+            TURNS.load(Relaxed) == 1000 + fit,
+            "a thread did not run exactly once",
+        )
+    })?;
+    kprintln!(
+        "fzkml-sched: {} threads ran; free frames {} -> {}, threads {threads} -> {}",
+        TURNS.load(Relaxed),
+        frames.free_frames,
+        frames::stats().free_frames,
+        sched::threads()
+    );
+    check(sched::threads() == threads, "threads left in the table")?;
+    check(frames::stats() == frames, "frames leaked")?;
+    check(heap::stats() == heap, "the scheduler used the heap")
+}
+
+/// Creating a thread allocates, so a handler must not (ADR 0006).
+fn sched_spawn_in_handler(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    raise_handler(1);
+    Err("creating a thread in the handler did not panic")
+}
+
+/// A handler has no thread of its own to put to sleep.
+fn sched_block_in_handler(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    raise_handler(2);
+    Err("sleeping in the handler did not panic")
+}
+
+/// A thread that overflows its stack hits the guard page.
+fn sched_thread_stack_overflow(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    sched::start()?;
+    let t = spawn(
+        "overflow",
+        100,
+        |_| {
+            recurse(0);
+        },
+        0,
+    )?;
+    sched::join(t).map_err(|_| "join refused")?;
+    Err("the thread survived")
+}
+
+// --- KOS-303: user address spaces ------------------------------------------
+
+/// Where the test programs' pages are.
+const USER_CODE: u64 = 0x40_0000;
+const USER_DATA: u64 = 0x50_0000;
+const USER_STACK: u64 = 0x7F_F000;
+
+// SAFETY: these are bytes for the tests to copy into user pages. The kernel
+// never runs them itself: they are in `.rodata`.
+#[allow(unsafe_code)]
+mod user_programs {
+    core::arch::global_asm!(
+        ".pushsection .rodata.fzkml_user, \"a\"",
+        ".globl fzkml_user_start",
+        ".globl fzkml_user_end",
+        "fzkml_user_start:",
+        // One program every 128 bytes; RDI holds the data page.
+        "    mov rax, -0x80000000", // 0: read the kernel's text
+        "    mov rax, [rax]",
+        "    ud2",
+        ".org fzkml_user_start + 1 * 128", // 1: write the physmap
+        "    movabs rax, 0xffff800000100000",
+        "    mov [rax], rax",
+        "    ud2",
+        ".org fzkml_user_start + 2 * 128", // 2: write its own text
+        "    lea rax, [rip]",
+        "    mov [rax], rax",
+        "    ud2",
+        ".org fzkml_user_start + 3 * 128", // 3: run its stack
+        "    mov word ptr [rsp], 0x0b0f",
+        "    jmp rsp",
+        ".org fzkml_user_start + 4 * 128", // 4: run its data
+        "    mov word ptr [rdi], 0x0b0f",
+        "    jmp rdi",
+        ".org fzkml_user_start + 5 * 128", // 5: read a null pointer
+        "    mov rax, [rax]",
+        "    ud2",
+        ".org fzkml_user_start + 6 * 128", // 6: overflow its stack
+        "    push rax",
+        "    jmp fzkml_user_start + 6 * 128",
+        ".org fzkml_user_start + 7 * 128", // 7: jump to the kernel
+        "    mov rax, -0x80000000",
+        "    jmp rax",
+        ".org fzkml_user_start + 8 * 128", // 8: mask interrupts
+        "    cli",
+        "    ud2",
+        ".org fzkml_user_start + 9 * 128", // 9: use an I/O port
+        "    out 0xf4, al",
+        "    ud2",
+        ".org fzkml_user_start + 10 * 128", // 10: load CR3
+        "    mov cr3, rax",
+        "    ud2",
+        ".org fzkml_user_start + 11 * 128", // 11: jump to no address at all
+        "    movabs rax, 0x800000000000",
+        "    jmp rax",
+        ".org fzkml_user_start + 12 * 128", // 12: raise a kernel interrupt
+        "    int 0xe0",
+        "    ud2",
+        ".org fzkml_user_start + 13 * 128", // 13: divide by zero
+        "    div ecx",
+        "    ud2",
+        ".org fzkml_user_start + 14 * 128", // 14: undefined instruction
+        "    ud2",
+        ".org fzkml_user_start + 15 * 128", // 15: SSE
+        "    xorps xmm0, xmm0",
+        "    int 0xe0",
+        ".org fzkml_user_start + 16 * 128", // 16: x87
+        "    fldz",
+        "    ud2",
+        ".org fzkml_user_start + 17 * 128", // 17: breakpoint
+        "    int3",
+        "    ud2",
+        ".org fzkml_user_start + 18 * 128", // 18: record the entry state
+        "    or rax, rbx",
+        "    or rax, rcx",
+        "    or rax, rdx",
+        "    or rax, rsi",
+        "    or rax, rbp",
+        "    or rax, r8",
+        "    or rax, r9",
+        "    or rax, r10",
+        "    or rax, r11",
+        "    or rax, r12",
+        "    or rax, r13",
+        "    or rax, r14",
+        "    or rax, r15",
+        "    mov [rdi], rax",
+        "    mov [rdi + 8], rsp",
+        "    pushfq",
+        "    pop [rdi + 16]",
+        "    mov [rdi + 24], cs",
+        "    mov [rdi + 32], ss",
+        "    mov eax, ds",
+        "    mov ecx, es",
+        "    or eax, ecx",
+        "    mov ecx, fs",
+        "    or eax, ecx",
+        "    mov ecx, gs",
+        "    or eax, ecx",
+        "    mov [rdi + 40], rax",
+        "    ud2",
+        ".org fzkml_user_start + 20 * 128", // 20: count, with AC and segments set
+        "    pushfq",
+        "    or dword ptr [rsp], 0x40000",
+        "    popfq",
+        "    mov eax, 0x1b",
+        "    mov es, eax",
+        "2:  mov rax, [rdi + 8]",
+        "    cmp rax, [rdi + 16]", // never written: another process's would show
+        "    jne 3f",
+        "    inc qword ptr [rdi]",
+        "    jmp 2b",
+        "3:  ud2",
+        "fzkml_user_end:",
+        ".popsection",
+    );
+}
+
+// SAFETY: the bounds of the programs above.
+#[allow(unsafe_code)]
+unsafe extern "C" {
+    static fzkml_user_start: u8;
+    static fzkml_user_end: u8;
+}
+
+#[allow(unsafe_code)]
+fn user_code() -> &'static [u8] {
+    let start = &raw const fzkml_user_start;
+    let len = &raw const fzkml_user_end as usize - start as usize;
+    // SAFETY: the two symbols delimit the bytes the assembly put in
+    // `.rodata`, which stays mapped read-only.
+    unsafe { core::slice::from_raw_parts(start, len) }
+}
+
+/// A process with a code, a data and a stack page; returns it and the frame
+/// of its data page, which starts with `data`.
+fn user_process(data: &[u8]) -> Result<(Arc<process::Process>, u64), &'static str> {
+    use fzkml_paging::Flags;
+    let space = vm::UserSpace::new().ok_or("no address space")?;
+    let map = |v, f, c: &[u8]| space.map(v, f, c).map_err(|_| "user mapping failed");
+    map(USER_CODE, Flags::READ_EXECUTE, user_code())?;
+    let data = map(USER_DATA, Flags::READ_WRITE, data)?;
+    map(USER_STACK, Flags::READ_WRITE, &[])?;
+    Ok((process::Process::new(space), data))
+}
+
+fn start_program(p: &Arc<process::Process>, n: u64) -> Result<fzkml_sched::ThreadId, &'static str> {
+    p.start(
+        "user",
+        100,
+        process::UserEntry {
+            rip: USER_CODE + n * 128,
+            rsp: USER_STACK + PAGE_SIZE - 8,
+            rdi: USER_DATA,
+        },
+    )
+    .map_err(|_| "user thread not started")
+}
+
+/// Read a word of a frame through the physmap.
+#[allow(unsafe_code)]
+fn read_frame(info: &BootInfo<'_>, phys: u64, word: u64) -> u64 {
+    let p = (info.header().physmap_virt_base.get() + phys + 8 * word) as *const u64;
+    // SAFETY: the callers pass a frame of usable RAM and a word inside it;
+    // the physmap maps it. A volatile read, because a user thread may write.
+    unsafe { p.read_volatile() }
+}
+
+/// KOS-303's acceptance test and more: what ring 3 must not do ends the
+/// program with the right report, and the kernel goes on. After each, every
+/// frame is back.
+fn user_faults_are_reported(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    const KERNEL: u64 = 0xFFFF_FFFF_8000_0000;
+    const TOP: u64 = USER_STACK + PAGE_SIZE - 8;
+    // Page-fault error codes: present 1, write 2, user 4, fetch 16.
+    // Program, what it does, vector, error code, CR2, RIP if not in its code.
+    let cases: [(u64, &str, u64, u64, u64, u64); 17] = [
+        (0, "read kernel text", 14, 5, KERNEL, 0),
+        (1, "write the physmap", 14, 7, 0xFFFF_8000_0010_0000, 0),
+        (2, "write its own text", 14, 7, USER_CODE + 2 * 128 + 7, 0),
+        (3, "execute its stack", 14, 0x15, TOP, TOP),
+        (4, "execute its data", 14, 0x15, USER_DATA, USER_DATA),
+        (5, "read a null pointer", 14, 4, 0, 0),
+        (6, "overflow its stack", 14, 6, USER_STACK - 8, 0),
+        (7, "jump to the kernel", 14, 0x15, KERNEL, KERNEL),
+        (8, "mask interrupts", 13, 0, 0, 0),
+        (9, "use an I/O port", 13, 0, 0, 0),
+        (10, "load CR3", 13, 0, 0, 0),
+        (12, "raise a kernel interrupt", 13, 0xE0 * 8 + 2, 0, 0),
+        (13, "divide by zero", 0, 0, 0, 0),
+        (14, "run an undefined instruction", 6, 0, 0, 0),
+        (15, "use SSE", 6, 0, 0, 0),
+        (16, "use the x87", 7, 0, 0, 0),
+        (17, "raise a breakpoint", 13, 3 * 8 + 2, 0, 0),
+    ];
+    scheduled(|| {
+        for (n, what, vector, error, cr2, rip) in cases {
+            sched::reclaim();
+            let before = frames::stats();
+            {
+                let (p, _) = user_process(&[])?;
+                let t = start_program(&p, n)?;
+                let process::End::Fault(r) = p.wait() else {
+                    return Err("ended without a fault");
+                };
+                sched::join(t).map_err(|_| "join refused")?;
+                kprintln!(
+                    "fzkml-user: {what}: cause {} vector {} error {:#x} rip {:#x} address {:#x} thread {}",
+                    r[0],
+                    r[1],
+                    r[2],
+                    r[3],
+                    r[4],
+                    r[5]
+                );
+                check(
+                    p.state() == fzkml_abi::ProcessState::Faulted,
+                    "the process is not Faulted",
+                )?;
+                check([r[0], r[5]] == [1, 0], "wrong cause or thread")?;
+                check([r[1], r[2], r[4]] == [vector, error, cr2], "wrong report")?;
+                let code = USER_CODE + n * 128..USER_CODE + (n + 1) * 128;
+                check(
+                    if rip == 0 {
+                        code.contains(&r[3])
+                    } else {
+                        r[3] == rip
+                    },
+                    "wrong RIP in the report",
+                )?;
+                check(start_program(&p, n).is_err(), "a faulted process restarted")?;
+            }
+            sched::reclaim();
+            // The thread may be the idle thread's to reclaim, so allow it.
+            for _ in 0..100 {
+                if frames::stats() == before {
+                    break;
+                }
+                sched::sleep_ns(MS);
+            }
+            check(frames::stats() == before, "frames leaked")?;
+        }
+        Ok(())
+    })
+}
+
+/// A jump to the first non-canonical address ends the program too. The CPU
+/// manuals say #GP, at the jump or its target; QEMU 8.2's TCG reports a page
+/// fault at the target. The test accepts either, so it shows that the kernel
+/// survives, not which vector a real CPU raises.
+fn user_non_canonical_jump(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    scheduled(|| {
+        let (p, _) = user_process(&[])?;
+        let t = start_program(&p, 11)?;
+        let process::End::Fault(r) = p.wait() else {
+            return Err("ended without a fault");
+        };
+        sched::join(t).map_err(|_| "join refused")?;
+        kprintln!(
+            "fzkml-user: jump to a non-canonical address: vector {} error {:#x} rip {:#x}",
+            r[1],
+            r[2],
+            r[3]
+        );
+        check(r[1] == 13 || r[1] == 14, "wrong vector")
+    })
+}
+
+/// A user thread starts in the state ADR 0008 lists.
+fn user_entry_state(info: &BootInfo<'_>) -> Result<(), &'static str> {
+    scheduled(|| {
+        let (p, data) = user_process(&[])?;
+        let t = start_program(&p, 18)?;
+        p.wait();
+        sched::join(t).map_err(|_| "join refused")?;
+        let w = [0, 1, 2, 3, 4, 5].map(|i| read_frame(info, data, i));
+        kprintln!(
+            "ktest: user entry: registers {:#x} rsp {:#x} rflags {:#x} cs {:#x} ss {:#x} segments {:#x}",
+            w[0],
+            w[1],
+            w[2],
+            w[3],
+            w[4],
+            w[5]
+        );
+        check(w[0] == 0, "a register was not zero")?;
+        check(w[1] == USER_STACK + PAGE_SIZE - 8, "wrong stack")?;
+        // The arithmetic flags are the program's own; the rest is IF alone.
+        check(w[2] & !0x8D5 == 0x202, "wrong flags")?;
+        check(w[3] & 0xFFFF == 0x23 && w[4] & 0xFFFF == 0x1B, "wrong ring")?;
+        check(w[5] == 0, "a data segment was not null")
+    })
+}
+
+/// Two processes use the same addresses for different memory, share the CPU
+/// without giving it up, and end when they are killed.
+fn user_isolated_and_preempted(info: &BootInfo<'_>) -> Result<(), &'static str> {
+    scheduled(|| {
+        let words = |own: u64| {
+            let mut b = [0; 24];
+            b[8..16].copy_from_slice(&own.to_le_bytes());
+            b[16..].copy_from_slice(&own.to_le_bytes());
+            b
+        };
+        let (a, a_data) = user_process(&words(0xAAAA))?;
+        let (b, b_data) = user_process(&words(0xBBBB))?;
+        let (ta, tb) = (start_program(&a, 20)?, start_program(&b, 20)?);
+        sched::sleep_ns(100 * MS);
+        let running = fzkml_abi::ProcessState::Running;
+        check(
+            a.state() == running && b.state() == running,
+            "a process saw the other's memory, or faulted",
+        )?;
+        for p in [&a, &b] {
+            p.kill();
+            check(p.wait() == process::End::Killed, "not killed")?;
+        }
+        let ca = sched::join(ta).map_err(|_| "join refused")?;
+        let cb = sched::join(tb).map_err(|_| "join refused")?;
+        let counts = [read_frame(info, a_data, 0), read_frame(info, b_data, 0)];
+        kprintln!("fzkml-user: two processes counted to {counts:?}; {ca:?}, {cb:?}");
+        check(counts[0] > 0 && counts[1] > 0, "a process did not run")?;
+        check(
+            ca.is_some_and(|c| c.preemptions > 1) && cb.is_some_and(|c| c.preemptions > 1),
+            "not preempted in ring 3",
+        )
+    })
+}
+
+/// What [`user_copy`]'s thread, in the address space, found: 0 while it runs,
+/// 1 for success, else the number of the check that failed.
+static COPY_RESULT: AtomicU64 = AtomicU64::new(0);
+
+/// Copies to and from user memory work, and fail without harm for every
+/// address a process might pass.
+fn user_copy(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    fn in_process(_: u64) {
+        let run = || -> Result<(), u64> {
+            let ok = |c: bool, n: u64| if c { Ok(()) } else { Err(n) };
+            let mut buf = [0u8; 16];
+            let end = USER_DATA + PAGE_SIZE;
+            ok(usercopy::from_user(&mut buf[..5], USER_DATA).is_ok(), 2)?;
+            ok(&buf[..5] == b"hello", 3)?;
+            ok(usercopy::to_user(end - 16, &[7; 16]).is_ok(), 4)?;
+            ok(usercopy::from_user(&mut buf, end - 16).is_ok(), 5)?;
+            ok(buf == [7; 16], 6)?;
+            // Across the end of the mapped page, unmapped, read-only.
+            ok(usercopy::from_user(&mut buf, end - 8).is_err(), 7)?;
+            ok(usercopy::to_user(end - 8, &buf).is_err(), 8)?;
+            ok(usercopy::from_user(&mut buf, 0x1234_5000).is_err(), 9)?;
+            ok(usercopy::to_user(USER_CODE, &buf).is_err(), 10)?;
+            ok(usercopy::from_user(&mut buf, USER_CODE).is_ok(), 11)?;
+            // Null, the kernel, around the edges, and wrapping around.
+            for (n, bad) in [
+                0,
+                vm::USER_START - 1,
+                vm::USER_END - 8,
+                vm::USER_END,
+                0x8000_0000_0000,
+                &raw const COPY_RESULT as u64,
+                u64::MAX - 7,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                ok(usercopy::from_user(&mut buf, bad).is_err(), 20 + n as u64)?;
+                ok(usercopy::to_user(bad, &buf).is_err(), 30 + n as u64)?;
+            }
+            Ok(())
+        };
+        COPY_RESULT.store(run().err().unwrap_or(1), Relaxed);
+    }
+    COPY_RESULT.store(0, Relaxed);
+    scheduled(|| {
+        let (p, _) = user_process(b"hello")?;
+        let t = sched::spawn_in(Some(&p), "copy", 100, in_process, 0).map_err(|_| "no thread")?;
+        sched::join(t).map_err(|_| "join refused")?;
+        let r = COPY_RESULT.load(Relaxed);
+        kprintln!("ktest: user copy result {r}");
+        check(r == 1, "a copy check failed; its number is above")?;
+        // A kernel thread has no user memory.
+        check(
+            usercopy::from_user(&mut [0; 4], USER_DATA).is_err(),
+            "copied without an address space",
+        )
+    })
+}
+
+/// ADR 0006's W^X walk over a user address space, and the refusals.
+fn user_wx_walk(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    use fzkml_paging::Flags;
+    let (p, _) = user_process(&[])?;
+    let (mut user, mut wx, mut shared) = (0, 0, 0);
+    p.space().for_each_leaf(&mut |m| {
+        let low = m.virt < vm::USER_END;
+        user += u64::from(low);
+        wx += u64::from(m.flags.writable && m.flags.executable);
+        // Exactly the lower half is for ring 3.
+        shared += u64::from(m.flags.user != low);
+    });
+    kprintln!("ktest: {user} user leaves; {wx} writable+executable; {shared} on the wrong side");
+    check(user == 3, "not three user pages")?;
+    check(wx == 0, "a leaf is writable and executable")?;
+    check(shared == 0, "a page is reachable from the wrong ring")?;
+    let refused = |virt, flags| p.space().map(virt, flags, &[]).is_err();
+    let rwx = Flags {
+        executable: true,
+        ..Flags::READ_WRITE
+    };
+    check(refused(0x60_0000, rwx), "mapped writable and executable")?;
+    check(refused(USER_DATA, Flags::READ), "mapped a page twice")?;
+    for v in [0, 0xF000, 0x60_0001, vm::USER_END, 0xFFFF_8000_0000_0000] {
+        check(refused(v, Flags::READ), "mapped outside the user range")?;
+    }
+    check(
+        p.space().translate(0x60_0000).is_none(),
+        "a refusal left a page",
+    )
+}
+
+/// Ending a process erases its frames and gives every one back.
+fn user_teardown_erases(info: &BootInfo<'_>) -> Result<(), &'static str> {
+    let (before, tables, heap) = (frames::stats(), vm::tables_in_use(), heap::stats());
+    let secret = [0x5A; 4096];
+    let (p, data) = user_process(&secret)?;
+    let root = p.space().root();
+    check(read_frame(info, data, 511) != 0, "the data was not there")?;
+    check(
+        vm::tables_in_use() >= tables + 4,
+        "no page tables were made",
+    )?;
+    drop(p);
+    for frame in [data, root] {
+        check(
+            (0..512).all(|w| read_frame(info, frame, w) == 0),
+            "a freed frame still holds data",
+        )?;
+    }
+    check(vm::tables_in_use() == tables, "page tables leaked")?;
+    check(frames::stats() == before, "frames leaked")?;
+    check(heap::stats() == heap, "heap memory leaked")
 }
