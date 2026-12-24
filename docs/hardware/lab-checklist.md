@@ -3,16 +3,30 @@
 For the first runs on `ref-x86_64-01`, a Supermicro X11SCL-IF chosen by the
 maintainer: KOS-111 ([#28](https://github.com/FZKML/fzkml-os/issues/28),
 UEFI) and KOS-112 ([#29](https://github.com/FZKML/fzkml-os/issues/29), legacy
-BIOS).
+BIOS). Section 8 is the later run of the verifier with the build machine
+disconnected, KOS-317 ([#60](https://github.com/FZKML/fzkml-os/issues/60)).
 
 **Nothing on this page has been measured.** It is a procedure. Measured values
 go into [`reference-x86_64.md`](reference-x86_64.md); a box is ticked in the
 copy of this list that belongs to a session, not here. The lab rules in
 [`README.md`](README.md) apply to every step.
 
-## 1. Before buying
+What is measured ends in two kinds of machine-readable record, which
+`tools/hardware/records.py` writes and checks:
 
-Any "no" here goes back to the maintainer before money is spent.
+| Record | Schema | Holds |
+|---|---|---|
+| Machine | [`lab-machine-v1.json`](../../schemas/lab-machine-v1.json) | Identity, firmware, PCI inventory, serial ports, disks, settings and bench, at one firmware revision |
+| Session | [`lab-session-v1.json`](../../schemas/lab-session-v1.json) | One series of cold boots: every boot, the image and kernel digests, the read-backs, what was connected |
+
+The checker computes every digest and judges every boot again from the files
+beside the record. A value that was not measured is `null`, and blocks the run
+that needs it.
+
+## 1. Before anything else
+
+The board has arrived. Any "no" here still goes back to the maintainer, before
+time is spent on the bench.
 
 - [ ] A named test owner, a location, and how others request a run.
 - [ ] The manual says the COM header can be set to I/O address `0x3F8` (M3).
@@ -21,7 +35,7 @@ Any "no" here goes back to the maintainer before money is spent.
 - [ ] The firmware can power the board on when AC power returns (M6).
 - [ ] The CPU is on the support list for the BIOS revision the board ships
       with, and it has VT-d.
-- [ ] Legacy boot is offered (S1). If not, see section 8.
+- [ ] Legacy boot is offered (S1). If not, see section 9.
 - [ ] A second unit can be had (M7). One distributor lists the board as end of
       life.
 
@@ -52,11 +66,28 @@ sudo tools/hardware/collect-machine-record.sh /tmp/ref-x86_64-01
 | Storage controller and NIC PCI IDs | `raw/lspci-nn.txt`. These IDs decide what #67 and #78 implement; no driver starts from the product page |
 | Disk write cache | `raw/write-cache.txt`. #73 reports results against this setting |
 | TPM | `raw/`, `summary.md`: version, or "none found". Absent is a valid answer; nothing uses it yet |
+| PCI inventory | `raw/lspci-nnvv.txt`: every function, its class, IDs, revision and driver |
 | VT-d | `summary.md`: a DMAR table, once VT-d is switched on in setup |
 | DMA-capable devices | `raw/iommu-groups.txt` and `raw/lspci-nnvv.txt` (`BusMaster+`), the BMC's included |
 
+Write the machine record. Use the number of the revision row that this
+measurement adds to `reference-x86_64.md`:
+
+```bash
+python3 tools/hardware/records.py machine /tmp/ref-x86_64-01 --machine-id ref-x86_64-01 --revision 2
+```
+
+It lists what is still empty. After section 4, fill `setup` and `bench` in
+`machine.json`, and check it:
+
+```bash
+python3 tools/hardware/records.py check /tmp/ref-x86_64-01/machine.json --firmware uefi --qualify
+```
+
+- [ ] It qualifies for `uefi`; for `legacy-bios` before section 7.
 - [ ] Every raw file read for serial numbers, MAC addresses and UUIDs the
-      script missed, then committed under `docs/hardware/raw/`.
+      script missed (`check` refuses the usual forms), then committed under
+      `docs/hardware/raw/ref-x86_64-01/<firmware revision>/`.
 - [ ] `reference-x86_64.md` filled in, with a new revision row.
 
 **DMA trust.** A DMAR table shows that the hardware can isolate devices, not
@@ -66,15 +97,22 @@ driver is a user-space process.
 
 ## 4. Firmware settings
 
-Change only these, and write down each value found and each value set.
+Enter setup with Delete at power-on. Change only these. Write down each value
+found and each value set: they go into `setup.changed`. The names below are
+ours; use the ones on the screen, and take a photo of each page.
 
 - [ ] Load defaults first, and note the revision.
 - [ ] Secure Boot off: the loader is unsigned (ADR 0004).
-- [ ] COM1 enabled at `0x3F8`, IRQ 4.
+- [ ] COM1 enabled at `0x3F8`, IRQ 4. Speed is set by the loader and the
+      kernel: 115200 baud, 8 data bits, no parity, 1 stop bit, no flow control.
+- [ ] Serial-over-LAN off, if it can be: it may share this port.
 - [ ] **Console redirection off** for the counted boots. With it on, the
       firmware may repeat the guest's output on the same port, and the checker
       then sees every milestone twice.
-- [ ] SATA in AHCI mode; no RAID, no remapping.
+- [ ] SATA in AHCI mode; no RAID, no remapping. The machine record must then
+      show PCI class `0106`, interface `01`.
+- [ ] Which boot modes the screen offers (`uefi_boot`, `legacy_boot`). If
+      there is no legacy mode, see section 9.
 - [ ] Restore on AC power loss: power on.
 - [ ] VT-d on.
 - [ ] Boot order: the USB stick only. Network boot off.
@@ -82,7 +120,9 @@ Change only these, and write down each value found and each value set.
 
 **Power loss.** Cut AC with the board idle in setup, wait, and restore it.
 Repeat with shorter waits to find the shortest off time after which the board
-always comes back from a cold start. Record it and use at least twice that.
+always comes back from a cold start. Record it as `shortest_off_seconds`, and
+use at least twice that as `off_seconds`. A restart button, a reset or a
+"reboot" is never a cold boot.
 
 ## 5. The image
 
@@ -132,11 +172,12 @@ sudo head -c "$(stat -c %s disk.img)" /dev/disk/by-id/usb-NAME | sha256sum
 On the capture host:
 
 ```bash
-python3 tools/hardware/cold_boots.py capture --port /dev/ttyUSB0 --out uefi-boots
+python3 tools/hardware/cold_boots.py capture --port /dev/ttyUSB0 --out uefi-boots --off-seconds N
 ```
 
-For each boot, cut power, wait the recorded off time, press Enter, restore
-power. **Do not repeat a failed boot.** It keeps its number and counts.
+`N` is `off_seconds` from the machine record. For each boot, cut the power and
+press Enter; the tool counts the off time down; press Enter again and restore
+the power. **Do not repeat a failed boot.** It keeps its number and counts.
 
 ```bash
 python3 tools/hardware/cold_boots.py check uefi-boots --firmware uefi --digests digests.txt
@@ -145,6 +186,21 @@ python3 tools/hardware/cold_boots.py check uefi-boots --firmware uefi --digests 
 It passes only with ten boots out of ten, each printing the kernel digest from
 `digests.txt` and reaching the end of the boot. Run it again with `--record`
 and the machine's fields to write one evidence record per boot.
+
+Then write the session record, fill in what it lists as empty, and check it:
+
+```bash
+python3 tools/hardware/records.py session uefi-boots --machine machine.json --firmware uefi --digests digests.txt
+```
+
+```bash
+python3 tools/hardware/records.py check uefi-boots/session.json --machine machine.json --qualify
+```
+
+`machine.json` stays in its folder, beside its raw files.
+
+- [ ] The session qualifies. If it does not, commit it as it is: a failed
+      series is a result.
 
 - [ ] Records and logs read, then committed under
       `evidence/physical/uefi-boot/`, failures included.
@@ -159,7 +215,42 @@ and the machine's fields to write one evidence record per boot.
 As in section 6, with `--out bios-boots` and `--firmware legacy-bios`, and the
 same `digests.txt`. This is what shows that both paths ran the same kernel.
 
-## 8. If the board has no legacy boot
+## 8. Verifier with the build machine disconnected (KOS-317)
+
+This needs the native verifier and its reference result lines (#59), and
+section 6 finished. **Neither exists yet.** The record and its checks do.
+
+- [ ] An image from `main` that runs the eight pilot-a1 inputs, written and
+      read back as in section 5.
+- [ ] `reference.txt`: the eight result lines that the hosted run and the QEMU
+      run both gave for the same inputs, one per line, from the linked run.
+      Copy it into the folder of the logs.
+- [ ] **Disconnect.** Build machine: no cable to the board or to the capture
+      host, and off or in another room. Board: Ethernet and BMC network out,
+      no keyboard, RX open. Capture host: its own network off.
+- [ ] A photo of the bench as it is during the run, without serial numbers or
+      anything private, or a statement if there is no photo.
+
+Capture at least three cold boots, as in section 6:
+
+```bash
+python3 tools/hardware/cold_boots.py capture --port /dev/ttyUSB0 --out verifier-boots --boots 3 --off-seconds N
+```
+
+```bash
+python3 tools/hardware/records.py session verifier-boots --machine machine.json --firmware uefi --digests digests.txt --boots 3 --reference verifier-boots/reference.txt
+```
+
+The tool counts the matching lines and takes the time from power-on to the
+first verdict. For each boot, add peak RAM, peak stack and the time of each of
+the eight verifications under `measurements`, each with the whole line of the
+log that says it. `check --qualify` then requires eight of eight in every boot,
+in order, with the codes of the upstream manifest.
+
+- [ ] Any mismatch is reported on #60 and #59. The expected values are never
+      changed to match.
+
+## 9. If the board has no legacy boot
 
 1. Record what the setup screen offers and the firmware revision, with a photo.
 2. Set "Legacy (CSM) boot available" to "no" in `reference-x86_64.md`.
@@ -169,7 +260,7 @@ same `digests.txt`. This is what shows that both paths ran the same kernel.
    only for KOS-112; or a support policy in which legacy BIOS is tested in an
    emulator only, and every citation of the gate says so.
 
-## 9. Recovery
+## 10. Recovery
 
 - [ ] Before the first run: the vendor's BIOS recovery procedure is printed,
       and the recovery stick is made and labelled.
@@ -178,11 +269,11 @@ same `digests.txt`. This is what shows that both paths ran the same kernel.
 - [ ] A bad stick: write and read back a new one. The disks are never needed to
       recover the board.
 
-## 10. Later runs that reuse this bench
+## 11. Later runs that reuse this bench
 
 | Issue | Adds | Starts when |
 |---|---|---|
 | #67, #78 | Drivers for the PCI IDs recorded in section 3 | The IDs are measured and #65 works |
-| #60 | The eight pilot-a1 results over at least three cold boots, build machine disconnected | #59 (native verifier) and #28 |
+| #60 | Section 8 | #59 (native verifier) and #28 |
 | #73 | A fixed number of power cuts during commits, on the dedicated disks only; the number is set before the first cut | #72 and #67 |
 | #86 | At least three independently booted nodes, with the map of role, key and input to machine | #85 and #78 |

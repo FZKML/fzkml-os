@@ -2,15 +2,16 @@
 """Capture and judge a series of cold boots on a physical machine
 (KOS-111, KOS-112; docs/hardware/lab-checklist.md).
 
-    cold_boots.py capture --port DEV --out DIR [--boots 10] [--seconds 180]
+    cold_boots.py capture --port DEV --out DIR --off-seconds N [--boots 10] [--seconds 180]
     cold_boots.py check DIR --firmware uefi|legacy-bios --digests FILE
         [--boots 10] [--record OUT --machine-id ID --vendor V --model M
          --firmware-revision R --operator NAME --revision COMMIT --image FILE]
 
 capture runs on the capture host. For each boot it asks the operator to cut
 and restore power, then stores what the serial port receives as
-boot-NN.log, with the time it took in boot-NN.json. It opens the port for
-reading only and sends nothing to the board. It never replaces a boot that
+boot-NN.log, with its times in boot-NN.json. It refuses to go on before the
+power has been off for --off-seconds, and notes how long it was. It opens the
+port for reading only and sends nothing to the board. It never replaces a boot that
 is already there: a failed boot stays in the series.
 
 check judges the series. It passes only if there are exactly --boots
@@ -38,7 +39,7 @@ import sys
 import termios
 import time
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 END = "kernel: nothing more to do; halting"
 HEX = r"([0-9a-f]{64})"
 # In order, each exactly once. {loader} and {source} depend on the boot path.
@@ -85,6 +86,18 @@ def judge(data: bytes, firmware: str, kernel: str) -> list[str]:
     if bad:
         problems.append(f"the log reports {bad.group(0)!r}")
     return problems
+
+
+def arrival(result: dict, line: str) -> int | None:
+    """When `line` had arrived, in ms since the prompt that power was about to
+    return; None if it did not, or the capture kept no times."""
+    end = 0
+    for part in result["data"].splitlines(keepends=True):
+        end += len(part)
+        if line in lines_of(part):
+            times = result["meta"].get("arrivals") or []
+            return next((ms for ms, total in times if total >= end), None)
+    return None
 
 
 def digest_of(path: pathlib.Path, name: str) -> str:
@@ -203,19 +216,23 @@ def open_port(path: str) -> int:
     return fd
 
 
-def capture_one(fd: int, seconds: float, settle: float = 5.0) -> tuple[bytes, bool]:
+def capture_one(fd: int, seconds: float, settle: float = 5.0) -> tuple[bytes, bool, list[list[int]]]:
     """Read until `settle` seconds after the end of the boot, or time out. The
-    extra time catches a machine that resets after it seemed to finish."""
-    data, deadline, ended = b"", time.monotonic() + seconds, False
+    extra time catches a machine that resets after it seemed to finish. Also
+    returns [ms, bytes so far] after each read, the ms at most 20 too late."""
+    start = time.monotonic()
+    data, deadline, ended, times = b"", start + seconds, False, []
     while (left := deadline - time.monotonic()) > 0:
         if select.select([fd], [], [], min(left, 0.5))[0]:
             try:
                 data += os.read(fd, 4096)
             except BlockingIOError:
                 continue
+            times.append([int((time.monotonic() - start) * 1000), len(data)])
+            time.sleep(0.02)  # a UART buffers more than this at 115200 baud
         if not ended and END in lines_of(data):
             ended, deadline = True, time.monotonic() + settle
-    return data, not ended
+    return data, not ended, times
 
 
 def capture(args: argparse.Namespace, ask=input) -> int:
@@ -228,17 +245,23 @@ def capture(args: argparse.Namespace, ask=input) -> int:
             if log.exists():
                 print(f"{log.name} is already there; it stays as it is")
                 continue
-            ask(f"boot {n} of {args.boots}: cut power, wait the recorded off time, press Enter, then restore power ")
+            ask(f"boot {n} of {args.boots}: cut power, then press Enter ")
+            off = time.monotonic()
+            while (left := args.off_seconds - (time.monotonic() - off)) > 0:
+                print(f"  leave it off for {left:.0f} s more", flush=True)
+                time.sleep(min(left, 10))
+            ask("  press Enter, then restore power ")
+            off_ms = int((time.monotonic() - off) * 1000)
             termios.tcflush(fd, termios.TCIFLUSH)
             started = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
             t0 = time.monotonic()
-            data, timed_out = capture_one(fd, args.seconds)
+            data, timed_out, times = capture_one(fd, args.seconds)
             with open(log, "xb") as f:
                 f.write(data)
             log.with_suffix(".json").write_text(json.dumps({
                 "started_utc": started, "duration_ms": int((time.monotonic() - t0) * 1000),
-                "timed_out": timed_out, "log_sha256": hashlib.sha256(data).hexdigest(),
-                "host_os": f"{platform.system()} {platform.release()}"}, indent=2) + "\n", encoding="utf-8")
+                "off_ms": off_ms, "timed_out": timed_out, "arrivals": times, "log_sha256": hashlib.sha256(data).hexdigest(),
+                "host_os": f"{platform.system()} {platform.release()}"}) + "\n", encoding="utf-8")
             print(f"{log.name}: {len(data)} bytes, " + ("TIMED OUT" if timed_out else "reached the end of the boot"))
     finally:
         os.close(fd)
@@ -251,6 +274,7 @@ def main(argv: list[str]) -> int:
     c = sub.add_parser("capture")
     c.add_argument("--port", required=True)
     c.add_argument("--out", required=True)
+    c.add_argument("--off-seconds", type=float, required=True)
     c.add_argument("--boots", type=int, default=10)
     c.add_argument("--seconds", type=float, default=180)
     k = sub.add_parser("check")

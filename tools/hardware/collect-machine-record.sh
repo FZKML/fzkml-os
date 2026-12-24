@@ -61,6 +61,7 @@ capture dmidecode.txt dmidecode -t bios -t system -t baseboard -t processor -t m
 capture lspci-nn.txt lspci -nn
 capture lspci-nnvv.txt lspci -nnvv
 capture lsblk.txt lsblk -d -o NAME,TRAN,MODEL,REV,SIZE,ROTA,TYPE
+capture lsblk.json lsblk -J -d -o NAME,TRAN,MODEL,REV,SIZE,ROTA,TYPE
 capture os-release.txt cat /etc/os-release
 capture uname.txt uname -srvm
 awk 'NR==1,/^$/' /proc/cpuinfo | redact >"$raw/cpuinfo-cpu0.txt"

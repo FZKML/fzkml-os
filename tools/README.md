@@ -40,7 +40,9 @@ Host-side tools.
   devices from a Linux live USB (KOS-003). `cold_boots.py` captures a series
   of cold boots from a serial port and passes it only if every boot reached
   the end with the right kernel digest (KOS-111, KOS-112;
-  `docs/hardware/lab-checklist.md`).
+  `docs/hardware/lab-checklist.md`). `records.py` writes the machine and
+  session records (`schemas/lab-*-v1.json`) and refuses one that its files do
+  not support.
 - `fixtures/pilot-a1/`: import, verification and hosted baseline for the
   pilot-a1 fixtures (KOS-012); see `fixtures/pilot-a1/README.md`.
   `compare_baseline.py` compares a fresh hosted baseline with the stored one

@@ -16,6 +16,7 @@ import pty
 import sys
 import tempfile
 import threading
+import time
 import types
 import unittest
 
@@ -116,6 +117,11 @@ class Series(unittest.TestCase):
         self.add(11)
         self.assertEqual(self.check()[0], 1)
 
+    def test_arrival_is_that_of_the_whole_line(self):
+        result = {"data": b"one\r\ntwo\r\n", "meta": {"arrivals": [[10, 4], [20, 7], [30, 10]]}}
+        self.assertEqual([cold_boots.arrival(result, x) for x in ("one", "two", "on")], [20, 30, None])
+        self.assertIsNone(cold_boots.arrival({"data": result["data"], "meta": {}}, "one"))
+
     def test_no_boots(self):
         self.assertEqual(self.check()[0], 1)
 
@@ -160,9 +166,14 @@ class Capture(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             out = pathlib.Path(tmp)
             (out / "boot-01.log").write_bytes(b"a failed boot")
-            args = types.SimpleNamespace(port=os.ttyname(port), out=tmp, boots=2, seconds=20)
+            args = types.SimpleNamespace(port=os.ttyname(port), out=tmp, boots=2, seconds=20, off_seconds=0.2)
 
-            def power_on(_prompt):
+            asked = []
+
+            def power_on(prompt):
+                asked.append((prompt, time.monotonic()))
+                if "restore" not in prompt:
+                    return
                 threading.Timer(0.3, os.write, (board, boot(2).encode())).start()
 
             real = cold_boots.capture_one
@@ -176,6 +187,14 @@ class Capture(unittest.TestCase):
             data = (out / "boot-02.log").read_bytes()
             self.assertEqual(cold_boots.judge(data, "uefi", KERNEL), [])
             meta = json.loads((out / "boot-02.json").read_text())
+            # Power may not return before the off time is over.
+            self.assertEqual([("restore" in p) for p, _ in asked], [False, True])
+            self.assertGreaterEqual(asked[1][1] - asked[0][1], 0.2)
+            self.assertGreaterEqual(meta["off_ms"], 200)
+            self.assertEqual(meta["arrivals"][-1][1], len(data))
+            result = {"data": data, "meta": meta}
+            self.assertGreaterEqual(cold_boots.arrival(result, cold_boots.END), 250)
+            self.assertIsNone(cold_boots.arrival(result, "not there"))
             self.assertFalse(meta["timed_out"])
             self.assertEqual(meta["log_sha256"], hashlib.sha256(data).hexdigest())
 
@@ -185,7 +204,7 @@ class Capture(unittest.TestCase):
         self.addCleanup(os.close, port)
         fd = cold_boots.open_port(os.ttyname(port))
         self.addCleanup(os.close, fd)
-        self.assertEqual(cold_boots.capture_one(fd, 0.3), (b"", True))
+        self.assertEqual(cold_boots.capture_one(fd, 0.3), (b"", True, []))
 
 
 if __name__ == "__main__":
