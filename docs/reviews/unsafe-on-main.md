@@ -22,6 +22,11 @@ stay open until the maintainer's signature is recorded.
 3. **Sign the sites below**, or say what must change first. This needs
    [#181](https://github.com/FZKML/fzkml-os/pull/181), which itself needs a
    sign-off.
+4. **Let the trusted check run again.** `unsafe-review` last ran on 2026-12-23
+   at 12:11 UTC. Every run since 12:51 UTC failed at start-up, before any job.
+   The workflow file did not change. S05 traced it to GitHub's block of
+   `pull_request_target` in public repositories, which an Actions event policy
+   can lift. Until then a missing result is a hold, not a pass.
 
 With #181 merged and a key listed:
 
@@ -35,12 +40,6 @@ before it signs, here for #39:
 ```bash
 tools/ci/unsafe-signoff.sh main crates/fzkml-sync
 ```
-
-4. **Let the trusted check run again.** `unsafe-review` last ran on 2026-12-23
-   at 12:11 UTC. Every run since 12:51 UTC failed at start-up, before any job.
-   The workflow file did not change. S05 traced it to GitHub's block of
-   `pull_request_target` in public repositories, which an Actions event policy
-   can lift. Until then a missing result is a hold, not a pass.
 
 ## The sites
 
