@@ -123,6 +123,9 @@ python3 -I tools/fixtures/elf_corpus.py check
 step "Package corpus (KOS-708)"
 python3 -I tools/fixtures/package_vectors.py check
 
+step "the outcome of a round, to compare with (KOS-510)"
+python3 -I tools/conformance/test_round_outcome.py
+
 # KOS-208: Loom models of IrqSpinLock and OnceCell. Release, as Loom
 # recommends; its own target dir so the cfg does not invalidate the main one.
 step "Loom models (fzkml-sync, --cfg loom)"

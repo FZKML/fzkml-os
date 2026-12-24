@@ -43,6 +43,9 @@ Host-side tools.
   must match).
 - `ci/fuzz-seeded.sh`, `ci/fuzz-corpus.sh` and `ci/inventory-diff.sh`: the
   daily `os-security` run (KOS-710, `docs/FUZZING.md`).
+- `conformance/`: `round_outcome.py` records what a round decided and compares two
+  (KOS-510, `fixtures/rounds/README.md`). `verify_vectors.py` compares the native
+  `verifyd` with the hosted verifier (KOS-316).
 - `porting/`: `verifier-matrix.sh` regenerates the command outputs behind
   `docs/porting/verifier-matrix.md` (KOS-013), and `verifier-probe/` is the
   no_std dependency probe it builds. The probe is its own workspace, not a

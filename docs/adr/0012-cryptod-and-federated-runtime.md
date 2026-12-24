@@ -178,7 +178,8 @@ of 2 of 3, a stop at K4, and the same five mutations of the receipt. It is compa
 a hosted run at the pinned revision:
 
 - **Must be equal:** acceptance and rejection with their codes, the order of events, the
-  released values, the publication's fields, and the verdicts on the mutated receipts.
+  released values, the publication's fields, the digests of the states, and the verdicts on
+  the mutated receipts. `fixtures/rounds/` has them, from two hosted runs with other keys.
 - **Must differ, and is not compared:** proofs, HPKE frames, keys, and all that hashes them.
 - **Is compared where both runs use the same keys and contributions,** recorded from the
   hosted run: every ID, root and signature, byte for byte. This is the stronger test, and it
