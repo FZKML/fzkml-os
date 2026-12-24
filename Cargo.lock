@@ -332,6 +332,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "fzkml-package"
+version = "0.0.0"
+dependencies = [
+ "fzkml-abi",
+ "fzkml-cpio",
+ "fzkml-supervise",
+ "sha2",
+]
+
+[[package]]
 name = "fzkml-paging"
 version = "0.0.0"
 

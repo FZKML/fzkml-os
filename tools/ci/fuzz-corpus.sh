@@ -23,7 +23,8 @@ fzkml-elf parse
 fzkml-acpi tables
 fzkml-syscall dispatch
 fzkml-cpio cpio
-fzkml-graph model"
+fzkml-graph model
+fzkml-package package"
 
 count() { find "$1" -type f | wc -l; }
 

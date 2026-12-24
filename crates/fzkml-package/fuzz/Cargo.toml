@@ -1,0 +1,27 @@
+# cargo-fuzz target for fzkml-package (KOS-708). A separate workspace with its
+# own committed Cargo.lock, built with the pinned nightly by
+# tools/ci/os-fuzz.sh; see docs/DEPENDENCY-POLICY.md. From crates/fzkml-package:
+#
+#   cargo +nightly fuzz run package fuzz/corpus/package tests/corpus
+[package]
+name = "fzkml-package-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "=0.4.13"
+fzkml-package = { path = ".." }
+
+[[bin]]
+name = "package"
+path = "fuzz_targets/package.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]
