@@ -34,6 +34,7 @@ A crate in more than one class is counted once per class.
 | `fzkml-supervise` | `guest` | `x86_64-unknown-none` |
 | `fzkml-verifyd` | `guest` | `x86_64-unknown-none` |
 | `fzkml-vfs` | `guest` | `x86_64-unknown-none` |
+| `fzkml-custody` | `guest` | `x86_64-unknown-none` |
 | `fzkml-update` | `guest` | `x86_64-unknown-none` |
 | `fzkml-package` | `guest` | `x86_64-unknown-none` |
 | `fzkml-link` | `guest` | `x86_64-unknown-none` |
