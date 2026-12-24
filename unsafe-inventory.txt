@@ -362,4 +362,5 @@ fzkml-test-stub-init	tests/stubs/init/src/main.rs	word	unsafe-block	240818ac5ffb
 fzkml-test-verify-client	tests/services/verify-client/build.rs	(build-script)	build-script	a898717bc5c7
 fzkml-test-verify-late	tests/services/verify-late/build.rs	(build-script)	build-script	a898717bc5c7
 fzkml-test-verify-stub	tests/services/verify-stub/build.rs	(build-script)	build-script	a898717bc5c7
+fzkml-test-verify-vectors	tests/services/verify-vectors/build.rs	(build-script)	build-script	16958316dc35
 fzkml-test-witness	tests/services/witness/build.rs	(build-script)	build-script	b6f6a10494b7

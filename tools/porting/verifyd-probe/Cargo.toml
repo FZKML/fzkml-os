@@ -1,0 +1,33 @@
+# KOS-315/316 probe: `verifyd` with upstream's portable verifier, which is not
+# merged yet (FZKML/fzkml#409). It is not a workspace member and not part of any
+# image: tools/conformance/verify_vectors.py copies it to a temporary directory,
+# puts the two paths in, seeds it with upstream's Cargo.lock and builds it there.
+# When the verifier has a reviewed SHA to pin, src/main.rs becomes
+# services/verifyd.
+[package]
+name = "fzkml-verifyd-probe"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[[bin]]
+name = "fzkml-verifyd-probe"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+fzkml-cpio = { path = "@OS@/crates/fzkml-cpio" }
+fzkml-runtime = { path = "@OS@/crates/fzkml-runtime" }
+fzkml-verifyd = { path = "@OS@/crates/fzkml-verifyd" }
+fzkml-verifier = { path = "@UPSTREAM@/crates/fzkml-verifier", features = ["force-soft"] }
+# At the versions fzkml-verifier has.
+serde_json = { version = "*", default-features = false, features = ["alloc"] }
+sha2 = { version = "0.10", default-features = false }
+
+[profile.release]
+panic = "abort"
+debug = true
+
+# Its own workspace, so the OS workspace neither builds nor resolves it.
+[workspace]
