@@ -25,6 +25,7 @@ targets=(
   "crates/fzkml-cpio cpio tests/corpus 65536"
   "crates/fzkml-graph model tests/corpus 65536"
   "crates/fzkml-package package tests/corpus 65536"
+  "crates/fzkml-link link tests/corpus 65536"
   "crates/fzkml-acpi tables tests/corpus 65536"
   "crates/fzkml-syscall dispatch tests/corpus 4096"
 )

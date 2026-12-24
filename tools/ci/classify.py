@@ -212,6 +212,7 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("crates/fzkml-model-format/*", ("fuzz",)),
     ("crates/fzkml-tensor/*", ("fuzz",)),
     ("crates/fzkml-package/*", ("fuzz",)),
+    ("crates/fzkml-link/*", ("fuzz",)),
     ("crates/fzkml-supervise/*", ("fuzz",)),
     ("crates/fzkml-acpi/*", ("fuzz",)),
     ("crates/fzkml-syscall/*", ("fuzz",)),
