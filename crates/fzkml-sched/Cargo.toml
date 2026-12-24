@@ -1,0 +1,18 @@
+[package]
+name = "fzkml-sched"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Fixed-priority round-robin scheduling decisions, without context switching, for the FZKML kernel (KOS-209)"
+
+[lib]
+bench = false
+doctest = false
+
+# No dependencies.
+
+[lints]
+workspace = true

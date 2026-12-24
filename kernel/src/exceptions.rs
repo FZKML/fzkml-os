@@ -12,14 +12,19 @@
 //! save.
 //!
 //! Vectors 32 and up go to `irq::handle`. A breakpoint (#BP) is counted
-//! and returns. Every other exception prints
-//! the machine state and panics for now; double fault, NMI and machine
+//! and returns. An exception in ring 3 is reported to the process's
+//! supervisor (`process.rs`), and a page fault while copying to or from user
+//! memory makes the copy fail (`usercopy.rs`). Every other exception prints
+//! the machine state and panics; double fault, NMI and machine
 //! check run on their own IST stacks (see `cpu.rs`). In the test build an
 //! exception a test expects ends that test first (`ktest::on_fault`).
 
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 
-use crate::{cpu, kprintln};
+use crate::{cpu, kprintln, process, sched, usercopy};
+
+/// Interrupts enabled.
+const RFLAGS_IF: u64 = 1 << 9;
 
 /// What the stubs leave on the stack, lowest address first.
 #[repr(C)]
@@ -47,6 +52,13 @@ pub(crate) struct Frame {
     pub(crate) rflags: u64,
     pub(crate) rsp: u64,
     pub(crate) ss: u64,
+}
+
+impl Frame {
+    /// Whether this interrupted ring 3.
+    pub(crate) fn in_ring3(&self) -> bool {
+        self.cs & 3 == 3
+    }
 }
 
 // SAFETY: the stubs follow the convention described at the top of this
@@ -271,6 +283,11 @@ pub(crate) fn name(vector: u64) -> &'static str {
 /// other. One counter while there is one CPU; per-CPU with KOS-211.
 static DEPTH: AtomicU32 = AtomicU32::new(0);
 
+/// Whether an interrupt or exception handler is running.
+pub(crate) fn in_handler() -> bool {
+    DEPTH.load(Relaxed) != 0
+}
+
 /// ADR 0006: no allocation in interrupt context. Every allocator entry
 /// point calls this; it panics in debug builds if a handler is running.
 #[track_caller]
@@ -284,14 +301,36 @@ pub(crate) fn assert_not_in_handler(what: &str) {
 /// Count the handler, for [`assert_not_in_handler`]. An exception that ends
 /// in a panic never gets back here, so the panic path counts as a handler.
 extern "sysv64" fn dispatch(frame: &mut Frame) {
+    cpu::close_user_access();
     DEPTH.fetch_add(1, Relaxed);
     handle(frame);
-    DEPTH.fetch_sub(1, Relaxed);
+    let nested = DEPTH.fetch_sub(1, Relaxed) != 1;
+    // The handler is done and the interrupt acknowledged. Switch threads from
+    // here, on the interrupted thread's stack; it returns when it runs again.
+    // Code that runs with interrupts masked is never preempted (it can get
+    // here only by a software interrupt or an exception).
+    if frame.vector >= 32 && !nested && frame.rflags & RFLAGS_IF != 0 {
+        sched::preempt();
+    }
+    if frame.in_ring3() {
+        process::before_user();
+    }
 }
 
 fn handle(frame: &mut Frame) {
     if frame.vector >= 32 {
         crate::irq::handle(frame.vector as u8);
+        return;
+    }
+    // A machine check, an NMI and a double fault are not the process's doing.
+    if frame.in_ring3() && !matches!(frame.vector, 2 | 8 | 18) {
+        process::fault(frame);
+        return;
+    }
+    if frame.vector == 14
+        && let Some(resume) = usercopy::resume_at(frame.rip)
+    {
+        frame.rip = resume;
         return;
     }
     if frame.vector == 3 {
