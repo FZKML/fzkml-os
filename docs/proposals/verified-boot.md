@@ -1,6 +1,7 @@
 # Proposal: signed images and verified boot (KOS-702)
 
-Status: **proposal, not accepted, not implemented.** Issue:
+Status: **proposal, not implemented.** The maintainer decided V1 and V3 below on
+2026-12-24; the rest is open. Issue:
 [#98](https://github.com/FZKML/fzkml-os/issues/98). The policy belongs to ADR
 0014 ([#97](https://github.com/FZKML/fzkml-os/issues/97)), which is not
 written. This is input to it. No production key exists, and nothing here
@@ -263,11 +264,11 @@ Each step is a separate pull request, after ADR 0014 is accepted.
 
 ## Decisions for the maintainer
 
-| # | Question | Proposed answer |
+| # | Question | Answer |
 |---|---|---|
-| V1 | Can ADR 0014 be written before gate G4? | Yes for boot signing; the rest of it can wait |
-| V2 | Ed25519? | Yes, if the offline signing device supports it |
-| V3 | Root signs releases directly? | Yes in version 1 |
-| V4 | Is the BIOS path allowed in a production profile, given that nothing checks its loader? | Yes, but never described as verified boot |
-| V5 | Admit `ed25519-dalek` with the serial backend? | Decide in the dependency review |
-| V6 | Who keeps the two production keys, and where? | Two places, not both reachable by one person |
+| V1 | Can ADR 0014 be written before gate G4? | **Decided 2026-12-24:** yes, for boot signing only. The rest waits for G4 |
+| V2 | Ed25519? | Proposed: Yes, if the offline signing device supports it |
+| V3 | Root signs releases directly? | **Decided 2026-12-24:** yes |
+| V4 | Is the BIOS path allowed in a production profile, given that nothing checks its loader? | Proposed: Yes, but never described as verified boot |
+| V5 | Admit `ed25519-dalek` with the serial backend? | Proposed: Decide in the dependency review |
+| V6 | Who keeps the two production keys, and where? | Proposed: Two places, not both reachable by one person |
