@@ -16,3 +16,4 @@ independence, the repository boundary and what may be claimed.
 | [0007](0007-capabilities.md) | Capability security model | KOS-301 | accepted |
 | [0008](0008-process-and-ipc-abi.md) | Process, syscall and IPC ABI v0 | KOS-302 | accepted |
 | [0009](0009-drivers-and-hal.md) | Driver isolation, HAL and DMA trust | KOS-401 | accepted |
+| [0012](0012-cryptod-and-federated-runtime.md) | Cryptographic service and federated runtime | KOS-506 | proposed |
