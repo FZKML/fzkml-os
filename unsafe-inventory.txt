@@ -314,6 +314,7 @@ fzkml-sync	crates/fzkml-sync/src/once.rs	<impl Send for OnceCell<T>>	unsafe-impl
 fzkml-sync	crates/fzkml-sync/src/once.rs	<impl Sync for OnceCell<T>>	unsafe-impl	57d3521b3b06
 fzkml-test-crash	tests/services/crash/build.rs	(build-script)	build-script	b6f6a10494b7
 fzkml-test-echo	tests/services/echo/build.rs	(build-script)	build-script	d151524bf239
+fzkml-test-files-client	tests/services/files-client/build.rs	(build-script)	build-script	a898717bc5c7
 fzkml-test-hello	tests/services/hello/build.rs	(build-script)	build-script	d151524bf239
 fzkml-test-runtime-init	tests/services/init/build.rs	(build-script)	build-script	d151524bf239
 fzkml-test-stub-boot	tests/stubs/kernel-boot/build.rs	(build-script)	build-script	53118740bdae
@@ -364,3 +365,4 @@ fzkml-test-verify-late	tests/services/verify-late/build.rs	(build-script)	build-
 fzkml-test-verify-stub	tests/services/verify-stub/build.rs	(build-script)	build-script	a898717bc5c7
 fzkml-test-verify-vectors	tests/services/verify-vectors/build.rs	(build-script)	build-script	16958316dc35
 fzkml-test-witness	tests/services/witness/build.rs	(build-script)	build-script	b6f6a10494b7
+fzkml-vfsd	services/vfs/build.rs	(build-script)	build-script	50739a03e1e0

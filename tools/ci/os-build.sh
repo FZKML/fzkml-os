@@ -21,6 +21,8 @@ builds=(
   "fzkml-boot-bios x86_64-unknown-none dev"
   "fzkml-boot-bios x86_64-unknown-none release"
   "fzkml-init x86_64-unknown-none release"
+  "fzkml-vfsd x86_64-unknown-none release"
+  "fzkml-test-files-client x86_64-unknown-none release"
   "fzkml-test-crash x86_64-unknown-none release"
   "fzkml-test-witness x86_64-unknown-none release"
   "fzkml-test-verify-stub x86_64-unknown-none release"
@@ -81,7 +83,7 @@ cargo clippy -p fzkml-boot-bios --target x86_64-unknown-none --features qemu-tes
 
 # Libraries the kernel and loaders link (KOS-101 onward): lint and build
 # them for the bare-metal target too. They produce no artifact.
-guest_libs=(fzkml-abi fzkml-acpi fzkml-allocator fzkml-boot-info fzkml-cap fzkml-cpio fzkml-elf fzkml-entropy fzkml-graph fzkml-ipc fzkml-klog fzkml-maps fzkml-memory fzkml-link fzkml-model-format fzkml-package fzkml-paging fzkml-runtime fzkml-sched fzkml-supervise fzkml-syscall fzkml-tensor fzkml-update fzkml-verifyd)
+guest_libs=(fzkml-abi fzkml-acpi fzkml-allocator fzkml-boot-info fzkml-cap fzkml-cpio fzkml-elf fzkml-entropy fzkml-graph fzkml-ipc fzkml-klog fzkml-maps fzkml-memory fzkml-link fzkml-model-format fzkml-package fzkml-paging fzkml-runtime fzkml-sched fzkml-supervise fzkml-syscall fzkml-tensor fzkml-update fzkml-verifyd fzkml-vfs)
 for lib in "${guest_libs[@]}"; do
   step "cargo clippy ($lib on x86_64-unknown-none)"
   cargo clippy -p "$lib" --target x86_64-unknown-none --locked -- -D warnings
@@ -96,7 +98,7 @@ step "cargo clippy (fzkml-sync on x86_64-unknown-none)"
 cargo clippy -p fzkml-sync --target x86_64-unknown-none --locked -- -D warnings
 
 step "cargo clippy (services on x86_64-unknown-none)"
-cargo clippy -p fzkml-init -p fzkml-test-crash -p fzkml-test-echo -p fzkml-test-hello \
+cargo clippy -p fzkml-init -p fzkml-vfsd -p fzkml-test-crash -p fzkml-test-echo -p fzkml-test-files-client -p fzkml-test-hello \
   -p fzkml-test-runtime-init -p fzkml-test-verify-client \
   -p fzkml-test-verify-late -p fzkml-test-verify-stub -p fzkml-test-verify-vectors -p fzkml-test-witness \
   --target x86_64-unknown-none --locked -- -D warnings
