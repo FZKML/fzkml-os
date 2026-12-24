@@ -5,7 +5,7 @@ use core::marker::PhantomData;
 use core::ops::{Deref, DerefMut};
 
 use crate::held::Token;
-use crate::interrupts::{self, Saved};
+use crate::interrupts::{self, RestoreOnDrop, Saved};
 use crate::prim::UnsafeCell;
 use crate::raw::RawSpinLock;
 
@@ -106,8 +106,11 @@ impl<T> fmt::Debug for IrqSpinLock<T> {
 #[must_use = "dropping the guard releases the lock immediately"]
 pub struct IrqSpinLockGuard<'a, T> {
     lock: &'a IrqSpinLock<T>,
-    saved: Saved,
+    // Fields drop in this order, after `drop` below released the lock: no
+    // longer counted, then interrupts restored. A pending interrupt runs at
+    // once and preempts only if no lock is counted.
     _held: Token,
+    _restore: RestoreOnDrop,
     _not_send: PhantomData<*const ()>,
 }
 
@@ -115,8 +118,8 @@ impl<'a, T> IrqSpinLockGuard<'a, T> {
     fn new(lock: &'a IrqSpinLock<T>, saved: Saved) -> Self {
         Self {
             lock,
-            saved,
             _held: Token::acquire(),
+            _restore: RestoreOnDrop(saved),
             _not_send: PhantomData,
         }
     }
@@ -152,10 +155,9 @@ impl<T> DerefMut for IrqSpinLockGuard<'_, T> {
 
 impl<T> Drop for IrqSpinLockGuard<'_, T> {
     fn drop(&mut self) {
-        // Release before re-enabling interrupts, so a handler that runs as
-        // soon as they are on finds the lock free.
+        // Release before re-enabling interrupts (`_restore`), so a handler
+        // that runs as soon as they are on finds the lock free.
         self.lock.raw.unlock();
-        interrupts::restore(self.saved);
     }
 }
 

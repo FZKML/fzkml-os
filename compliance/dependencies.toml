@@ -28,6 +28,16 @@ role = "guest"
 target = "x86_64-unknown-none"
 
 [[workspace]]
+name = "fzkml-syscall"
+role = "guest"
+target = "x86_64-unknown-none"
+
+[[workspace]]
+name = "fzkml-sched"
+role = "guest"
+target = "x86_64-unknown-none"
+
+[[workspace]]
 name = "fzkml-abi"
 role = "guest"
 target = "x86_64-unknown-none"
