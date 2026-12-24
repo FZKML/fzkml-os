@@ -7,6 +7,11 @@ Required review: the maintainer, plus the upstream runtime owner (S03) for
 "What upstream promises" and "Crash semantics". No independent reviewer has
 been appointed ([ADR 0001](0001-scope-and-independence.md), U1).
 
+**Reviewed by:** upstream's runtime session (S03, automated) on 2026-12-24, by reading
+`durable.rs` and `recipient_store.rs` at `a45808f`. It found P1, P6 and the rule on
+repeated requests wrong or incomplete; they are corrected below and were checked against
+the source at `8eb7f1d`. This is not the maintainer's approval or an independent review.
+
 Related records: scope and claims, [ADR 0001](0001-scope-and-independence.md);
 the trusted computing base, [ADR 0002](0002-microkernel-and-tcb.md); testing and
 evidence, [ADR 0005](0005-testing-and-evidence.md); driver isolation and DMA, ADR
@@ -32,14 +37,14 @@ authority's ledger), `aggregation/recipient_store.rs`, and `fzkml-run`'s
 
 | ID | Promise | Where upstream keeps it |
 |---|---|---|
-| P1 | **Atomic release.** The release record, its certificate, the outbox entry, the round's result and phase, the new head, the attempt, three observation rows and the event are committed together or not at all | `Ledger::finish`, one immediate transaction |
+| P1 | **Atomic release, in two steps.** First the exposure is recorded: two `exposed-clean-sum` rows and the event `clean-sum-observed`. Then the release record, its certificate, the outbox entry, the round's result and phase, the new head, the attempt, three `released-child-state` rows and the event are committed together. Each step is whole or absent, and **"observed but not released" is a normal durable state** (K2, K3). A result outside the parent's range commits an abort in place of the second step | `Ledger::observe_sum`, then `Ledger::finish`, one immediate transaction each |
 | P2 | **Disclosure is reserved first.** The permit, the parent's only disclosure slot, the observation rows and the event are durable before any recipient is asked for a share | `Ledger::reserve`; K1 is after it |
 | P3 | **Store, then acknowledge.** A recipient acknowledges a packet only after it is durable. Redelivery returns the same acknowledgement | `DurableRecipient::receive` |
-| P4 | **The first body is pinned.** A second body for the same context and credential is refused, also after a restart (`recipient-equivocation`) | Same, with replay on open |
-| P5 | **One writer.** Opening for writing raises the writer epoch; an older writer fails its next write (`stale-writer-fenced`) | `Ledger::fence`, inside every write transaction |
-| P6 | **Repetition is safe.** `reserve` and `finish` repeated with the same input return the stored result; a different result is refused | `release-decision-substitution` |
+| P4 | **The first body is pinned.** A second body for the same context and credential is refused, also after a restart (`recipient-equivocation`). Once the context is forgotten, every packet for it is (`recipient-context-forgotten`) | Same, with replay on open |
+| P5 | **One writer.** Opening for writing raises the writer epoch; an older writer fails its next write (`stale-writer-fenced`). Only `Ledger::open_writer` raises it; `Ledger::open` joins the current epoch | `Ledger::fence`, inside every write transaction |
+| P6 | **`reserve` and `finish` can be repeated.** They return what is stored, and refuse a different root (`reserve-round-state`) or result (`release-decision-substitution`). `finish` compares results, so other shares with the same sum are accepted too. Not every call is like this: see "Repeated requests" | `Ledger::reserve`, `Ledger::finish` |
 | P7 | **The outbox is republished unchanged** until it is marked published | `publish_pending`, K4 to K6 |
-| P8 | **History only grows.** Events are hash-chained; reservation and exposure rows are never removed, also after an abort | `append_event`, `abort_in` |
+| P8 | **History only grows.** Events are hash-chained; reservation and exposure rows are never removed, also after an abort. **Only the code keeps this:** no constraint forbids a deletion. A rejection's row is removed when the submission is accepted later; its event stays | `append_event`, `abort_in` |
 | P9 | **A forgotten context leaves no bytes** in the store's files, only a tombstone | `erase`: `secure_delete`, `VACUUM`, checkpoint |
 | P10 | **An old copy is detected**, if the operator kept a newer signed checkpoint elsewhere (`stale-ledger`, `missing-release`) | `ops.rs` |
 
@@ -52,8 +57,9 @@ upstream result can be cited for them.
 ## The atomic unit
 
 **Decision:** the unit is a **transaction**: an ordered list of record changes that
-becomes durable as a whole. The service has no smaller write. P1 and P2 are each
-one transaction, and upstream's transactions map one to one.
+becomes durable as a whole. The service has no smaller write. P2 is one transaction and P1 is two, and
+upstream's transactions map one to one. **They are not joined here:** a crash between the
+two of P1 has to leave the exposure recorded.
 
 The publication file is outside the transaction, as it is upstream: it is written
 after the commit and can always be produced again from the outbox (P7).
@@ -104,6 +110,19 @@ the log in either case.
 The condition is an upstream change with its own design issue and review. This ADR
 does not approve it.
 
+**What such an interface has to offer,** from the review: one writer at a time across
+processes, with consistent reads by others meanwhile; atomic commits of several records;
+unique secondary keys; insert-if-absent that says whether it inserted, on which events
+depend; and ordered scans. Rules that SQL keeps today become explicit checks: one release
+for each parent, unique session and context of a run, one round for each disclosure slot,
+unique event hashes, a unique parent, child and round of a skip, and the outbox's states and
+its link to a release.
+
+**The review saw nothing in `durable.rs` that makes it impossible, and one limit:** backup,
+`LedgerRead` and several of upstream's Python tools and tests use SQLite directly. So "its
+existing tests unchanged" can hold only while the hosted runtime keeps SQLite, with its
+schema, behind the interface.
+
 ## Format and recovery (design B)
 
 **Layout.** Two header sectors in different places, each with a generation and a
@@ -146,11 +165,30 @@ destroyed would be stronger and depends on key custody (KOS-409).
 | Event | Required behaviour |
 |---|---|
 | Crash or power loss at any write | After recovery, each transaction is wholly present or wholly absent. Every acknowledged one is present |
-| **Lost acknowledgement** (committed, but the caller did not hear) | The caller repeats the request. The service returns the stored result, or refuses different content for the same key (P4, P6) |
-| **A flush fails** | The service stops answering writes and reports the failure. It does not retry the flush and carry on: data already handed to the device may be lost although a later flush succeeds. Writes resume only after a fresh recovery from the device |
-| **The disk is full** | A new round is refused before its first write. Space for finishing or aborting every open round is set aside when the round begins, so a full disk cannot leave a reserved disclosure undecided |
+| **Lost acknowledgement** (committed, but the caller did not hear) | The store keeps the whole transaction, and a caller can read what is stored. What a repeated request gets is the ledger's rule, not the store's: see "Repeated requests" |
+| **A flush fails** | The service stops answering writes and reports the failure. It does not retry the flush and carry on: data already handed to the device may be lost although a later flush succeeds. Writes resume only after a fresh recovery from the device. No upstream caller needs writes after a failed one, but none stops by itself: a role answers `durable-ledger-operation` and goes on. The recipient's store changes its memory before it commits, so it has to be opened again too |
+| **The disk is full** | A new round is refused before its first write. Space for finishing or aborting every open round is set aside when the round begins, so a full disk cannot leave a reserved disclosure undecided. Upstream has no such check and no code for this refusal; both would be new |
 | Two writers | The older one fails on its next write (P5). The epoch is checked in the transaction, not at open |
 | Damage inside the log | The service does not open. The operator restores a backup and checks it against the checkpoint |
+
+### Repeated requests
+
+These ledger calls, repeated with the same input, do **not** return the stored result. A
+caller has to read the state first, as upstream's authority role does for `freeze`:
+
+| Call | Repeated |
+|---|---|
+| `admit` after the round's deadline | `round-expired`, also for a submission that was accepted |
+| `freeze` | `round-already-frozen` |
+| `skip` | `no-release-successor-state` |
+| `finish` that aborted because of the range | First `released-model-outside-parent-range`, then `unreserved-or-aborted-observation` |
+| `rotate_authority` | Refused with the old key; the pending key file is how it is recovered |
+| `abort` with another attempt | One more row for the attempt, and no second exposure |
+
+A client's contribution is random. It resends the bytes it stored and never makes them
+again.
+
+### Fault points
 
 K0 to K6 keep their upstream meaning, so the same crash table can be run here.
 Each one is run twice: as a process exit, and as a power loss that drops unflushed
@@ -196,7 +234,7 @@ to test on the reference machine, not something software can prove.
 
 | ID | Question | Recommended default | Owner | Needed by |
 |---|---|---|---|---|
-| S1 | Will upstream put the ledger's rules behind a storage interface? | Yes; otherwise design A for the ledger | Maintainer, upstream runtime owner | KOS-408 (ledger part) |
+| S1 | Will upstream put the ledger's rules behind a storage interface, with SQLite behind it for the hosted runtime? | Yes; otherwise design A for the ledger. The review found it possible. Whether to do it is not the reviewer's to say | Maintainer, upstream runtime owner | KOS-408 (ledger part) |
 | S2 | How is a damaged last acknowledged frame told from a torn tail? | After the flush, write a separate commit mark, and flush it before answering. It costs a second flush per transaction. Measure it before accepting | Session C | KOS-408 |
 | S3 | How large may the state be, since it is kept in memory? | Set from a measured pilot-a1 run, then enforced as a quota | Session C | KOS-408 |
 | S4 | Is erasing by overwriting enough for forgotten contexts? | For now, with the SSD limit stated. Revisit with key custody | Maintainer | KOS-409 |
