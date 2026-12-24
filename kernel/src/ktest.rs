@@ -488,6 +488,12 @@ pub(crate) static TESTS: &[Test] = &[
         run: shm_service_owns_the_buffer,
     },
     Test {
+        name: "shm.unmap-without-quota",
+        expect: Expect::Pass,
+        suite: true,
+        run: shm_unmap_without_quota,
+    },
+    Test {
         name: "shm.calls-from-ring3",
         expect: Expect::Pass,
         suite: true,
@@ -3975,6 +3981,59 @@ fn shm_service_owns_the_buffer(info: &BootInfo<'_>) -> Result<(), &'static str> 
         check(end == [14, 4, USER_SHARED], "wrong fault for the service")?;
         service.process.kill();
         sched::join(reader).map_err(|_| "join refused")?;
+        Ok(())
+    });
+    clear_test_slots();
+    result
+}
+
+/// A hole in a mapping needs a record more. Without quota for it, `as_unmap`
+/// fails and unmaps nothing; from an end, it needs none and works.
+fn shm_unmap_without_quota(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    use fzkml_abi::{Error, Syscall};
+    const PAGES: u64 = 9;
+    let result = scheduled(|| {
+        let failed = |_| "refused";
+        caps::create_kernel_region(TEST_SLOT + 4, PAGES).map_err(failed)?;
+        let p = shm_peer(TEST_SLOT, R | W)?;
+        caps::with(|c| c.grant(TEST_SLOT, (p.id, 3), Right::Create.bit())).map_err(failed)?;
+        p.map(USER_SHARED, 0, PAGES, R | W).map_err(failed)?;
+        // Leave little: pages first, then endpoints.
+        let left = || caps::with(|c| c.quota(p.id)).map_or(0, |(all, used)| all - used);
+        let region = [3, 6, 4, left() / PAGE_SIZE - 1, 0, 0];
+        caps::call_as(p.id, Syscall::ObjCreate, &region).map_err(failed)?;
+        let mut slot = 5;
+        while caps::call_as(p.id, Syscall::ObjCreate, &[3, 4, slot, 0, 0, 0]).is_ok() {
+            slot += 1;
+        }
+        // An endpoint costs more than a record, so some holes may still fit.
+        let there = || -> Vec<bool> {
+            let page = |i| p.maps(USER_SHARED + i * PAGE_SIZE);
+            (0..PAGES).map(page).collect()
+        };
+        let mut expect = there();
+        let mut refused = false;
+        for hole in (1..PAGES - 1).step_by(2) {
+            let before = left();
+            match p.unmap(USER_SHARED + hole * PAGE_SIZE, 1) {
+                Ok(()) => expect[hole as usize] = false,
+                Err(Error::QuotaExceeded) => {
+                    kprintln!("fzkml-shm: {before} bytes of quota left: no hole at page {hole}");
+                    check(left() == before, "the refusal cost something")?;
+                    refused = true;
+                    break;
+                }
+                Err(_) => return Err("another error"),
+            }
+        }
+        check(refused, "never refused")?;
+        check(there() == expect, "the refusal unmapped something")?;
+        let last = PAGES as usize - 1;
+        p.unmap(USER_SHARED + (PAGES - 1) * PAGE_SIZE, 1)
+            .map_err(|_| "refused from the end")?;
+        expect[last] = false;
+        check(there() == expect, "wrong pages left")?;
+        p.process.kill();
         Ok(())
     });
     clear_test_slots();
