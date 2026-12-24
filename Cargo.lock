@@ -250,6 +250,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "fzkml-graph"
+version = "0.0.0"
+dependencies = [
+ "fzkml-model-format",
+ "fzkml-tensor",
+ "sha2",
+]
+
+[[package]]
 name = "fzkml-init"
 version = "0.0.0"
 dependencies = [
@@ -315,6 +324,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "fzkml-model-format"
+version = "0.0.0"
+dependencies = [
+ "fzkml-tensor",
+ "sha2",
+]
+
+[[package]]
 name = "fzkml-paging"
 version = "0.0.0"
 
@@ -369,6 +386,10 @@ version = "0.0.0"
 dependencies = [
  "fzkml-abi",
 ]
+
+[[package]]
+name = "fzkml-tensor"
+version = "0.0.0"
 
 [[package]]
 name = "fzkml-test-crash"

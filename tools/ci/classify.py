@@ -194,6 +194,9 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("crates/fzkml-boot-info/*", ("fuzz",)),
     ("crates/fzkml-elf/*", ("fuzz",)),
     ("crates/fzkml-cpio/*", ("fuzz",)),
+    ("crates/fzkml-graph/*", ("fuzz",)),
+    ("crates/fzkml-model-format/*", ("fuzz",)),
+    ("crates/fzkml-tensor/*", ("fuzz",)),
     ("crates/fzkml-acpi/*", ("fuzz",)),
     ("crates/fzkml-syscall/*", ("fuzz",)),
     ("crates/fzkml-abi/*", ("fuzz",)),
@@ -209,6 +212,10 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("tools/fixtures/*", ("fixtures",)),
     ("tools/porting/*", ("fixtures",)),
     ("tools/hardware/*", ("test-matrix",)),
+    # The Python reference of the AI crates: os-build.sh checks its vectors.
+    ("tools/ai/*", ("build",)),
+    # Run by hand until upstream's verifier has a pin (KOS-316).
+    ("tools/conformance/*", ()),
     ("tools/README.md", ()),
     # Tests and their stubs boot under QEMU.
     ("tests/*", ("build", "qemu", "kernel")),
