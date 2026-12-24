@@ -1,22 +1,34 @@
 #!/usr/bin/env python3
 """Write the vectors by which the Rust crates are compared with the reference
-(KOS-602), or check that the committed ones are what it gives.
+(KOS-602, KOS-604), or check that the committed ones are what it gives.
 
     tools/ai/make_vectors.py write|check
 
-One case a line, `name|shift or width|inputs|output`, with inputs separated by `;` and
-values by spaces. An output `!` means that a value does not fit.
+Vectors of the operators: one case a line, `name|shift or width|inputs|output`, with
+inputs separated by `;` and values by spaces. An output `!` means that a value does
+not fit. Vectors of a model: `input|output`.
+
+`glyphs-v0.fzmodel` is a stand-in with the shape of ADR 0013's reference model. It is
+NOT that model: it was trained on ten drawings shifted and flipped at random, made in
+tools/ai/train_glyphs.py, because the terms of the real data are not settled. Its
+weights are in glyphs-v0.json. It says nothing about recognising handwriting.
 """
 
+import json
 import pathlib
 import random
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
+import fzmodel
 import reference as ref
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 OPS = ROOT / "crates/fzkml-tensor/tests/vectors/ops.txt"
+MODEL = ROOT / "crates/fzkml-graph/tests/vectors/glyphs-v0.fzmodel"
+CASES = MODEL.with_suffix(".txt")
+SMALL = ROOT / "crates/fzkml-graph/tests/corpus/small.fzmodel"
+WEIGHTS = pathlib.Path(__file__).with_name("glyphs-v0.json")
 EDGES = [0, 1, -1, 2**31 - 1, -(2**31), 2**30, -(2**30)]
 
 
@@ -75,8 +87,57 @@ def operators():
         yield case("matmul", len(x), [x, w, b], lambda x=x, w=w, b=b: ref.matmul(x, w, b))
 
 
+def glyphs():
+    w = json.loads(WEIGHTS.read_text())
+    t = [
+        ref.Tensor((1, 64), 0, allowed=(0, 16)),
+        ref.Tensor((64, 32), 4, w["weights_1"]),
+        ref.Tensor((32,), 4, w["bias_1"]),
+        ref.Tensor((1, 32), 4),
+        ref.Tensor((1, 32), 0),
+        ref.Tensor((1, 32), 0),
+        ref.Tensor((32, 10), 4, w["weights_2"]),
+        ref.Tensor((10,), 4, w["bias_2"]),
+        ref.Tensor((1, 10), 4),
+    ]
+    ops = [
+        ("matmul", (0, 1, 2), 3, 0),
+        ("rescale", (3,), 4, 4),
+        ("relu", (4,), 5, 0),
+        ("matmul", (5, 6, 7), 8, 0),
+    ]
+    return ref.Model(t, ops, 0, 8, working_memory=4096)
+
+
+def model_cases(model):
+    from train_glyphs import drawings
+
+    rng = random.Random(604)
+    given = [[0] * 64, [16] * 64, *([rng.randint(0, 16) for _ in range(64)] for _ in range(20))]
+    given += drawings()
+    for x in given:
+        yield f"{text(x)}|{text(ref.run(model, x))}"
+
+
+def small():
+    """Every kind of tensor and operation in a few bytes, for the fuzzer."""
+    t = [
+        ref.Tensor((2, 2), 4, allowed=(-8, 8)),
+        ref.Tensor((2, 3), 4, [16, -16, 8, 0, 1, -1]),
+        ref.Tensor((3,), 8, [1, 2, 3]),
+        *(ref.Tensor((2, 3), s) for s in (8, 4, 4)),
+        ref.Tensor((2,), 0),
+    ]
+    ops = [("matmul", (0, 1, 2), 3, 0), ("rescale", (3,), 4, 4), ("relu", (4,), 5, 0), ("argmax", (5,), 6, 0)]
+    return ref.Model(t, ops, 0, 6, working_memory=128)
+
+
 def files():
+    model = glyphs()
     yield OPS, ("\n".join(operators()) + "\n").encode()
+    yield MODEL, fzmodel.write(model)
+    yield SMALL, fzmodel.write(small())
+    yield CASES, ("\n".join(model_cases(model)) + "\n").encode()
 
 
 def main():

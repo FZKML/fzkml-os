@@ -24,6 +24,7 @@ cases=(
   "fzkml-acpi tables tests/corpus/*.bin local-APIC-alignment"
   "fzkml-syscall dispatch tests/corpus/*.bin 32-bit-arguments"
   "fzkml-cpio cpio tests/corpus/*.cpio absolute-paths"
+  "fzkml-graph model tests/corpus/*.fzmodel value-range"
 )
 
 nightly="$(cargo run -q -p fzkml-deps-ledger --locked -- tool-version rust-nightly)"
@@ -54,6 +55,9 @@ edits = [
     ("fzkml-cpio/src/lib.rs",
      '!matches!(part, "" | "." | "..")',
      '!matches!(part, "." | "..")'),
+    ("fzkml-graph/src/plan.rs",
+     "Range::new(least, most)",
+     "Some(Range { min: least as i32, max: most as i32 })"),
 ]
 for path, old, new in edits:
     text = open(f"{root}/{path}").read()
