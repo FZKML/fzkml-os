@@ -19,7 +19,11 @@
 # 4. The BootInfo the two paths handed over differs only as ADR 0003 expects
 #    (KOS-110): both dumps and the report go to OUT_DIR/bootinfo.
 # 5. The nested-fault backtraces symbolise (KOS-210), and the measured
-#    timer rate is collected into OUT_DIR/timer-rate.txt (KOS-206).
+#    timer rate is collected into OUT_DIR/timer-rate.txt (KOS-206), and the
+#    threads' progress into OUT_DIR/sched-progress.txt (KOS-209), and the user
+#    programs' fault reports into OUT_DIR/user-faults.txt (KOS-303) and what
+#    their system calls returned into OUT_DIR/syscalls.txt (KOS-304),
+#    and their capability calls into OUT_DIR/capabilities.txt (KOS-305).
 #
 # Evidence records and serial logs go to OUT_DIR. The script fails if any
 # case differs from its expectation or a record fails validation.
@@ -48,6 +52,9 @@ MIRIFLAGS="-Zmiri-disable-isolation" cargo "+$nightly" miri test --locked \
 # natively in step 1.
 cargo "+$nightly" miri test --locked -p fzkml-memory --test examples
 cargo "+$nightly" miri test --locked -p fzkml-allocator --test heap -- --skip random_operations
+cargo "+$nightly" miri test --locked -p fzkml-sched --test policy -- --skip random_operations
+cargo "+$nightly" miri test --locked -p fzkml-syscall --test dispatch -- --skip fuzz_corpus
+cargo "+$nightly" miri test --locked -p fzkml-cap --test model -- --skip exhaustively
 cargo "+$nightly" miri test --locked -p fzkml-paging --test model -- --skip random_operations
 MIRIFLAGS="-Zmiri-disable-isolation" cargo "+$nightly" miri test --locked -p fzkml-acpi --lib --test tables -- --skip fuzz_target
 
@@ -80,6 +87,9 @@ images=(
   "heap-overrun|fzkml.ktest=heap.overrun-faults"
   "heap-oom|fzkml.ktest=heap.box-out-of-memory-panics"
   "heap-irq|fzkml.ktest=heap.alloc-in-handler-panics"
+  "sched-spawn-irq|fzkml.ktest=sched.spawn-in-handler-panics"
+  "sched-block-irq|fzkml.ktest=sched.block-in-handler-panics"
+  "sched-overflow|fzkml.ktest=sched.thread-stack-overflow"
   "selftest-fail|fzkml.ktest=selftest.fail"
 )
 for i in "${images[@]}"; do
@@ -108,6 +118,9 @@ for fw in ovmf seabios; do
     "$fw-ktest-heap-overrun|pass|fzkml-test: ktest.heap.overrun-faults pass|heap-overrun"
     "$fw-ktest-heap-oom|pass|panicked as expected: memory allocation of|heap-oom"
     "$fw-ktest-heap-irq|pass|panicked as expected: heap allocation in interrupt context (ADR 0006)|heap-irq"
+    "$fw-ktest-sched-spawn-irq|pass|panicked as expected: thread creation in interrupt context (ADR 0006)|sched-spawn-irq"
+    "$fw-ktest-sched-block-irq|pass|panicked as expected: blocking in interrupt context (ADR 0006)|sched-block-irq"
+    "$fw-ktest-sched-overflow|pass|fzkml-test: ktest.sched.thread-stack-overflow pass|sched-overflow"
     "$fw-ktest-selftest-fail|fail|fzkml-test: ktest.selftest.fail fail|selftest-fail"
   )
 done
@@ -208,6 +221,65 @@ for fw in ovmf seabios; do
   grep -E '^(acpi|apic|clock|fzkml-timer): |^ktest: (pit says|[0-9]+ reads)' "$log" | sed "s/^/$fw: /" >> "$rates"
 done
 cat "$rates"
+
+step "per-thread progress (KOS-209)"
+# The evidence for KOS-209: what each thread counted and how often it ran and
+# was preempted, on each boot path. The tests enforce the limits.
+progress="$out/sched-progress.txt"
+: > "$progress"
+for fw in ovmf seabios; do
+  log="$out/$fw-ktest-suite/serial.log"
+  if [[ "$(grep -c '^fzkml-sched: thread ' "$log")" != 4 ]]; then
+    echo "$fw: the suite log lacks the four threads' progress" >&2
+    failed=1
+  fi
+  grep '^fzkml-sched: ' "$log" | sed "s/^/$fw: /" >> "$progress" || true
+done
+cat "$progress"
+
+step "user fault reports (KOS-303)"
+# The evidence for KOS-303: the report each misbehaving user program ended
+# with, on each boot path. The tests compare the words.
+faults="$out/user-faults.txt"
+: > "$faults"
+for fw in ovmf seabios; do
+  log="$out/$fw-ktest-suite/serial.log"
+  if ! grep -q '^fzkml-user: write its own text: ' "$log"; then
+    echo "$fw: the suite log lacks the user fault reports" >&2
+    failed=1
+  fi
+  grep '^fzkml-user: ' "$log" | sed "s/^/$fw: /" >> "$faults" || true
+done
+cat "$faults"
+
+step "system calls (KOS-304)"
+# The evidence for KOS-304: what calls from ring 3 returned, on each boot path.
+calls="$out/syscalls.txt"
+: > "$calls"
+for fw in ovmf seabios; do
+  log="$out/$fw-ktest-suite/serial.log"
+  if ! grep -q '^fzkml-syscall: entropy_get' "$log"; then
+    echo "$fw: the suite log lacks the system call results" >&2
+    failed=1
+  fi
+  grep '^fzkml-syscall: ' "$log" | sed "s/^/$fw: /" >> "$calls" || true
+done
+cat "$calls"
+
+step "capabilities (KOS-305)"
+# The evidence for KOS-305: what a process could do with the slots it holds and
+# those it does not, and when a revoked one stopped working.
+caps="$out/capabilities.txt"
+: > "$caps"
+for fw in ovmf seabios; do
+  log="$out/$fw-ktest-suite/serial.log"
+  if ! grep -q '^fzkml-caps: revoked in ' "$log"; then
+    echo "$fw: the suite log lacks the capability results" >&2
+    failed=1
+  fi
+  grep '^fzkml-caps: ' "$log" | sed "s/^/$fw: /" >> "$caps" || true
+done
+cat "$caps"
 
 {
   echo "## os-kernel"

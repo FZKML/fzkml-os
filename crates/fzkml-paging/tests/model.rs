@@ -428,3 +428,51 @@ fn detaching_undoes_a_map_that_ran_out() {
     let d = space.detach_empty(&mut mem, v);
     assert!(d.tables[0].is_none() && d.tables[1].is_some());
 }
+
+/// Two address spaces share the kernel half; clearing the user half returns
+/// every page and table of it once, and nothing of the kernel's.
+#[test]
+fn user_half_comes_apart_and_the_kernel_half_is_shared() {
+    let mut mem = HostMemory::new();
+    let kernel = AddressSpace::new(&mut mem).unwrap();
+    kernel.ensure_slot(&mut mem, 448).unwrap();
+    let user = AddressSpace::new(&mut mem).unwrap();
+    user.share_kernel_half(&mut mem, &kernel);
+    // Mapped after the sharing, seen in both.
+    let k = slot_base(448) + 0x5000;
+    kernel
+        .map(&mut mem, k, 0x7000, PageSize::Size4K, Flags::READ_WRITE)
+        .unwrap();
+    assert_eq!(user.physical(&mem, k), Some(0x7000));
+    let before = mem.tables.len();
+
+    let u = Flags {
+        user: true,
+        ..Flags::READ_WRITE
+    };
+    let pages = [
+        (0x1_0000, PageSize::Size4K),
+        (0x1_1000, PageSize::Size4K),
+        (0x4000_0000, PageSize::Size2M),
+        (0x80_0000_0000, PageSize::Size1G),
+        (0x7FFF_FFFF_E000, PageSize::Size4K),
+    ];
+    for (n, (v, size)) in pages.into_iter().enumerate() {
+        user.map(&mut mem, v, (n as u64 + 1) << 30, size, u)
+            .unwrap();
+        assert!(kernel.translate(&mem, v).is_none());
+    }
+    let made = mem.tables.len() - before;
+    let (mut leaves, mut tables) = (Vec::new(), Vec::new());
+    user.clear_user_half(&mut mem, &mut |m| leaves.push((m.virt, m.size)), &mut |t| {
+        tables.push(t);
+    });
+    assert_eq!(leaves, pages);
+    assert_eq!(tables.len(), made);
+    for t in tables {
+        let t = mem.tables.remove(&t).expect("a table returned twice");
+        assert!(t.iter().all(|e| *e == 0), "a table still in use");
+    }
+    assert_eq!(mem.tables.len(), before);
+    assert_eq!(user.physical(&mem, k), Some(0x7000));
+}

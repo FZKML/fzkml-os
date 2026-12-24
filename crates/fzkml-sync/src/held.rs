@@ -1,9 +1,10 @@
-//! Debug-build detection of a spinlock held across a context switch.
+//! Counting the spinlocks a CPU holds.
 //!
-//! Every lock guard holds a [`Token`]. In debug builds a token increments
-//! the current CPU's held-lock counter when created and decrements it when
-//! dropped. The scheduler checks the counter is zero before it switches
-//! context. Release builds, and Loom builds, compile the counter out.
+//! Every lock guard holds a [`Token`], which increments the current CPU's
+//! held-lock counter when created and decrements it when dropped. The
+//! scheduler does not preempt a thread while the counter is not zero, in any
+//! build, and checks that it is zero before it switches context. Loom builds
+//! compile the counter out.
 
 use core::fmt;
 use core::marker::PhantomData;
@@ -28,10 +29,10 @@ impl fmt::Display for LocksHeld {
 
 /// Returns an error if the current CPU holds any spinlock guard.
 ///
-/// Debug builds only; in release builds this always returns `Ok(())`.
+/// Loom builds always return `Ok(())`.
 #[inline]
 pub fn check_no_locks_held() -> Result<(), LocksHeld> {
-    #[cfg(all(debug_assertions, not(loom)))]
+    #[cfg(not(loom))]
     {
         let count = counter::get();
         if count != 0 {
@@ -44,8 +45,7 @@ pub fn check_no_locks_held() -> Result<(), LocksHeld> {
 /// Panics if the current CPU holds any spinlock guard.
 ///
 /// The scheduler calls this immediately before every context switch
-/// (lock-ordering rule 3 in the crate docs). Debug builds only; in release
-/// builds it does nothing.
+/// (lock-ordering rule 3 in the crate docs).
 #[inline]
 #[track_caller]
 pub fn assert_no_locks_held() {
@@ -54,8 +54,8 @@ pub fn assert_no_locks_held() {
     }
 }
 
-/// Number of spinlock guards alive on the current CPU (debug builds only).
-#[cfg(debug_assertions)]
+/// Number of spinlock guards alive on the current CPU. While it is not
+/// zero, the kernel does not preempt the running thread.
 #[inline]
 pub fn held_lock_count() -> usize {
     #[cfg(not(loom))]
@@ -77,7 +77,7 @@ pub(crate) struct Token {
 impl Token {
     #[inline]
     pub(crate) fn acquire() -> Self {
-        #[cfg(all(debug_assertions, not(loom)))]
+        #[cfg(not(loom))]
         counter::increment();
         Token {
             _not_send: PhantomData,
@@ -88,7 +88,7 @@ impl Token {
 impl Drop for Token {
     #[inline]
     fn drop(&mut self) {
-        #[cfg(all(debug_assertions, not(loom)))]
+        #[cfg(not(loom))]
         counter::decrement();
     }
 }
@@ -103,7 +103,7 @@ impl fmt::Debug for Token {
 /// per-CPU storage then). Updated with interrupts possibly enabled, so it is
 /// atomic: an interrupt handler's lock/unlock pair nests inside and leaves
 /// the count as it found it.
-#[cfg(all(debug_assertions, not(loom), target_os = "none"))]
+#[cfg(all(not(loom), target_os = "none"))]
 mod counter {
     use core::sync::atomic::{AtomicUsize, Ordering};
 
@@ -124,7 +124,7 @@ mod counter {
 }
 
 /// Host: each thread stands for a CPU.
-#[cfg(all(debug_assertions, not(loom), not(target_os = "none")))]
+#[cfg(all(not(loom), not(target_os = "none")))]
 mod counter {
     use core::cell::Cell;
 

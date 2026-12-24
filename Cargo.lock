@@ -219,6 +219,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "fzkml-cap"
+version = "0.0.0"
+dependencies = [
+ "fzkml-abi",
+]
+
+[[package]]
 name = "fzkml-deps-ledger"
 version = "0.1.0"
 dependencies = [
@@ -234,12 +241,16 @@ version = "0.0.0"
 name = "fzkml-kernel"
 version = "0.0.0"
 dependencies = [
+ "fzkml-abi",
  "fzkml-acpi",
  "fzkml-allocator",
  "fzkml-boot-info",
+ "fzkml-cap",
  "fzkml-memory",
  "fzkml-paging",
+ "fzkml-sched",
  "fzkml-sync",
+ "fzkml-syscall",
 ]
 
 [[package]]
@@ -272,6 +283,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "fzkml-sched"
+version = "0.0.0"
+
+[[package]]
 name = "fzkml-symbolize"
 version = "0.1.0"
 dependencies = [
@@ -284,6 +299,13 @@ version = "0.1.0"
 dependencies = [
  "loom",
  "spin",
+]
+
+[[package]]
+name = "fzkml-syscall"
+version = "0.0.0"
+dependencies = [
+ "fzkml-abi",
 ]
 
 [[package]]
