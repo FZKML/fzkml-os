@@ -18,8 +18,9 @@ public repository after 60 days without activity.
 | BootInfo | `crates/fzkml-boot-info/fuzz`, `validate` | Fuzzed |
 | ELF | `crates/fzkml-elf/fuzz`, `parse` | Fuzzed |
 | ACPI tables | `crates/fzkml-acpi/fuzz`, `tables` | Fuzzed |
-| Initramfs | — | No parser yet (KOS-308) |
-| IPC messages | — | No parser yet (KOS-306) |
+| System calls: the registers | `crates/fzkml-syscall/fuzz`, `dispatch` | Fuzzed |
+| Initramfs | `crates/fzkml-cpio/fuzz`, `cpio` | Fuzzed |
+| IPC messages | — | Not fuzzed: fields at fixed places, and two counts the kernel holds to their limits (KOS-306) |
 | Network framing | — | No parser yet (KOS-504, KOS-505) |
 | Model format | — | No parser yet (KOS-603) |
 | Package format | — | No parser yet (KOS-708) |

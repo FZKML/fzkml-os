@@ -12,14 +12,31 @@ description = "FZKML OS microkernel (KOS-103 skeleton)"
 # QEMU harness conventions (ADR 0005): exit through isa-debug-exit and run
 # the test selected by the command line. Never in a release image.
 qemu-test = []
+# `entropy_get` gives the same numbers on every boot, and the banner says so
+# (KOS-311). Never in a release image.
+deterministic-entropy = ["qemu-test"]
 
 [dependencies]
+fzkml-abi = { path = "../crates/fzkml-abi" }
 fzkml-acpi = { path = "../crates/fzkml-acpi" }
 fzkml-allocator = { path = "../crates/fzkml-allocator" }
 fzkml-boot-info = { path = "../crates/fzkml-boot-info" }
+fzkml-cap = { path = "../crates/fzkml-cap" }
+fzkml-cpio = { path = "../crates/fzkml-cpio" }
+fzkml-elf = { path = "../crates/fzkml-elf" }
+fzkml-entropy = { path = "../crates/fzkml-entropy" }
+fzkml-klog = { path = "../crates/fzkml-klog" }
+fzkml-ipc = { path = "../crates/fzkml-ipc" }
+fzkml-maps = { path = "../crates/fzkml-maps" }
 fzkml-memory = { path = "../crates/fzkml-memory" }
 fzkml-paging = { path = "../crates/fzkml-paging" }
+fzkml-sched = { path = "../crates/fzkml-sched" }
 fzkml-sync = { path = "../crates/fzkml-sync" }
+fzkml-syscall = { path = "../crates/fzkml-syscall" }
+# `force-soft`: the kernel is soft-float, and LLVM cannot lower sha2's SIMD
+# backends for it.
+sha2 = { version = "=0.10.9", default-features = false, features = ["force-soft"] }
+zerocopy = { version = "=0.8.66", default-features = false }
 
 [[bin]]
 name = "fzkml-kernel"

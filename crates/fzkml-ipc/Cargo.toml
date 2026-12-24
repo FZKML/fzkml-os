@@ -1,0 +1,20 @@
+[package]
+name = "fzkml-ipc"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Endpoints, notifications and reports between threads for the FZKML kernel (KOS-306)"
+
+[lib]
+bench = false
+doctest = false
+
+[dependencies]
+fzkml-abi = { path = "../fzkml-abi" }
+fzkml-cap = { path = "../fzkml-cap" }
+
+[lints]
+workspace = true

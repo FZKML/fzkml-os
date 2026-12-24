@@ -16,8 +16,7 @@
 //! The reference used for calibration is the HPET when there is one, else
 //! PIT channel 2 in one-shot mode, gated through port 0x61.
 
-// Until the scheduler (KOS-209) uses the timer and interrupts, only the
-// in-kernel tests do.
+// Parts of this are for the in-kernel tests and for drivers to come.
 #![cfg_attr(not(feature = "qemu-test"), allow(dead_code))]
 
 use core::arch::x86_64::{__cpuid, _rdtsc};
@@ -64,7 +63,7 @@ fn hpet_write(reg: u64, value: u64) {
 }
 
 #[allow(unsafe_code)]
-fn rdtsc() -> u64 {
+pub(crate) fn rdtsc() -> u64 {
     // SAFETY: every x86-64 CPU has RDTSC, and CR4.TSD is clear, so it does
     // not fault in ring 0.
     unsafe { _rdtsc() }
@@ -236,6 +235,13 @@ pub(crate) fn now_ns() -> u64 {
     let ns = source_ns();
     let last = LAST.fetch_max(ns, Relaxed);
     ns.max(last)
+}
+
+/// The time stamp counter's calibrated rate, in Hz; 0 if it was not
+/// calibrated.
+#[cfg(feature = "qemu-test")]
+pub(crate) fn tsc_hz() -> u64 {
+    TSC_HZ.load(Relaxed)
 }
 
 /// The local APIC timer's calibrated rate at divide-by-16, in Hz; 0 if it

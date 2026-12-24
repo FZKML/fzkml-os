@@ -207,7 +207,10 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     # Parsers of untrusted input get their corpora and a short fuzz run.
     ("crates/fzkml-boot-info/*", ("fuzz",)),
     ("crates/fzkml-elf/*", ("fuzz",)),
+    ("crates/fzkml-cpio/*", ("fuzz",)),
     ("crates/fzkml-acpi/*", ("fuzz",)),
+    ("crates/fzkml-syscall/*", ("fuzz",)),
+    ("crates/fzkml-abi/*", ("fuzz",)),
     ("crates/*/fuzz/*", ("fuzz",)),
     # Host tools.
     ("tools/qemu/*", ("build", "qemu", "image", "kernel")),

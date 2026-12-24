@@ -53,6 +53,9 @@ works.
   took, each with its path, format, SHA-256 and the serial line after which
   it was taken (`fzkml-qemu run --display std-vga --screenshot-on LINE`). A
   run asked for a screenshot that ends without one is recorded as `error`.
+- **Entropy** (schema 1.2.0, optional): the state of the kernel's entropy and
+  its sources, from the kernel's last `fzkml-entropy:` line. In the test
+  configuration of KOS-311 the state is `TestDeterministic`.
 - **Outcomes:** the outcome and the expected outcome, each one of `pass`,
   `fail`, `timeout` or `error`.
 
@@ -111,3 +114,5 @@ changed. Evidence for a gate is never produced on an unpinned emulator.
 - **Amendment (KOS-108):** schema 1.1.0 adds the optional `screenshots`
   array and nothing else. The harness writes 1.1.0; 1.0.0 records stay
   valid, because they have no `screenshots`.
+- **Amendment (KOS-311):** schema 1.2.0 adds the optional `entropy` object
+  and nothing else. The harness writes 1.2.0; older records stay valid.

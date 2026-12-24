@@ -18,11 +18,16 @@
 //! them. They live in the kernel image and are never freed.
 
 use core::arch::asm;
-use core::arch::x86_64::__cpuid_count;
+use core::arch::x86_64::{__cpuid, __cpuid_count};
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
+
+use fzkml_entropy::Instruction;
 
 pub(crate) const KERNEL_CS: u16 = 0x08;
 pub(crate) const KERNEL_DS: u16 = 0x10;
+/// User selectors, with RPL 3.
+pub(crate) const USER_DS: u16 = 0x1B;
+pub(crate) const USER_CS: u16 = 0x23;
 const TSS_SELECTOR: u16 = 0x28;
 
 /// IST indexes (1-based, as the IDT gate holds them).
@@ -215,8 +220,8 @@ fn load_idt() {
         base: &raw const IDT as u64,
     };
     // SAFETY: IDT is a static holding gates to the exception stubs, which
-    // follow the interrupt-frame convention `exceptions.rs` documents;
-    // vectors 32-255 are not present, and interrupts stay masked.
+    // follow the interrupt-frame convention `exceptions.rs` documents.
+    // Every vector has one, and interrupts are still masked.
     unsafe {
         asm!("lidt [{0}]", in(reg) &raw const idtr, options(readonly, nostack, preserves_flags));
     }
@@ -261,13 +266,148 @@ fn read_efer() -> u64 {
 
 #[allow(unsafe_code)]
 fn write_cr4(v: u64) {
-    // SAFETY: the callers only set SMEP and SMAP, and only when CPUID
-    // reports them. The kernel has no user mappings yet, so neither can
-    // fault kernel code; KOS-303 adds STAC/CLAC around user accesses.
+    // SAFETY: the callers set only SMEP and SMAP, and only when CPUID
+    // reports them, and clear only features the kernel does not use. No
+    // user page is mapped yet, and later only `usercopy` touches them.
     unsafe { asm!("mov cr4, {}", in(reg) v, options(nostack, preserves_flags)) };
 }
 
+/// The stack the CPU switches to when an interrupt or exception arrives in
+/// ring 3 (`TSS.RSP0`): the top of the running thread's kernel stack.
+pub(crate) fn set_kernel_stack(top: u64) {
+    tss_set_u64(4, top);
+    crate::syscall::set_kernel_stack(top);
+}
+
+/// Close user memory to the kernel again. An interrupt or exception does not
+/// clear `RFLAGS.AC`, which ring 3 can set, so every entry does.
+#[allow(unsafe_code)]
+pub(crate) fn close_user_access() {
+    if SMAP.load(Relaxed) {
+        // SAFETY: `clac` exists on a CPU with SMAP, and only clears AC.
+        unsafe { asm!("clac", options(nomem, nostack)) };
+    }
+}
+
+/// Whether the kernel could touch user memory now, on a CPU with SMAP.
+#[allow(unsafe_code)]
+pub(crate) fn user_access_open() -> bool {
+    const RFLAGS_AC: u64 = 1 << 18;
+    let flags: u64;
+    // SAFETY: pushes and pops one word; no other effect.
+    unsafe { asm!("pushfq", "pop {}", out(reg) flags, options(preserves_flags)) };
+    SMAP.load(Relaxed) && flags & RFLAGS_AC != 0
+}
+
+/// Null data segment selectors, so that a process does not see what another
+/// left in them. They mean nothing in 64-bit mode.
+#[allow(unsafe_code)]
+pub(crate) fn clear_segments() {
+    // SAFETY: the null selector is always loadable into these, and neither
+    // the kernel nor the ABI uses them or the FS and GS bases (ADR 0008, A11).
+    unsafe {
+        asm!("mov ds, {0:x}", "mov es, {0:x}", "mov fs, {0:x}", "mov gs, {0:x}",
+             in(reg) 0u64, options(nostack, preserves_flags));
+    }
+}
+
+/// Start running user code (ADR 0008, "Machine state at user entry"). The
+/// kernel stack is not used again until the next interrupt, which starts at
+/// its top.
+///
+/// # Safety
+///
+/// Interrupts are masked. The address space in use and `TSS.RSP0` are the
+/// thread's. `rip` and `rsp` are user addresses, so that `iretq` cannot fault
+/// in ring 0.
+#[allow(unsafe_code)]
+#[unsafe(naked)]
+pub(crate) unsafe extern "sysv64" fn enter_user(rip: u64, rsp: u64, rdi: u64) -> ! {
+    core::arch::naked_asm!(
+        "push {ss}",
+        "push rsi",
+        "push {rflags}",
+        "push {cs}",
+        "push rdi",
+        "mov rdi, rdx",
+        "xor eax, eax",
+        "xor ebx, ebx",
+        "xor ecx, ecx",
+        "xor edx, edx",
+        "xor esi, esi",
+        "xor ebp, ebp",
+        "xor r8d, r8d",
+        "xor r9d, r9d",
+        "xor r10d, r10d",
+        "xor r11d, r11d",
+        "xor r12d, r12d",
+        "xor r13d, r13d",
+        "xor r14d, r14d",
+        "xor r15d, r15d",
+        "iretq",
+        ss = const USER_DS,
+        rflags = const 0x202, // IF, and bit 1, which is always set
+        cs = const USER_CS,
+    )
+}
+
+/// Turn off x87, MMX, SSE and AVX. The kernel does not use them and does not
+/// save their registers, so a process that could would read another's values
+/// out of them. Until ADR 0008's question A1 is decided they fault.
+#[allow(unsafe_code)]
+fn disable_vector_state() {
+    const CR0_MP: u64 = 1 << 1;
+    const CR0_EM: u64 = 1 << 2;
+    const CR0_TS: u64 = 1 << 3;
+    const CR4_OSFXSR: u64 = 1 << 9;
+    const CR4_OSXMMEXCPT: u64 = 1 << 10;
+    const CR4_FSGSBASE: u64 = 1 << 16;
+    const CR4_OSXSAVE: u64 = 1 << 18;
+    let cr0 = (read_cr0() & !CR0_MP) | CR0_EM | CR0_TS;
+    // SAFETY: only makes vector and x87 instructions fault, and the kernel,
+    // built for a soft-float target, has none.
+    unsafe { asm!("mov cr0, {}", in(reg) cr0, options(nostack, preserves_flags)) };
+    // FSGSBASE too: the FS and GS bases are not saved either (A11).
+    write_cr4(read_cr4() & !(CR4_OSFXSR | CR4_OSXMMEXCPT | CR4_FSGSBASE | CR4_OSXSAVE));
+}
+
+/// Whether the CPU reports `RDSEED`, and `RDRAND`.
+pub(crate) fn random_instructions() -> (bool, bool) {
+    let max = __cpuid(0).eax;
+    let rdseed = max >= 7 && __cpuid_count(7, 0).ebx & (1 << 18) != 0;
+    let rdrand = max >= 1 && __cpuid(1).ecx & (1 << 30) != 0;
+    (rdseed, rdrand)
+}
+
+/// A random word, or `None` if the CPU has none for some time.
+#[allow(unsafe_code)]
+pub(crate) fn random_word(instruction: Instruction) -> Option<u64> {
+    // Both may run dry while others use them. Intel's advice is 10 tries for
+    // `RDRAND`, which then is broken, and to pause between those of `RDSEED`.
+    for _ in 0..100 {
+        let word: u64;
+        let ok: u8;
+        match instruction {
+            // SAFETY: the CPU has it, or `Entropy` would not ask for it. It
+            // only writes the register and the flags.
+            Instruction::Seed => unsafe {
+                asm!("rdseed {}", "setc {}", out(reg) word, out(reg_byte) ok, options(nomem, nostack));
+            },
+            // SAFETY: as above.
+            Instruction::Rand => unsafe {
+                asm!("rdrand {}", "setc {}", out(reg) word, out(reg_byte) ok, options(nomem, nostack));
+            },
+        }
+        if ok != 0 {
+            return Some(word);
+        }
+        core::hint::spin_loop();
+    }
+    None
+}
+
 fn setup_protection() {
+    disable_vector_state();
     const CR0_WP: u64 = 1 << 16;
     const EFER_NXE: u64 = 1 << 11;
     const CR4_SMEP: u64 = 1 << 20;

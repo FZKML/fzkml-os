@@ -59,12 +59,25 @@ fzkml-kernel	kernel/src/arch.rs	outb	unsafe-block	7ef258a9f4e0
 fzkml-kernel	kernel/src/clock.rs	hpet_read	unsafe-block	cdfd790757b2
 fzkml-kernel	kernel/src/clock.rs	hpet_write	unsafe-block	d70693fbbd35
 fzkml-kernel	kernel/src/clock.rs	rdtsc	unsafe-block	65491f6ebd5c
+fzkml-kernel	kernel/src/cpu.rs	clear_segments	asm	467ed3143b58
+fzkml-kernel	kernel/src/cpu.rs	clear_segments	unsafe-block	8e691fd7ad51
+fzkml-kernel	kernel/src/cpu.rs	close_user_access	asm	e5be88e577cc
+fzkml-kernel	kernel/src/cpu.rs	close_user_access	unsafe-block	20eea7d55056
+fzkml-kernel	kernel/src/cpu.rs	disable_vector_state	asm	3a3dd10206c7
+fzkml-kernel	kernel/src/cpu.rs	disable_vector_state	unsafe-block	c66043200a95
+fzkml-kernel	kernel/src/cpu.rs	enter_user	naked_asm	1ce0f1cff41c
+fzkml-kernel	kernel/src/cpu.rs	enter_user	unsafe-attr:naked	0c3acc18f163
+fzkml-kernel	kernel/src/cpu.rs	enter_user	unsafe-fn	5c1e26e25ff2
 fzkml-kernel	kernel/src/cpu.rs	load_gdt	asm	86ee99fe4173
 fzkml-kernel	kernel/src/cpu.rs	load_gdt	asm	ce5b999dc240
 fzkml-kernel	kernel/src/cpu.rs	load_gdt	unsafe-block	06db4333bbee
 fzkml-kernel	kernel/src/cpu.rs	load_gdt	unsafe-block	14e1f9e6509d
 fzkml-kernel	kernel/src/cpu.rs	load_idt	asm	8dee5d874844
 fzkml-kernel	kernel/src/cpu.rs	load_idt	unsafe-block	dc444db420fb
+fzkml-kernel	kernel/src/cpu.rs	random_word	asm	2cf36cd303d2
+fzkml-kernel	kernel/src/cpu.rs	random_word	asm	c40d903e1ee6
+fzkml-kernel	kernel/src/cpu.rs	random_word	unsafe-block	138471c8af02
+fzkml-kernel	kernel/src/cpu.rs	random_word	unsafe-block	a8b3f4f1e46c
 fzkml-kernel	kernel/src/cpu.rs	read_cr0	asm	3c30c3285dd8
 fzkml-kernel	kernel/src/cpu.rs	read_cr0	unsafe-block	fc6440a907c3
 fzkml-kernel	kernel/src/cpu.rs	read_cr2	asm	062fdda98426
@@ -73,6 +86,8 @@ fzkml-kernel	kernel/src/cpu.rs	read_cr4	asm	b6775330613e
 fzkml-kernel	kernel/src/cpu.rs	read_cr4	unsafe-block	8453afcee004
 fzkml-kernel	kernel/src/cpu.rs	read_efer	asm	6c9372ab2695
 fzkml-kernel	kernel/src/cpu.rs	read_efer	unsafe-block	b3f628ef52fd
+fzkml-kernel	kernel/src/cpu.rs	user_access_open	asm	db0abae61a45
+fzkml-kernel	kernel/src/cpu.rs	user_access_open	unsafe-block	1d12f7fc8c41
 fzkml-kernel	kernel/src/cpu.rs	write_cr4	asm	204e52828f53
 fzkml-kernel	kernel/src/cpu.rs	write_cr4	unsafe-block	772a24f85fe3
 fzkml-kernel	kernel/src/devmap.rs	init	unsafe-block	096d0037e2bc
@@ -89,8 +104,19 @@ fzkml-kernel	kernel/src/fb.rs	TABLES	static-mut	abb9c954dbed
 fzkml-kernel	kernel/src/fb.rs	fill	unsafe-block	fa876e86a0d2
 fzkml-kernel	kernel/src/fb.rs	map_window	unsafe-block	163438ec4a29
 fzkml-kernel	kernel/src/fb.rs	map_window	unsafe-block	5619e135683a
-fzkml-kernel	kernel/src/frames.rs	alloc_zeroed	unsafe-block	102a7f429415
+fzkml-kernel	kernel/src/frames.rs	<impl SharedPage>::new	unsafe-fn	97ab966f4f0c
+fzkml-kernel	kernel/src/frames.rs	<impl SharedPage>::read	unsafe-block	efb39577f755
+fzkml-kernel	kernel/src/frames.rs	<impl SharedPage>::write	unsafe-block	531c2f97f266
+fzkml-kernel	kernel/src/frames.rs	alloc_block_zeroed	unsafe-block	3da861d14569
+fzkml-kernel	kernel/src/frames.rs	fill	unsafe-block	94032d9a9f7c
+fzkml-kernel	kernel/src/frames.rs	fill	unsafe-fn	1600fb896f84
+fzkml-kernel	kernel/src/frames.rs	free_block_erased	unsafe-block	3da861d14569
+fzkml-kernel	kernel/src/frames.rs	free_block_erased	unsafe-fn	57f470bfc323
+fzkml-kernel	kernel/src/frames.rs	free_erased	unsafe-block	692e1277a653
+fzkml-kernel	kernel/src/frames.rs	free_erased	unsafe-fn	16063b4e7067
 fzkml-kernel	kernel/src/frames.rs	physmap_words	unsafe-block	a140028de1f4
+fzkml-kernel	kernel/src/frames.rs	zero	unsafe-block	102a7f429415
+fzkml-kernel	kernel/src/frames.rs	zero	unsafe-fn	6df5608693f2
 fzkml-kernel	kernel/src/heap.rs	<impl Backing for KernelPages>::read	unsafe-block	d1a5c0893ad7
 fzkml-kernel	kernel/src/heap.rs	<impl Backing for KernelPages>::write	unsafe-block	9aeeaf8f9e15
 fzkml-kernel	kernel/src/heap.rs	<impl GlobalAlloc for Global>	unsafe-impl	80d6c8d9fd92
@@ -99,22 +125,39 @@ fzkml-kernel	kernel/src/heap.rs	<impl GlobalAlloc for Global>::dealloc	unsafe-bl
 fzkml-kernel	kernel/src/heap.rs	<impl GlobalAlloc for Global>::dealloc	unsafe-fn	63bfb72de38e
 fzkml-kernel	kernel/src/heap.rs	free	unsafe-fn	f1ba2e6c0cbe
 fzkml-kernel	kernel/src/heap.rs	map_books	unsafe-block	7a030956b1c6
-fzkml-kernel	kernel/src/irq.rs	disable	asm	735b0978f5d0
-fzkml-kernel	kernel/src/irq.rs	disable	unsafe-block	6a86f6750a2d
-fzkml-kernel	kernel/src/irq.rs	enable	asm	ae20fd48725f
-fzkml-kernel	kernel/src/irq.rs	enable	unsafe-block	7f8cd9855366
-fzkml-kernel	kernel/src/irq.rs	wait	asm	108506005a9c
-fzkml-kernel	kernel/src/irq.rs	wait	unsafe-block	ff496c0a0e7e
+fzkml-kernel	kernel/src/init.rs	initramfs	unsafe-block	342b167b944c
+fzkml-kernel	kernel/src/init.rs	initramfs	unsafe-block	3daa74a6dc1e
+fzkml-kernel	kernel/src/init.rs	start	unsafe-block	27b70fe57399
+fzkml-kernel	kernel/src/irq.rs	disable	asm	0ca48a18c62c
+fzkml-kernel	kernel/src/irq.rs	disable	unsafe-block	8ee54ffbfc8f
+fzkml-kernel	kernel/src/irq.rs	enable	asm	9cff192cfb30
+fzkml-kernel	kernel/src/irq.rs	enable	unsafe-block	19a4e8d32b9d
+fzkml-kernel	kernel/src/irq.rs	wait	asm	cbf3c2fefd6b
+fzkml-kernel	kernel/src/irq.rs	wait	unsafe-block	0d3d69cfb1c9
+fzkml-kernel	kernel/src/ktest.rs	<extern>	extern-block	af04fa116617
 fzkml-kernel	kernel/src/ktest.rs	breakpoint_returns	asm	6ecfff9a5576
 fzkml-kernel	kernel/src/ktest.rs	breakpoint_returns	unsafe-block	8d2741128cfc
+fzkml-kernel	kernel/src/ktest.rs	check_registers	asm	9e7c9eb254d5
+fzkml-kernel	kernel/src/ktest.rs	check_registers	unsafe-block	11aaecfd4031
 fzkml-kernel	kernel/src/ktest.rs	diag_inner	unsafe-block	c6b2bab3d930
 fzkml-kernel	kernel/src/ktest.rs	free_block	unsafe-block	8bd1d3caccba
 fzkml-kernel	kernel/src/ktest.rs	free_block	unsafe-block	c6c3e72fe8da
-fzkml-kernel	kernel/src/ktest.rs	heap_alloc_in_handler	asm	4f26fa0dd311
-fzkml-kernel	kernel/src/ktest.rs	heap_alloc_in_handler	unsafe-block	266deca7dea5
 fzkml-kernel	kernel/src/ktest.rs	heap_overrun_faults	unsafe-block	fba8f263f43a
+fzkml-kernel	kernel/src/ktest.rs	ipc_buffer	unsafe-block	fc01596231a3
+fzkml-kernel	kernel/src/ktest.rs	overwrite_and_switch_back	naked_asm	6806a3b191e3
+fzkml-kernel	kernel/src/ktest.rs	overwrite_and_switch_back	unsafe-attr:naked	bba2ddf2928d
+fzkml-kernel	kernel/src/ktest.rs	raise_handler	asm	4f26fa0dd311
+fzkml-kernel	kernel/src/ktest.rs	raise_handler	unsafe-block	266deca7dea5
+fzkml-kernel	kernel/src/ktest.rs	read_frame	unsafe-block	d11caf473072
+fzkml-kernel	kernel/src/ktest.rs	reader_flag	unsafe-block	dcca80b35e13
+fzkml-kernel	kernel/src/ktest.rs	sched_switch_keeps_registers	asm	2fa05948569d
+fzkml-kernel	kernel/src/ktest.rs	sched_switch_keeps_registers	unsafe-block	cdbe6a28fad6
 fzkml-kernel	kernel/src/ktest.rs	shadow_bitmap	unsafe-block	c48df32291b5
+fzkml-kernel	kernel/src/ktest.rs	shm_memory_comes_back	unsafe-block	13277ec81240
+fzkml-kernel	kernel/src/ktest.rs	shm_memory_comes_back	unsafe-block	136ce2e3c4fb
 fzkml-kernel	kernel/src/ktest.rs	stamp_block	unsafe-block	8615ede85b2c
+fzkml-kernel	kernel/src/ktest.rs	user_code	unsafe-block	364896eb65df
+fzkml-kernel	kernel/src/ktest.rs	user_programs	global_asm	a83ccc0dea26
 fzkml-kernel	kernel/src/ktest.rs	vm_exec_data_faults	unsafe-block	3f4ee0b6692a
 fzkml-kernel	kernel/src/ktest.rs	vm_guard_page_faults	unsafe-block	131572c2106d
 fzkml-kernel	kernel/src/ktest.rs	vm_map_unmap_round_trip	unsafe-block	e774bae3880a
@@ -124,13 +167,46 @@ fzkml-kernel	kernel/src/ktest.rs	write_read_only_faults	unsafe-block	131572c2106
 fzkml-kernel	kernel/src/main.rs	_start	unsafe-attr:no_mangle	54425dc6ad4e
 fzkml-kernel	kernel/src/main.rs	boot_info_bytes	unsafe-block	7cfe4a60d892
 fzkml-kernel	kernel/src/main.rs	boot_info_bytes	unsafe-block	f55f9e7b3521
+fzkml-kernel	kernel/src/main.rs	erase_entropy_seed	unsafe-block	44358e34da23
 fzkml-kernel	kernel/src/platform.rs	<impl PhysMemory for Firmware<'_>>::read	unsafe-block	0a359fd3bb01
-fzkml-kernel	kernel/src/serial.rs	kprintln!	macro-def	fa839d63b892
+fzkml-kernel	kernel/src/process.rs	before_user	unsafe-block	e011f7b962b2
+fzkml-kernel	kernel/src/region.rs	<impl Drop for Region>::drop	unsafe-block	69cc43a64622
+fzkml-kernel	kernel/src/region.rs	<impl Region>::fixed	unsafe-fn	562f0d5b9204
+fzkml-kernel	kernel/src/region.rs	<impl Region>::with_contents	unsafe-block	456da7275614
+fzkml-kernel	kernel/src/sched.rs	entry_from	unsafe-block	42a7ae1512c2
+fzkml-kernel	kernel/src/sched.rs	prepare	unsafe-block	b7406dbf0e62
+fzkml-kernel	kernel/src/sched.rs	switch	unsafe-block	4724c5e6efc3
+fzkml-kernel	kernel/src/sched.rs	switch	unsafe-block	e73668779396
+fzkml-kernel	kernel/src/sched.rs	switch_stacks	naked_asm	3eab951959bf
+fzkml-kernel	kernel/src/sched.rs	switch_stacks	unsafe-attr:naked	60049aab7648
+fzkml-kernel	kernel/src/sched.rs	switch_stacks	unsafe-fn	68f514807892
+fzkml-kernel	kernel/src/serial.rs	kprintln!	macro-def	7abf9888c0d0
+fzkml-kernel	kernel/src/stack.rs	release	unsafe-block	4e34ab736dba
 fzkml-kernel	kernel/src/stack.rs	run_on	asm	c0e38c88b42b
 fzkml-kernel	kernel/src/stack.rs	run_on	unsafe-block	2dd2ea60227c
+fzkml-kernel	kernel/src/syscall.rs	entry	naked_asm	0d7be90eb996
+fzkml-kernel	kernel/src/syscall.rs	entry	unsafe-attr:naked	f66c6be72ab9
+fzkml-kernel	kernel/src/syscall.rs	entry	unsafe-fn	424670ee4ba2
+fzkml-kernel	kernel/src/usercopy.rs	<extern>	extern-block	c32254db6055
+fzkml-kernel	kernel/src/usercopy.rs	checked	unsafe-block	98c368fe9034
+fzkml-kernel	kernel/src/usercopy.rs	copy	naked_asm	bd931d1c930a
+fzkml-kernel	kernel/src/usercopy.rs	copy	unsafe-attr:naked	8801f1fa7d9a
+fzkml-kernel	kernel/src/usercopy.rs	copy	unsafe-fn	da4e0d091158
 fzkml-kernel	kernel/src/vm.rs	<extern>	extern-block	ab4526650ced
+fzkml-kernel	kernel/src/vm.rs	<impl Drop for UserSpace>::drop	unsafe-block	1e078a287725
+fzkml-kernel	kernel/src/vm.rs	<impl Drop for UserSpace>::drop	unsafe-block	85aa9e22e5cf
+fzkml-kernel	kernel/src/vm.rs	<impl Drop for UserSpace>::drop	unsafe-block	a5bf42ff67cb
 fzkml-kernel	kernel/src/vm.rs	<impl TableMemory for KernelTables>::read	unsafe-block	ba3ea051bf3a
 fzkml-kernel	kernel/src/vm.rs	<impl TableMemory for KernelTables>::write	unsafe-block	b40c6799210d
+fzkml-kernel	kernel/src/vm.rs	<impl UserSpace>::map	unsafe-block	4e34ab736dba
+fzkml-kernel	kernel/src/vm.rs	<impl UserSpace>::map	unsafe-block	9f18366dc034
+fzkml-kernel	kernel/src/vm.rs	<impl UserSpace>::shared_page	unsafe-block	995c124c8d6c
+fzkml-kernel	kernel/src/vm.rs	<impl UserSpace>::unmap	unsafe-block	1e078a287725
+fzkml-kernel	kernel/src/vm.rs	activate	asm	e7c1d62afbf3
+fzkml-kernel	kernel/src/vm.rs	activate	unsafe-block	36b31e6b8403
+fzkml-kernel	kernel/src/vm.rs	activate	unsafe-fn	ca9fae310058
+fzkml-kernel	kernel/src/vm.rs	current_root	asm	a9ca16980c44
+fzkml-kernel	kernel/src/vm.rs	current_root	unsafe-block	b74f82ff1a2f
 fzkml-kernel	kernel/src/vm.rs	invlpg	asm	7e552a37d263
 fzkml-kernel	kernel/src/vm.rs	invlpg	unsafe-block	fc22bc7b9306
 fzkml-kernel	kernel/src/vm.rs	set_pat_and_load	asm	c44213328407
@@ -186,3 +262,15 @@ fzkml-test-stub-efi	tests/stubs/efi/src/main.rs	inb	asm	4ac62a5eeff2
 fzkml-test-stub-efi	tests/stubs/efi/src/main.rs	inb	unsafe-block	39ab1419bc3b
 fzkml-test-stub-efi	tests/stubs/efi/src/main.rs	outb	asm	ae7db18db4e1
 fzkml-test-stub-efi	tests/stubs/efi/src/main.rs	outb	unsafe-block	7ef258a9f4e0
+fzkml-test-stub-init	tests/stubs/init/build.rs	(build-script)	build-script	36b93337cbc8
+fzkml-test-stub-init	tests/stubs/init/src/main.rs	_start	naked_asm	5f98e4ade277
+fzkml-test-stub-init	tests/stubs/init/src/main.rs	_start	unsafe-attr:naked	70ab6107fea2
+fzkml-test-stub-init	tests/stubs/init/src/main.rs	_start	unsafe-attr:no_mangle	b0b506d41d30
+fzkml-test-stub-init	tests/stubs/init/src/main.rs	call	asm	2517b7926d8c
+fzkml-test-stub-init	tests/stubs/init/src/main.rs	call	unsafe-block	37de799dae62
+fzkml-test-stub-init	tests/stubs/init/src/main.rs	main	unsafe-block	3115d964e8db
+fzkml-test-stub-init	tests/stubs/init/src/main.rs	main	unsafe-block	59d356d652f4
+fzkml-test-stub-init	tests/stubs/init/src/main.rs	main	unsafe-block	7ea24dc9df19
+fzkml-test-stub-init	tests/stubs/init/src/main.rs	main	unsafe-block	b248645bced4
+fzkml-test-stub-init	tests/stubs/init/src/main.rs	overwrite	unsafe-block	dca30d3cdb83
+fzkml-test-stub-init	tests/stubs/init/src/main.rs	word	unsafe-block	240818ac5ffb
