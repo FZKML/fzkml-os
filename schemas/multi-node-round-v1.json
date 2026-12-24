@@ -1,0 +1,337 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/FZKML/fzkml-os/schemas/multi-node-round-v1.json",
+  "title": "FZKML OS multi-node round record, version 1",
+  "description": "One round over several independently booted nodes, repeated under every fault scenario (KOS-511, docs/multi-node.md). Written by a person, checked by tools/multinode/rounds.py against the files beside it. Holds the names of private keys and inputs, never their values.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "record",
+    "version",
+    "source_revision",
+    "operator",
+    "statement",
+    "deviations",
+    "nodes",
+    "roles",
+    "baseline",
+    "scenarios",
+    "receipt_check",
+    "measurements"
+  ],
+  "properties": {
+    "record": {
+      "const": "multi-node-round"
+    },
+    "version": {
+      "const": 1
+    },
+    "source_revision": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "operator": {
+      "type": "string",
+      "minLength": 1
+    },
+    "statement": {
+      "type": "string",
+      "minLength": 1
+    },
+    "deviations": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "nodes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "kind",
+          "host",
+          "node_key",
+          "image_sha256",
+          "roles",
+          "private_keys",
+          "inputs"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[a-z][a-z0-9-]{0,30}$"
+          },
+          "kind": {
+            "enum": [
+              "qemu",
+              "physical"
+            ]
+          },
+          "host": {
+            "description": "The computer it ran on: a name for a QEMU host, the machine ID for a board.",
+            "type": "string",
+            "minLength": 1
+          },
+          "node_key": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "The node's public key, as every node's log gives it."
+          },
+          "image_sha256": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9-]{0,30}$"
+            }
+          },
+          "private_keys": {
+            "type": "array",
+            "items": {
+              "description": "A label. Never the key.",
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "inputs": {
+            "type": "array",
+            "items": {
+              "description": "A label. Never the input.",
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      },
+      "minItems": 3
+    },
+    "roles": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "^[a-z][a-z0-9-]{0,30}$"
+      },
+      "minItems": 1,
+      "description": "Every role of the baseline round (KOS-510)."
+    },
+    "baseline": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "run",
+        "outcome",
+        "rejections"
+      ],
+      "properties": {
+        "run": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^https://github\\.com/FZKML/fzkml-os/actions/runs/[0-9]+$"
+        },
+        "outcome": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "rejections": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "mutation",
+              "code"
+            ],
+            "properties": {
+              "mutation": {
+                "type": "string",
+                "minLength": 1
+              },
+              "code": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "minItems": 1
+        }
+      }
+    },
+    "scenarios": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scenario",
+          "files",
+          "receipt"
+        ],
+        "properties": {
+          "scenario": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[a-z][a-z0-9-]{0,30}$"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "path",
+                "sha256"
+              ],
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "sha256": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "^[0-9a-f]{64}$"
+                }
+              }
+            },
+            "minItems": 1,
+            "description": "Everything cluster.py wrote for it, and the receipt."
+          },
+          "receipt": {
+            "description": "The path of the receipt this run exported.",
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "minItems": 1
+    },
+    "receipt_check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "host",
+        "verifier_revision",
+        "verifier_sha256",
+        "results"
+      ],
+      "properties": {
+        "host": {
+          "description": "The independent computer.",
+          "type": "string",
+          "minLength": 1
+        },
+        "verifier_revision": {
+          "description": "Commit of the hosted fzkml-verify.",
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "verifier_sha256": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "results": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "scenario",
+              "receipt_sha256",
+              "exit",
+              "output"
+            ],
+            "properties": {
+              "scenario": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[a-z][a-z0-9-]{0,30}$"
+              },
+              "receipt_sha256": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "exit": {
+                "type": "integer"
+              },
+              "output": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "path",
+                  "sha256"
+                ],
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "^[0-9a-f]{64}$"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "measurements": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scenario",
+          "role",
+          "wall_ms",
+          "peak_memory_bytes",
+          "line"
+        ],
+        "properties": {
+          "scenario": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[a-z][a-z0-9-]{0,30}$"
+          },
+          "role": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[a-z][a-z0-9-]{0,30}$"
+          },
+          "wall_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "peak_memory_bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "line": {
+            "description": "The whole log line that gives both values.",
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    }
+  }
+}
