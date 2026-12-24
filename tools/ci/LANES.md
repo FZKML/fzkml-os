@@ -77,14 +77,15 @@ On main today (51ea5ef) the result is `zero-evidence`: 0 records, 14 rows, 66 pe
 
 ## Scheduled coverage
 
-GitHub runs `schedule:` triggers **only from the default branch**. The default branch is `claude/determined-maxwell-bwfjee` at `fee2d33`, and it holds only `os-build.yml` and `os-qemu.yml`. None of the weekly jobs below has a definition there, so **none of them has ever run on a schedule**.
+GitHub runs `schedule:` triggers **only from the default branch**, which is `main`. Runs start late: those seen so far began 6 to 18 hours after the cron time, so a run that is a few hours late has not failed.
 
-| Workflow | Cron (UTC) | Where it is defined | What the scheduled run does differently from a pull request |
+| Workflow | Cron (UTC) | First scheduled run seen on `main` | What the scheduled run does differently from a pull request |
 |---|---|---|---|
-| `governance` | `17 5 * * 1` (Mon) | main (51ea5ef) | Requires the FZKML/fzkml export: if upstream is unavailable it exits 3; a pull request only warns. DCO does not run (it is per-PR) |
-| `os-fixtures` | `29 5 * * 3` (Wed) | this change | Also re-runs the hosted baseline and compares its meaning (`compare_baseline.py`). Pull requests run only the offline byte checks through `ci.yml` |
-| `os-deps` (RustSec) | `17 4 * * 1` (Mon) | KOS-009 tree only (main before the #148 restoration; branch `claude/kos-008-unsafe-policy-17966799688274`) | Fails if the fetched advisory database is more than 14 days old. Never restores a pull request's cache |
-| `os-fuzz` | `41 3 * * 2` (Tue) | #125 only | 900 s per target instead of 120 s |
+| `governance` | `17 5 * * 1` (Mon) | [2026-12-14](https://github.com/FZKML/fzkml-os/actions/runs/49412020830), success | Requires the FZKML/fzkml export: if upstream is unavailable it exits 3; a pull request only warns. DCO does not run (it is per-PR) |
+| `os-fixtures` | `29 5 * * 3` (Wed) | [2026-12-16](https://github.com/FZKML/fzkml-os/actions/runs/49842164115), success | Also re-runs the hosted baseline and compares its meaning (`compare_baseline.py`). Pull requests run only the offline byte checks through `ci.yml` |
+| `os-deps` (RustSec) | `17 4 * * 1` (Mon) | [2026-12-21](https://github.com/FZKML/fzkml-os/actions/runs/50795276433), success | Fails if the fetched advisory database is more than 14 days old. Never restores a pull request's cache |
+| `os-fuzz` | `41 3 * * 2` (Tue) | [2026-12-22](https://github.com/FZKML/fzkml-os/actions/runs/51037606533), success | 900 s per target instead of 120 s |
+| `os-security` | `23 2 * * *` (daily) | none yet on 2026-12-24, 00:20 | Fuzzes 900 s per target with a corpus kept from run to run (KOS-710) |
 
 Cron and pull-request behaviour stay separate in these ways:
 - the scheduled job runs from the default branch's own workflow file;
@@ -92,18 +93,7 @@ Cron and pull-request behaviour stay separate in these ways:
 - concurrency groups include the ref, and governance also includes the event, so a weekly run never cancels a pull request run or is cancelled by one;
 - scheduled runs save caches; pull requests only restore them (os-deps, once the cache is admitted).
 
-### Owner's plan for the intended default branch (no setting changed here)
-
-1. Land #148, so main's tree is 51ea5ef again.
-2. Land this change on main. The new KOS-008/009 pull request then brings `os-deps.yml` back with its changes. #125 brings `os-fuzz.yml`.
-3. **Owner action (settings):** make `main` the default branch. Until then, every row above stays unscheduled.
-4. Verify, with read-only calls:
-   - `gh api repos/FZKML/fzkml-os --jq .default_branch` returns `main`.
-   - `gh api repos/FZKML/fzkml-os/actions/workflows --jq '.workflows[]|[.name,.path,.state]'` lists governance, os-fixtures, os-deps and os-fuzz as `active`.
-   - Run each once with `workflow_dispatch` on main and check that its summary shows the schedule-only lines. Governance: the upstream row reads `checked`. os-fixtures: the hosted-baseline comparison reads "same meaning". os-deps: the advisory database line shows a date.
-   - After the first cron times above, `gh api 'repos/FZKML/fzkml-os/actions/runs?event=schedule&per_page=20' --jq '.workflow_runs[]|[.name,.head_branch,.conclusion,.html_url]'` shows one run per workflow on `main`.
-   - GitHub disables scheduled workflows after 60 days with no repository activity. Re-check `state` after a quiet period.
-5. No branch protection, secret or variable is needed for any of this. `DCO_ENFORCE` stays an owner decision, as CONTRIBUTING.md says.
+To list them: `gh api 'repos/FZKML/fzkml-os/actions/runs?event=schedule&per_page=20' --jq '.workflow_runs[]|[.name,.head_branch,.conclusion,.html_url]'`. GitHub disables scheduled workflows after 60 days with no repository activity.
 
 ## Credentials, pins and artifacts (unchanged)
 
