@@ -63,6 +63,11 @@ role = "guest"
 target = "x86_64-unknown-none"
 
 [[workspace]]
+name = "fzkml-link"
+role = "guest"
+target = "x86_64-unknown-none"
+
+[[workspace]]
 name = "fzkml-tensor"
 role = "guest"
 target = "x86_64-unknown-none"

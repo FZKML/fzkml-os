@@ -26,6 +26,7 @@ cases=(
   "fzkml-cpio cpio tests/corpus/*.cpio absolute-paths"
   "fzkml-graph model tests/corpus/*.fzmodel value-range"
   "fzkml-package package tests/corpus/*.fzpkg system-endpoint-rights"
+  "fzkml-link link tests/corpus/*.bin first-failure-is-the-end"
 )
 
 nightly="$(cargo run -q -p fzkml-deps-ledger --locked -- tool-version rust-nightly)"
@@ -59,6 +60,9 @@ edits = [
     ("fzkml-package/src/lib.rs",
      "grant.rights != Right::Send.bit() || grant.badge != 0",
      "grant.badge != 0"),
+    ("fzkml-link/src/lib.rs",
+     "self.state = State::Failed;",
+     ""),
     ("fzkml-graph/src/plan.rs",
      "Range::new(least, most)",
      "Some(Range { min: least as i32, max: most as i32 })"),

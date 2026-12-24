@@ -24,7 +24,8 @@ fzkml-acpi tables
 fzkml-syscall dispatch
 fzkml-cpio cpio
 fzkml-graph model
-fzkml-package package"
+fzkml-package package
+fzkml-link link"
 
 count() { find "$1" -type f | wc -l; }
 
