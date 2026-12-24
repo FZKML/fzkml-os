@@ -115,10 +115,10 @@ Read from `roles.rs`, `api.rs`, `durable.rs` and `recipient_store.rs`:
 | `check-hello` | Checked again. A refusal is recorded once for each code | Yes |
 | `packet` | The same acknowledgement. Another body is `recipient-equivocation` | Yes, if the recipient's store is durable |
 | `submit`, `admit` | Accepted again, without a second row. Another body is `duplicate-submission` | **Until the round's deadline.** After it the answer is `round-expired`, although the submission counts |
-| `freeze` | The root that was stored | Yes |
+| `freeze` | The root that was stored, because the role reads it first. The ledger's own call says `round-already-frozen` | Yes, through the role |
 | `reserve` | The permit that was stored. A new attempt is noted | Yes |
 | `aggregate` | Reads only | Yes |
-| `finish` | The release that was stored. Another result is `release-decision-substitution` | Yes |
+| `finish` | The release that was stored. Another result is `release-decision-substitution`. **If the round was aborted because of the range,** the first answer is `released-model-outside-parent-range` and later ones `unreserved-or-aborted-observation` | Yes. After a refusal, ask for the status |
 | `publish`, `resume`, `status`, `events` | Nothing new | Yes |
 | `cancel` | Stays aborted. The first reason stays | Yes |
 | `rotate-authority` | **Rotates again** | **No** |
