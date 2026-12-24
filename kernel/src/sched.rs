@@ -471,6 +471,12 @@ pub(crate) fn preempt() {
     }
 }
 
+/// Is a switch still owed? For tests: with interrupts enabled and no spinlock
+/// held, it never should be.
+pub(crate) fn owes_switch() -> bool {
+    SCHED.lock().resched_needed(CPU)
+}
+
 /// Let the scheduler choose, and switch if it chose another thread. Called
 /// with interrupts masked; returns when this thread runs again.
 fn schedule() {
