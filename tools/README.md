@@ -42,7 +42,8 @@ Host-side tools.
   the end with the right kernel digest (KOS-111, KOS-112;
   `docs/hardware/lab-checklist.md`). `records.py` writes the machine and
   session records (`schemas/lab-*-v1.json`) and refuses one that its files do
-  not support.
+  not support. `power_cuts.py` plans, runs and judges power cuts during commits
+  (KOS-411; `docs/hardware/power-cut.md`).
 - `fixtures/pilot-a1/`: import, verification and hosted baseline for the
   pilot-a1 fixtures (KOS-012); see `fixtures/pilot-a1/README.md`.
   `compare_baseline.py` compares a fresh hosted baseline with the stored one

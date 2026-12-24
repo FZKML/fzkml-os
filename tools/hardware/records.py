@@ -456,12 +456,17 @@ def check_all(root: pathlib.Path) -> int:
     paths, bad = sorted(root.rglob("*.json")), 0
     count = 0
     for path in paths:
-        if path.name not in ("machine.json", "session.json"):
+        if path.name not in ("machine.json", "session.json", "power-cut.json"):
             continue
         count += 1
         machine = path if path.name == "machine.json" else path.parent.parent / "machine/machine.json"
         try:
-            bad += main(["check", str(path), "--machine", str(machine)])
+            if path.name == "power-cut.json":
+                import power_cuts  # it imports this module
+
+                bad += power_cuts.main(["check", str(path), "--machine", str(machine)])
+            else:
+                bad += main(["check", str(path), "--machine", str(machine)])
         except (OSError, ValueError, KeyError, SystemExit) as e:
             print(f"{path}: REFUSED: {type(e).__name__}: {e}")
             bad += 1
@@ -472,7 +477,7 @@ def check_all(root: pathlib.Path) -> int:
             bad += 1
     # A log that no record names proves nothing.
     for log in sorted(root.rglob("*.log")):
-        if not any((log.parent / n).is_file() for n in ("session.json",)):
+        if not any((log.parent / n).is_file() for n in ("session.json", "power-cut.json")):
             print(f"{log}: REFUSED: no record beside it")
             bad += 1
     print(f"{count} lab records, {bad} problems")
