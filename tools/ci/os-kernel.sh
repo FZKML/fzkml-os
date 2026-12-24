@@ -216,12 +216,14 @@ elves=crates/fzkml-elf/tests/corpus
 # 0 if a crashing service comes back as often as it may and its peer answers
 # all the while, with 0 if the verify protocol holds though a client faults on
 # memory that was taken from it (KOS-315), with 0 if files are opened, shared and
-# closed as they should be (KOS-407), and with 227 if it refuses the manifest.
+# closed as they should be (KOS-407), with 0 if a model computes what the reference
+# did and keeps to its limits (KOS-605), and with 227 if it refuses the manifest.
 cargo build --release -p fzkml-test-hello -p fzkml-test-echo \
   -p fzkml-test-runtime-init -p fzkml-init -p fzkml-test-crash \
   -p fzkml-test-witness -p fzkml-test-verify-client \
   -p fzkml-test-verify-late -p fzkml-test-verify-stub -p fzkml-vfsd \
-  -p fzkml-test-files-client --target x86_64-unknown-none --locked
+  -p fzkml-test-files-client -p fzkml-model-runtime -p fzkml-test-model-client \
+  --target x86_64-unknown-none --locked
 real_init=target/x86_64-unknown-none/release/fzkml-init
 services=target/x86_64-unknown-none/release/fzkml-test
 # What `vfs` serves: an archive like the initramfs, which mkimage writes too.
@@ -230,6 +232,11 @@ target/debug/fzkml-mkimage --loader-efi "$loader" --kernel "$kernel" \
   --file etc/long=README.md --file etc/short=.gitattributes \
   --initramfs-out "$work/files.cpio" --cmdline "$work/files-cmdline.txt" \
   --out "$work/files.img" --manifest "$work/files-manifest.json"
+glyphs=crates/fzkml-graph/tests/vectors/glyphs-v0
+target/debug/fzkml-mkimage --loader-efi "$loader" --kernel "$kernel" \
+  --file "models/glyphs-v0.fzmodel=$glyphs.fzmodel" --file etc/secret=.gitattributes \
+  --initramfs-out "$work/models.cpio" --cmdline "$work/files-cmdline.txt" \
+  --out "$work/files.img" --manifest "$work/files-manifest.json"
 boots=(
   "good|INIT-EXIT exit 42 0x0|console=ttyS0|--file init=$init --file etc/motd=README.md"
   "junk-behind|INIT-EXIT exit 42 0x0||--file init=$init"
@@ -237,6 +244,7 @@ boots=(
   "restart|INIT-EXIT exit 0 0x0||--file init=$real_init --file etc/services=tests/services/restart.services --file bin/echo=$services-echo --file bin/crash=$services-crash --file bin/witness=$services-witness"
   "verify|INIT-EXIT exit 0 0x0||--file init=$real_init --file etc/services=tests/services/verify.services --file bin/stub=$services-verify-stub --file bin/client=$services-verify-client --file bin/late=$services-verify-late"
   "files|INIT-EXIT exit 0 0x0||--file init=$real_init --file etc/services=tests/services/files.services --file bin/vfs=target/x86_64-unknown-none/release/fzkml-vfsd --file bin/client=$services-files-client --file files.cpio=$work/files.cpio --file etc/files=tests/services/files.grants --file etc/long=README.md"
+  "models|INIT-EXIT exit 0 0x0||--file init=$real_init --file etc/services=tests/services/models.services --file bin/vfs=target/x86_64-unknown-none/release/fzkml-vfsd --file bin/models=target/x86_64-unknown-none/release/fzkml-model-runtime --file bin/client=$services-model-client --file models.cpio=$work/models.cpio --file etc/files=tests/services/models.grants --file etc/models=tests/services/models.list --file etc/cases=$glyphs.txt"
   "bad-services|INIT-EXIT exit 227 0x0||--file init=$real_init --file etc/services=tests/services/restart.log"
   "log|INIT-EXIT exit 42 0x0|init=log|--file init=$init"
   "null|INIT-EXIT exception 14 0x4|init=null|--file init=$init"
@@ -313,10 +321,12 @@ PY
       echo "$name: the program's own lines are missing, or in the record" >&2
       failed=1
     fi
-    # What `init` wrote, which nobody else in these images can: every event,
-    # in order. Addresses depend on the build.
-    if [[ "$image" == restart || "$image" == verify || "$image" == files || "$image" == bad-services ]]; then
-      grep -a '^user: ' "$log" | tr -d '\r' | sed 's/^user: //' > "$work/said.txt" || true
+    # What `init` wrote: every event, in order. Addresses depend on the build. What
+    # other services wrote comes behind it, because the kernel may switch between
+    # them and `init` at any time.
+    if [[ "$image" == restart || "$image" == verify || "$image" == files || "$image" == models || "$image" == bad-services ]]; then
+      grep -a '^user: ' "$log" | tr -d '\r' | sed 's/^user: //' > "$work/all.txt" || true
+      { grep '^FZKML-INIT' "$work/all.txt"; grep -v '^FZKML-INIT' "$work/all.txt"; } > "$work/said.txt" || true
       sed "s/^/$fw $image: /" "$work/said.txt" >> "$out/lifecycle.txt"
       if ! sed -E 's/ (rip|address)=0x[0-9a-f]+/ \1=*/g' "$work/said.txt" |
         diff "tests/services/$image.log" -; then

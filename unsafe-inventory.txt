@@ -215,6 +215,7 @@ fzkml-kernel	kernel/src/vm.rs	set_pat_and_load	asm	e7c1d62afbf3
 fzkml-kernel	kernel/src/vm.rs	set_pat_and_load	unsafe-block	36b31e6b8403
 fzkml-kernel	kernel/src/vm.rs	set_pat_and_load	unsafe-block	904baa970989
 fzkml-memory	crates/fzkml-memory/src/buddy.rs	display!	macro-def	9215b64bab16
+fzkml-model-runtime	services/model-runtime/build.rs	(build-script)	build-script	50739a03e1e0
 fzkml-runtime	crates/fzkml-runtime/src/arch.rs	<impl Buffer>::new	unsafe-fn	5ffddb620581
 fzkml-runtime	crates/fzkml-runtime/src/arch.rs	<impl Buffer>::with	unsafe-block	4983f7046441
 fzkml-runtime	crates/fzkml-runtime/src/arch.rs	entry::<extern>	extern-block	64b061b17462
@@ -316,6 +317,7 @@ fzkml-test-crash	tests/services/crash/build.rs	(build-script)	build-script	b6f6a
 fzkml-test-echo	tests/services/echo/build.rs	(build-script)	build-script	d151524bf239
 fzkml-test-files-client	tests/services/files-client/build.rs	(build-script)	build-script	a898717bc5c7
 fzkml-test-hello	tests/services/hello/build.rs	(build-script)	build-script	d151524bf239
+fzkml-test-model-client	tests/services/model-client/build.rs	(build-script)	build-script	a898717bc5c7
 fzkml-test-runtime-init	tests/services/init/build.rs	(build-script)	build-script	d151524bf239
 fzkml-test-stub-boot	tests/stubs/kernel-boot/build.rs	(build-script)	build-script	53118740bdae
 fzkml-test-stub-boot	tests/stubs/kernel-boot/src/main.rs	<impl Firmware>::allocate	unsafe-block	4cafc5d5dfbe

@@ -13,7 +13,7 @@ this file is out of date. The rules are in
 | Class | Crates | Meaning |
 |---|---|---|
 | `guest` | 18 | Linked into code that runs on the target machine (kernel, loaders) |
-| `guest-test` | 1 | Linked into test images that boot under QEMU; never shipped |
+| `guest-test` | 9 | Linked into test images that boot under QEMU; never shipped |
 | `host-tool` | 68 | Linked into a host tool (CI, harness, audits); never in a guest image |
 | `build-host` | 14 | Runs on the build host only: a proc macro, a build script, or their dependencies |
 | `dev` | 29 | Used only by host-side tests |
@@ -34,6 +34,7 @@ A crate in more than one class is counted once per class.
 | `fzkml-supervise` | `guest` | `x86_64-unknown-none` |
 | `fzkml-verifyd` | `guest` | `x86_64-unknown-none` |
 | `fzkml-vfs` | `guest` | `x86_64-unknown-none` |
+| `fzkml-models` | `guest` | `x86_64-unknown-none` |
 | `fzkml-custody` | `guest` | `x86_64-unknown-none` |
 | `fzkml-update` | `guest` | `x86_64-unknown-none` |
 | `fzkml-package` | `guest` | `x86_64-unknown-none` |
@@ -43,9 +44,11 @@ A crate in more than one class is counted once per class.
 | `fzkml-graph` | `guest` | `x86_64-unknown-none` |
 | `fzkml-init` | `guest` | `x86_64-unknown-none` |
 | `fzkml-vfsd` | `guest` | `x86_64-unknown-none` |
+| `fzkml-model-runtime` | `guest` | `x86_64-unknown-none` |
 | `fzkml-test-crash` | `guest-test` | `x86_64-unknown-none` |
 | `fzkml-test-witness` | `guest-test` | `x86_64-unknown-none` |
 | `fzkml-test-files-client` | `guest-test` | `x86_64-unknown-none` |
+| `fzkml-test-model-client` | `guest-test` | `x86_64-unknown-none` |
 | `fzkml-test-verify-stub` | `guest-test` | `x86_64-unknown-none` |
 | `fzkml-test-verify-client` | `guest-test` | `x86_64-unknown-none` |
 | `fzkml-test-verify-late` | `guest-test` | `x86_64-unknown-none` |
@@ -95,7 +98,7 @@ that added its ledger entry.
 | `syn` | 2.0.119 | `fzkml-unsafe-audit` | Parse workspace Rust source to inventory unsafe sites. | KOS-008 (#9) |
 | `toml` | 1.2.3 | `fzkml-deps-ledger`, `fzkml-unsafe-audit` | Read Cargo.toml manifests, the unsafe allow-list and this ledger. | KOS-008 (#9) |
 | `uefi` | 0.42.0 | `fzkml-boot-uefi` | UEFI loader (ADR 0004, step 1): entry point, boot-services wrappers for allocation, the simple file system, GOP, EFI_RNG_PROTOCOL and the configuration table. Default features off (no alloc, logger or panic handler). Brings uefi-raw, uefi-macros, ucs2, uguid, ptr_meta, bit_field, log and bitflags. Not used for ExitBootServices: its wrapper resets the machine through runtime services on failure, which ADR 0004 forbids. ADR 0004 asks for its unsafe code to be read on admission; see the KOS-104 PR for what was read. | KOS-104 (#21) |
-| `zerocopy` | 0.8.66 | `fzkml-abi`, `fzkml-boot-bios`, `fzkml-boot-info`, `fzkml-boot-uefi`, `fzkml-kernel`, `fzkml-runtime`, `fzkml-test-stub-boot`, `fzkml-verifyd`, `fzkml-vfs` | BootInfo v1 layout types read from bytes at any address without unsafe code (ADR 0003). Feature `derive` only; default features off. First crate in the guest class. zerocopy itself contains unsafe code, and its derives generate the trait impls that our crate would otherwise need unsafe code for; that is the trust being admitted. The kernel-boot test stub (KOS-103) uses it, default features off, only to cast its scratch pages to memory-map entries. fzkml-abi (KOS-302) uses it for the IPC buffer and StartInfo layouts of ADR 0008, and the kernel (KOS-308), default features off, to write StartInfo out as bytes, and fzkml-runtime (KOS-309) to read and write it. fzkml-verifyd (KOS-315) and fzkml-vfs (KOS-407) use it in their tests only, to make an empty IPC buffer. | KOS-101 (#18) |
+| `zerocopy` | 0.8.66 | `fzkml-abi`, `fzkml-boot-bios`, `fzkml-boot-info`, `fzkml-boot-uefi`, `fzkml-kernel`, `fzkml-models`, `fzkml-runtime`, `fzkml-test-stub-boot`, `fzkml-verifyd`, `fzkml-vfs` | BootInfo v1 layout types read from bytes at any address without unsafe code (ADR 0003). Feature `derive` only; default features off. First crate in the guest class. zerocopy itself contains unsafe code, and its derives generate the trait impls that our crate would otherwise need unsafe code for; that is the trust being admitted. The kernel-boot test stub (KOS-103) uses it, default features off, only to cast its scratch pages to memory-map entries. fzkml-abi (KOS-302) uses it for the IPC buffer and StartInfo layouts of ADR 0008, and the kernel (KOS-308), default features off, to write StartInfo out as bytes, and fzkml-runtime (KOS-309) to read and write it. fzkml-verifyd (KOS-315), fzkml-vfs (KOS-407) and fzkml-models (KOS-605) use it in their tests only, to make an empty IPC buffer. | KOS-101 (#18) |
 
 ## Every third-party crate
 
@@ -109,22 +112,22 @@ that added its ledger entry.
 | `bit-vec` | 0.8.0 | Apache-2.0 OR MIT | `host-tool` |  |
 | `bit_field` | 0.10.4 | MIT OR Apache-2.0 | `guest` |  |
 | `bitflags` | 2.13.2 | MIT OR Apache-2.0 | `guest` |  |
-| `block-buffer` | 0.10.4 | MIT OR Apache-2.0 | `dev`, `guest`, `host-tool` |  |
+| `block-buffer` | 0.10.4 | MIT OR Apache-2.0 | `dev`, `guest`, `guest-test`, `host-tool` |  |
 | `borrow-or-share` | 0.2.4 | MIT-0 | `host-tool` |  |
 | `bumpalo` | 3.20.4 | MIT OR Apache-2.0 | `not built` |  |
 | `bytecount` | 0.6.9 | Apache-2.0/MIT | `host-tool` |  |
-| `cfg-if` | 1.0.5 | MIT OR Apache-2.0 | `dev`, `guest`, `host-tool` |  |
-| `cpufeatures` | 0.2.17 | MIT OR Apache-2.0 | `dev`, `guest`, `host-tool` |  |
-| `crypto-common` | 0.1.7 | MIT OR Apache-2.0 | `dev`, `guest`, `host-tool` |  |
+| `cfg-if` | 1.0.5 | MIT OR Apache-2.0 | `dev`, `guest`, `guest-test`, `host-tool` |  |
+| `cpufeatures` | 0.2.17 | MIT OR Apache-2.0 | `dev`, `guest`, `guest-test`, `host-tool` |  |
+| `crypto-common` | 0.1.7 | MIT OR Apache-2.0 | `dev`, `guest`, `guest-test`, `host-tool` |  |
 | `data-encoding` | 2.11.1 | MIT | `host-tool` |  |
-| `digest` | 0.10.7 | MIT OR Apache-2.0 | `dev`, `guest`, `host-tool` |  |
+| `digest` | 0.10.7 | MIT OR Apache-2.0 | `dev`, `guest`, `guest-test`, `host-tool` |  |
 | `email_address` | 0.2.10 | MIT OR Apache-2.0 | `host-tool` |  |
 | `equivalent` | 1.0.3 | Apache-2.0 OR MIT | `host-tool` |  |
 | `fancy-regex` | 0.20.2 | MIT | `host-tool` |  |
 | `fluent-uri` | 0.4.1 | MIT | `host-tool` |  |
 | `foldhash` | 0.2.0 | Zlib | `host-tool` |  |
 | `generator` | 0.8.13 | MIT/Apache-2.0 | `dev` |  |
-| `generic-array` | 0.14.7 | MIT | `dev`, `guest`, `host-tool` |  |
+| `generic-array` | 0.14.7 | MIT | `dev`, `guest`, `guest-test`, `host-tool` |  |
 | `getrandom` | 0.3.4 | MIT OR Apache-2.0 | `not built` |  |
 | `getrandom` | 0.4.4 | MIT OR Apache-2.0 | `host-tool` |  |
 | `hashbrown` | 0.17.2 | MIT OR Apache-2.0 | `host-tool` |  |
@@ -176,7 +179,7 @@ that added its ledger entry.
 | `serde_derive` | 1.0.228 | MIT OR Apache-2.0 | `build-host` |  |
 | `serde_json` | 1.0.157 | MIT OR Apache-2.0 | `host-tool` | yes |
 | `serde_spanned` | 1.1.3 | MIT OR Apache-2.0 | `host-tool` |  |
-| `sha2` | 0.10.9 | MIT OR Apache-2.0 | `dev`, `guest`, `host-tool` | yes |
+| `sha2` | 0.10.9 | MIT OR Apache-2.0 | `dev`, `guest`, `guest-test`, `host-tool` | yes |
 | `sharded-slab` | 0.1.7 | MIT | `dev` |  |
 | `smallvec` | 1.16.6 | MIT OR Apache-2.0 | `dev`, `host-tool` |  |
 | `spin` | 0.12.3 | MIT | `guest` | yes |
@@ -193,7 +196,7 @@ that added its ledger entry.
 | `tracing-core` | 0.1.36 | MIT | `dev` |  |
 | `tracing-log` | 0.2.0 | MIT | `dev` |  |
 | `tracing-subscriber` | 0.3.23 | MIT | `dev` |  |
-| `typenum` | 1.20.1 | MIT OR Apache-2.0 | `dev`, `guest`, `host-tool` |  |
+| `typenum` | 1.20.1 | MIT OR Apache-2.0 | `dev`, `guest`, `guest-test`, `host-tool` |  |
 | `ucs2` | 0.3.3 | MPL-2.0 | `guest` |  |
 | `uefi` | 0.42.0 | MIT OR Apache-2.0 | `guest` | yes |
 | `uefi-macros` | 0.20.0 | MIT OR Apache-2.0 | `build-host` |  |
