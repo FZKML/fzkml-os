@@ -23,6 +23,7 @@ Shared libraries. Most are `no_std`; each says whether it needs `alloc`.
 | [`fzkml-runtime`](fzkml-runtime) | KOS-309 | yes | no | yes (allow-listed) |
 | [`fzkml-supervise`](fzkml-supervise) | KOS-310 | yes | yes | no |
 | [`fzkml-verifyd`](fzkml-verifyd) | KOS-315 | yes | no | no |
+| [`fzkml-tensor`](fzkml-tensor) | KOS-602 | yes | yes | no |
 
 Planned: `fzkml-hal` (KOS-401).
 
