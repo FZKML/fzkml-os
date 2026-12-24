@@ -233,8 +233,9 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("tools/hardware/*", ("test-matrix",)),
     # The Python reference of the AI crates: os-build.sh checks its vectors.
     ("tools/ai/*", ("build",)),
-    # Run by hand until upstream's verifier has a pin (KOS-316).
-    ("tools/conformance/*", ()),
+    # verify_vectors.py runs by hand until upstream's verifier has a pin
+    # (KOS-316). os-build.sh tests round_outcome.py and what it recorded.
+    ("tools/conformance/*", ("build",)),
     ("tools/README.md", ()),
     # Tests and their stubs boot under QEMU.
     ("tests/*", ("build", "qemu", "kernel")),
@@ -242,6 +243,7 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("tests/services/*", ("unsafe",)),
     # Data checked by lanes.
     ("fixtures/*", ("fixtures",)),
+    ("fixtures/rounds/*", ("build",)),
     ("evidence/*", ("test-matrix",)),
     ("schemas/*", ("qemu", "kernel", "test-matrix", "fixtures")),
     ("docs/hardware/*", ("test-matrix",)),
