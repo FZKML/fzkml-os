@@ -4,6 +4,8 @@
 //! (ADR 0003, "Machine state at entry"): 115200 baud, 8 data bits, no
 //! parity, one stop bit, FIFOs on, interrupts off.
 
+use fzkml_sync::{SpinLock, SpinLockGuard};
+
 use crate::arch::{inb, outb};
 
 const COM1: u16 = 0x3F8;
@@ -77,6 +79,17 @@ impl core::fmt::Write for Serial {
     }
 }
 
+// lock-order: 90. The last one: anything may print while it holds a lock.
+// Only ever tried, never waited for, so printing cannot deadlock.
+static LINE: SpinLock<()> = SpinLock::new(());
+
+/// Keeps a line in one piece: the thread that prints it is not preempted
+/// while it holds this. `None` when the lock is taken, which on one CPU means
+/// a handler interrupted a line; it prints all the same.
+pub(crate) fn line() -> Option<SpinLockGuard<'static, ()>> {
+    LINE.try_lock()
+}
+
 /// Print a line to COM1 and, once it is on, the framebuffer console
 /// (KOS-108). Never allocates; formatting errors are ignored. The format is a
 /// literal and each argument an expression: the unsafe audit refuses `tt`
@@ -89,6 +102,7 @@ macro_rules! kprintln {
     };
     ($fmt:literal $(, $arg:expr)* $(,)?) => {{
         use core::fmt::Write as _;
+        let _line = $crate::serial::line();
         let _ = writeln!($crate::serial::Serial, $fmt $(, $arg)*);
         if $crate::fb::active() {
             let _ = writeln!($crate::fb::Console, $fmt $(, $arg)*);

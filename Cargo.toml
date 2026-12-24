@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["boot/bios", "boot/uefi", "crates/fzkml-abi", "crates/fzkml-acpi", "crates/fzkml-allocator", "crates/fzkml-boot-info", "crates/fzkml-elf", "crates/fzkml-memory", "crates/fzkml-paging", "crates/fzkml-sync", "kernel", "tests/stubs/efi", "tests/stubs/kernel-boot", "tools/deps-ledger", "tools/mkimage", "tools/qemu", "tools/symbolize", "tools/unsafe-audit"]
+members = ["boot/bios", "boot/uefi", "crates/fzkml-abi", "crates/fzkml-acpi", "crates/fzkml-allocator", "crates/fzkml-boot-info", "crates/fzkml-cap", "crates/fzkml-elf", "crates/fzkml-ipc", "crates/fzkml-maps", "crates/fzkml-memory", "crates/fzkml-paging", "crates/fzkml-sched", "crates/fzkml-sync", "crates/fzkml-syscall", "kernel", "tests/stubs/efi", "tests/stubs/kernel-boot", "tools/deps-ledger", "tools/mkimage", "tools/qemu", "tools/symbolize", "tools/unsafe-audit"]
 
 [workspace.package]
 version = "0.0.0"
@@ -18,6 +18,7 @@ publish = false
 unsafe_code = "forbid"
 missing_debug_implementations = "warn"
 unreachable_pub = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
 
 [workspace.lints.clippy]
 undocumented_unsafe_blocks = "deny"
