@@ -74,6 +74,133 @@ In the kernel, after the switch to its own tables:
 `cpu.stack-overflow-double-fault` now overflows a stack from `stack::alloc`
 onto its guard page, so it exercises the real stack layout.
 
+## Scheduler (KOS-209)
+
+`crates/fzkml-sched` holds the policy, fixed priority with round robin, and is
+tested on the host: a case for each rule, and random operations after which
+the running thread must be the highest-priority runnable one, no sleeper may
+be overdue and no thread may be lost (`FZKML_PROPTEST_CASES`). Miri runs the
+fixed cases.
+
+In the kernel, with a 1000 Hz timer and 10 ms turns:
+
+| Test | Checks |
+|---|---|
+| `sched.equal-threads-progress` | Four threads that never yield all make progress, and their shares of the CPU differ by at most one turn |
+| `sched.priority-preempts` | A higher-priority thread takes the CPU when it wakes, and the lower one gets nothing until it blocks |
+| `sched.set-priority` | A changed priority takes effect at once, for a waiting thread and for the caller |
+| `sched.sleep-wakes-in-time` | No sleep ends early; all end within 20 ms of their deadline and half within 2 ms, while another thread keeps the CPU busy |
+| `sched.park-and-wake` | 1000 hand-overs between two threads, a wake before the park, and a park that times out |
+| `sched.registers-survive-preemption` | Preemption at any instruction leaves the general registers as they were |
+| `sched.switch-keeps-registers` | The switch routine keeps the callee-saved registers |
+| `sched.lock-defers-preemption` | A thread that holds a spinlock is not preempted until it releases it |
+| `sched.cleanup` | 1000 short threads, then as many at once as the table holds; frames, heap and thread table end as they started |
+| `sync.lock-held-across-switch` | Yielding with a spinlock held panics (own boot) |
+| `sched.spawn-in-handler-panics`, `sched.block-in-handler-panics` | A handler can neither create a thread nor block (own boots) |
+| `sched.thread-stack-overflow` | A thread that overflows its stack hits the guard page and raises a double fault (own boot) |
+
+`tools/ci/os-kernel.sh` collects the `fzkml-sched:` lines of both boot paths,
+with each thread's counters, into `sched-progress.txt`: the evidence artifact.
+
+## User address spaces and ring 3 (KOS-303)
+
+The programs are a few instructions each, in `kernel/src/ktest.rs`, mapped
+into a process with one code, one data and one stack page.
+
+| Test | Checks |
+|---|---|
+| `user.faults-are-reported` | 17 programs that read or write kernel memory, write their own text, execute their stack or data, or run a privileged, undefined or vector instruction. Each ends with the expected FAULT report words, the kernel goes on, and every frame comes back |
+| `user.non-canonical-jump` | A jump to the first non-canonical address ends the program. Vector 13 or 14 is accepted: QEMU's TCG raises #PF where the CPU manuals say #GP |
+| `user.entry-state` | Registers, stack, flags, ring and segments on the first instruction, as ADR 0008 lists them |
+| `user.isolated-and-preempted` | Two processes that never give up the CPU keep different data at the same address, both make progress, and end when killed |
+| `user.copy` | Copies to and from user memory, and their refusal of unmapped, read-only, null, kernel, non-canonical and wrapping ranges |
+| `user.wx-walk` | In a user address space no leaf is writable and executable, and exactly the lower half is open to ring 3 |
+| `user.teardown-erases` | Destroying a process zeroes its data and page-table frames and returns every frame, table and heap block |
+
+QEMU's default CPU model has no SMEP or SMAP, so these runs do not show what
+those add. `tools/ci/os-kernel.sh` collects the `fzkml-user:` lines of both
+boot paths into `user-faults.txt`: the evidence artifact.
+
+## System calls (KOS-304)
+
+`crates/fzkml-syscall` decodes and checks the registers of a call and is
+tested on the host. Its fuzz target `dispatch` makes calls with arbitrary
+registers and checks that each returns a status ADR 0008 lists, that a
+malformed one has no effect, that no register changes that the call does not
+name, and that nothing is copied to an unchecked address. The same body runs on
+pseudo-random input in `cargo test`, and under Miri.
+
+In the kernel, called from ring 3:
+
+| Test | Checks |
+|---|---|
+| `syscall.registers-and-errors` | 166 unknown numbers, and every call with a non-zero unused register and with slots nobody holds: status, results, and every other register as it was |
+| `syscall.bad-pointers` | `entropy_get` refuses null, unmapped, read-only, kernel, non-canonical and wrapping addresses, and ranges that run into an unmapped page |
+| `syscall.exit` | `proc_exit` ends the process with its status and does not return |
+| `syscall.preempted` | Two processes that only make calls are preempted, and each still gets its own results |
+
+`tools/ci/os-kernel.sh` collects the `fzkml-syscall:` lines into
+`syscalls.txt`. The fuzz log is `dispatch.log` of `tools/ci/os-fuzz.sh`.
+
+## Capabilities (KOS-305)
+
+`crates/fzkml-cap` holds the tables, the derivation tree, quotas and object
+lifetime, and is tested on the host:
+
+- `rights_never_increase_exhaustively` tries every type, every set of rights a
+  source can have and every set that can be asked for, which covers one copy
+  completely, and so by induction any number of them;
+- two Kani proofs (`src/proofs.rs`) say the same of rights, badges and windows
+  for every possible value. CI does not run them; `cargo kani -p fzkml-cap`
+  does, and was last run with Kani 0.69.0;
+- one case for each row of ADR 0007's failure tables, each with later rows
+  failing too, to check the order, and each leaving the state unchanged;
+- processes that end with children, with objects paid for elsewhere, and with
+  the originals of their own ancestors;
+- random operations by nested processes. After each, invariants I1 to I3, I7, I8
+  and I10 hold over the whole state, a failure has changed nothing (I6), and a
+  success exactly what the ADR says, compared with the descendants found by
+  following parents (I4, I5, I9). `FZKML_PROPTEST_CASES` sets how many.
+
+In the kernel:
+
+| Test | Checks |
+|---|---|
+| `caps.calls-from-ring3` | 35 calls from ring 3: slots the process was never granted are refused, and copy, mint, move, revoke, delete, identify, and the creation and killing of a child do what ADR 0007 says |
+| `caps.revoked-while-in-use` | A process that uses a capability all the time gets `EmptySlot` from the first call after the revocation |
+| `caps.threads-from-ring3` | 34 calls: every state and right the `thread_*` calls check |
+| `caps.thread-control` | A thread runs only while it is started and not suspended, restarts where it is reconfigured to, and a fault names the thread and stops the others |
+| `caps.kill-ends-threads` | When a kill returns, a running, a suspended and a never-started thread are gone |
+| `caps.thread-table-full` | With no room for another thread, creating one fails and leaves the slot empty |
+| `caps.teardown` | Killing a process with ten children and four threads empties their tables, and frames, heap and quota return to where they were |
+
+`tools/ci/os-kernel.sh` collects the `fzkml-caps:` lines into
+`capabilities.txt`: the evidence artifact.
+
+## IPC (KOS-306)
+
+`crates/fzkml-ipc` decides who meets whom and what each call returns. Its host
+tests cover queues, replies, timeouts, transfer of capabilities, revocation,
+death on either side and reports, and `random_traffic_loses_nothing` checks
+random traffic between eight threads that also time out and die: every message
+its sender was told is sent arrived once, unchanged. `FZKML_PROPTEST_CASES` sets
+how many runs.
+
+In the kernel:
+
+| Test | Checks |
+|---|---|
+| `ipc.calls-from-ring3` | 26 calls: timeouts, rights, notifications |
+| `ipc.reports` | A supervisor receives the FAULT and EXIT reports of a child on its fault endpoint |
+| `ipc.wakeups` | Killing the server, revoking the capability, destroying the endpoint and suspending the client each end the client's call with the right error |
+| `ipc.capability-transfer` | A full message with a copied and a moved capability arrives in another process, and nothing else in its buffer changes |
+| `ipc.round-trips` | Two processes make 10,000 calls without loss |
+| `ipc.million-messages` | The same with a million, by an optimised kernel, outside the suite |
+
+`tools/ci/os-kernel.sh` collects the `fzkml-ipc:` lines, latencies included, into
+`ipc-latency.txt`: the evidence artifact. The latencies are QEMU's, with software
+emulation, and say nothing about a real machine.
+
 ## Symbolising a kernel backtrace (KOS-210)
 
 A panic or fatal exception prints `fzkml-diag: build-id ...` and

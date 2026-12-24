@@ -160,12 +160,89 @@ pub(crate) fn with<R>(f: impl FnOnce(&mut Frames<'_>) -> R) -> Option<R> {
 #[allow(unsafe_code)]
 pub(crate) fn alloc_zeroed() -> Option<u64> {
     let phys = with(|f| f.alloc.allocate(0).ok())??;
+    // SAFETY: the frame was just allocated, so nothing else uses it.
+    unsafe { zero(phys) };
+    Some(phys)
+}
+
+/// Zero the frame at `phys` through the physmap.
+///
+/// # Safety
+///
+/// The caller owns the frame, which the allocator handed out, and nothing
+/// uses its contents.
+#[allow(unsafe_code)]
+unsafe fn zero(phys: u64) {
     let virt = (PHYSMAP.load(Relaxed) + phys) as *mut u8;
     // SAFETY: the allocator hands out only `Usable` RAM, which the physmap
-    // maps read/write; the frame was just allocated, so nothing else uses
-    // it; and `virt` is page-aligned with a whole page behind it.
+    // maps read/write; `virt` is page-aligned with a whole page behind it,
+    // and the caller owns the frame.
     unsafe { core::ptr::write_bytes(virt, 0, PAGE_SIZE as usize) };
-    Some(phys)
+}
+
+/// Free one frame that held a process's data, or a thread's kernel stack,
+/// and erase it first (ADR 0008, teardown).
+///
+/// # Safety
+///
+/// As for [`free`], and nothing may use the frame's contents any more: no
+/// mapping of it but the physmap's is in use.
+#[allow(unsafe_code)]
+pub(crate) unsafe fn free_erased(phys: u64) {
+    // SAFETY: the caller owns the frame and is done with it.
+    unsafe { zero(phys) };
+    free(phys, 0);
+}
+
+/// Copy `bytes` to the start of the frame at `phys`, which must have been
+/// allocated and not be mapped anywhere yet, through the physmap.
+///
+/// # Safety
+///
+/// The caller owns the frame, and nothing else uses its contents.
+#[allow(unsafe_code)]
+pub(crate) unsafe fn fill(phys: u64, bytes: &[u8]) {
+    assert!(bytes.len() <= PAGE_SIZE as usize);
+    let virt = (PHYSMAP.load(Relaxed) + phys) as *mut u8;
+    // SAFETY: as in `zero`; the length is at most the page, and `bytes` is
+    // not in a frame that only the caller owns.
+    unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), virt, bytes.len()) };
+}
+
+/// A page of ring 3's memory, reached through the physmap, a word at a time.
+/// User threads may write to it meanwhile, so what is read twice may differ.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SharedPage(*mut u64);
+
+impl SharedPage {
+    pub(crate) const WORDS: usize = PAGE_SIZE as usize / 8;
+
+    /// The frame at `phys`.
+    ///
+    /// # Safety
+    ///
+    /// It is a frame of RAM that a user address space maps, and it stays
+    /// allocated for as long as this is used.
+    #[allow(unsafe_code)]
+    pub(crate) unsafe fn new(phys: u64) -> SharedPage {
+        SharedPage((PHYSMAP.load(Relaxed) + phys) as *mut u64)
+    }
+
+    #[allow(unsafe_code)]
+    pub(crate) fn read(self, word: usize) -> u64 {
+        assert!(word < Self::WORDS);
+        // SAFETY: inside the page, which `new`'s caller vouched for and the
+        // physmap maps. Volatile, because no Rust reference to it exists and
+        // user code may write it at any time.
+        unsafe { self.0.wrapping_add(word).read_volatile() }
+    }
+
+    #[allow(unsafe_code)]
+    pub(crate) fn write(self, word: usize, value: u64) {
+        assert!(word < Self::WORDS);
+        // SAFETY: as for `read`; the frame holds only user data.
+        unsafe { self.0.wrapping_add(word).write_volatile(value) };
+    }
 }
 
 /// Free a block an allocation returned. A bad free is a kernel bug
