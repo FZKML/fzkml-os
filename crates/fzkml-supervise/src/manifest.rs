@@ -27,15 +27,24 @@
 //! main client
 //! ```
 //!
-//! - First the version, then the objects services share, then the services.
+//! - First the version, then the objects services share, then the services. An
+//!   object is an `endpoint`, a `notification`, or a `region`: read-only memory
+//!   with the contents of a file, as in `region inputs etc/inputs.cpio`.
 //!   `init` creates the objects and keeps them, so they outlive a service that
 //!   is started again, and its clients keep their capabilities.
 //! - A service has these lines, in this order: `file`, `memory` (its quota, for
 //!   everything it is and uses), `slots` (its capability table), `restart`,
 //!   any `grant`s by ascending slot, and `args` if it has any.
 //! - **A service holds what its grants list and nothing else.** In v0 that can
-//!   be a shared object, or `log`, the kernel's log. Nobody can be given a
-//!   right to pass on or create anything, or a device.
+//!   be a shared object; `log`, the kernel's log; or the service's own
+//!   `process` or `space`. Nobody can be given a right to pass a grant on, or a
+//!   device. A region can only be read, by everyone it is granted to.
+//! - A service that lends memory to its clients (ADR 0008) needs `grant 1
+//!   process create`, `grant 2 space control` and `grant` on its endpoint. With
+//!   the first it can create anything in its own quota, also processes, none of
+//!   which can hold more than it does. With the last it can hand to its clients
+//!   what it created, and nothing the manifest gave it, unless it moves that
+//!   away from itself.
 //! - `main`, if there is one, is last: when that service has ended for good,
 //!   `init` stops the others and ends with its status, or with 1 if it did not
 //!   end itself.
@@ -48,6 +57,9 @@ use core::fmt;
 use fzkml_abi::{MAX_ARGS, ObjectType, Right, slot};
 
 use crate::policy::Restart;
+
+/// The names that are no shared object's.
+const OWN: [&str; 3] = ["log", "process", "space"];
 
 /// The first line.
 pub const VERSION: &str = "fzkml-services 1";
@@ -71,8 +83,10 @@ pub const MAX_SLOTS: u32 = 1024;
 pub struct Object<'a> {
     /// What the manifest calls it.
     pub name: &'a str,
-    /// `Endpoint` or `Notification`.
+    /// `Endpoint`, `Notification` or `MemoryRegion`.
     pub kind: ObjectType,
+    /// For a region: the file in the initramfs with its contents. Else empty.
+    pub file: &'a str,
 }
 
 /// What a grant is of.
@@ -82,6 +96,10 @@ pub enum Source {
     Object(usize),
     /// The kernel's log.
     Log,
+    /// The service's own process, to create objects in.
+    Process,
+    /// The service's own address space, to map memory in.
+    Space,
 }
 
 /// A capability a service is given.
@@ -252,8 +270,12 @@ impl<'a> Parser<'a> {
             return Ok(());
         }
         match word {
-            "endpoint" => self.object(rest, ObjectType::Endpoint),
-            "notification" => self.object(rest, ObjectType::Notification),
+            "endpoint" => self.object(rest, ObjectType::Endpoint, ""),
+            "notification" => self.object(rest, ObjectType::Notification, ""),
+            "region" => {
+                let (name, file) = rest.split_once(' ').ok_or(Problem::Form)?;
+                self.object(name, ObjectType::MemoryRegion, path(file)?)
+            }
             "service" => self.service(rest),
             "grant" => self.grant(rest),
             "args" => self.args(rest),
@@ -266,19 +288,19 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn object(&mut self, text: &'a str, kind: ObjectType) -> Result<(), Problem> {
+    fn object(&mut self, text: &'a str, kind: ObjectType, file: &'a str) -> Result<(), Problem> {
         if !self.out.services.is_empty() {
             return Err(Problem::Unexpected);
         }
         let name = name(text)?;
         // A grant could not tell it from the log.
-        if name == "log" || self.out.objects.iter().any(|o| o.name == name) {
+        if OWN.contains(&name) || self.out.objects.iter().any(|o| o.name == name) {
             return Err(Problem::Duplicate);
         }
         if self.out.objects.len() == MAX_OBJECTS {
             return Err(Problem::TooMany);
         }
-        self.out.objects.push(Object { name, kind });
+        self.out.objects.push(Object { name, kind, file });
         Ok(())
     }
 
@@ -307,12 +329,7 @@ impl<'a> Parser<'a> {
     fn head(&mut self, text: &'a str) -> Result<(), Problem> {
         let s = self.out.services.last_mut().ok_or(Problem::Unexpected)?;
         match HEAD[self.head] {
-            "file" => {
-                if text.is_empty() || text.contains(' ') {
-                    return Err(Problem::Form);
-                }
-                s.file = text;
-            }
+            "file" => s.file = path(text)?,
             "memory" => {
                 let (digits, unit) = match text.strip_suffix('K') {
                     Some(digits) => (digits, 1 << 10),
@@ -353,26 +370,37 @@ impl<'a> Parser<'a> {
             return Err(Problem::Form);
         };
         let at = number(at, 0, u32::MAX.into())? as u32;
-        let (source, allowed): (_, &[Right]) = if name == "log" {
-            (Source::Log, &[Right::Read, Right::Write])
-        } else {
-            let i = objects.iter().position(|o| o.name == name);
-            let i = i.ok_or(Problem::Unknown)?;
-            let allowed: &[Right] = match objects[i].kind {
-                ObjectType::Endpoint => &[Right::Send, Right::Receive, Right::Grant],
-                _ => &[Right::Send, Right::Receive],
-            };
-            (Source::Object(i), allowed)
+        let (source, allowed): (_, &[Right]) = match name {
+            "log" => (Source::Log, &[Right::Read, Right::Write]),
+            "process" => (Source::Process, &[Right::Create]),
+            "space" => (Source::Space, &[Right::Control]),
+            _ => {
+                let i = objects.iter().position(|o| o.name == name);
+                let i = i.ok_or(Problem::Unknown)?;
+                let allowed: &[Right] = match objects[i].kind {
+                    ObjectType::Endpoint => &[Right::Send, Right::Receive, Right::Grant],
+                    ObjectType::MemoryRegion => &[Right::Read],
+                    _ => &[Right::Send, Right::Receive],
+                };
+                (Source::Object(i), allowed)
+            }
         };
         // Slots below the first free one have a meaning (ADR 0008).
         let placed = match source {
             Source::Log => at == slot::LOG,
+            Source::Process => at == slot::PROCESS,
+            Source::Space => at == slot::ADDRESS_SPACE,
             Source::Object(_) => at >= slot::FIRST_DESCRIBED && at < s.slots,
         };
         if !placed || s.grants.last().is_some_and(|g| g.slot >= at) {
             return Err(Problem::Slot);
         }
-        if source == Source::Log && badge != 0 {
+        // Only what sends or signals has one.
+        let badged = match source {
+            Source::Log | Source::Process | Source::Space => false,
+            Source::Object(i) => objects[i].kind != ObjectType::MemoryRegion,
+        };
+        if !badged && badge != 0 {
             return Err(Problem::Form);
         }
         let mut rights = 0;
@@ -421,7 +449,9 @@ fn right_name(right: Right) -> &'static str {
         Right::Receive => "receive",
         Right::Grant => "grant",
         // Never allowed above.
-        Right::Execute | Right::Copy | Right::Control | Right::Create => "",
+        Right::Control => "control",
+        Right::Create => "create",
+        Right::Execute | Right::Copy => "",
     }
 }
 
@@ -429,6 +459,14 @@ fn name(text: &str) -> Result<&str, Problem> {
     let plain = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-';
     if text.is_empty() || text.len() > MAX_NAME || !text.bytes().all(plain) {
         return Err(Problem::Name);
+    }
+    Ok(text)
+}
+
+/// The name of a file in the initramfs.
+fn path(text: &str) -> Result<&str, Problem> {
+    if text.is_empty() || text.contains(' ') {
+        return Err(Problem::Form);
     }
     Ok(text)
 }
