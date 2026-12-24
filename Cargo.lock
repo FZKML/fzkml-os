@@ -420,6 +420,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "fzkml-test-files-client"
+version = "0.0.0"
+dependencies = [
+ "fzkml-runtime",
+ "fzkml-vfs",
+]
+
+[[package]]
 name = "fzkml-test-hello"
 version = "0.0.0"
 dependencies = [
@@ -520,6 +528,24 @@ version = "0.0.0"
 dependencies = [
  "fzkml-runtime",
  "zerocopy",
+]
+
+[[package]]
+name = "fzkml-vfs"
+version = "0.0.0"
+dependencies = [
+ "fzkml-cpio",
+ "fzkml-runtime",
+ "zerocopy",
+]
+
+[[package]]
+name = "fzkml-vfsd"
+version = "0.0.0"
+dependencies = [
+ "fzkml-cpio",
+ "fzkml-runtime",
+ "fzkml-vfs",
 ]
 
 [[package]]

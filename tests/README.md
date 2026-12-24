@@ -260,6 +260,24 @@ The script also compares what `init` logged, every event in order, with
 `services/restart.log` and `services/bad-services.log`. In these images nobody else can
 write to the log. `lifecycle.txt` is the evidence artifact.
 
+## Files (KOS-407)
+
+`crates/fzkml-vfs` is tested on the host: who may open which path, where reads end, that a
+handle is good for one file until it is closed, that no badge is used twice, and 100,000
+random requests against a model.
+
+`os-kernel.sh` boots `init` with `services/files.services` on both boot paths:
+
+- `client` reads a file through `vfs` and compares it with the same file from the manifest.
+  It is refused every path outside its grant, cannot make a handle, and gets an answer when
+  it offers no slot for one.
+- It gives a handle to `other`, which has no other way to a file. `other` reads it, and is
+  refused once it is closed.
+- `again` ends twice with as many files open as it may have, and each new run can
+  open as many again.
+
+What `init` logged is compared with `services/files.log`. This is an emulator result.
+
 ## The verify protocol (KOS-315)
 
 `crates/fzkml-verifyd` is tested on the host with buffers that record what is done to

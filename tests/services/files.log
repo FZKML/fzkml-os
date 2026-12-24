@@ -1,0 +1,12 @@
+FZKML-INIT manifest services=4
+FZKML-INIT start service=vfs run=1 left=0
+FZKML-INIT start service=client run=1 left=0
+FZKML-INIT start service=other run=1 left=0
+FZKML-INIT start service=again run=1 left=2
+FZKML-INIT exit service=again run=1 status=7
+FZKML-INIT start service=again run=2 left=1
+FZKML-INIT exit service=again run=2 status=7
+FZKML-INIT start service=again run=3 left=0
+FZKML-INIT exit service=client run=1 status=0
+FZKML-INIT finished service=client
+FZKML-INIT stop status=0
