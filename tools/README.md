@@ -44,6 +44,9 @@ Host-side tools.
   session records (`schemas/lab-*-v1.json`) and refuses one that its files do
   not support. `power_cuts.py` plans, runs and judges power cuts during commits
   (KOS-411; `docs/hardware/power-cut.md`).
+- `multinode/`: `cluster.py` boots several QEMU machines on one network that
+  loses, repeats, reorders or cuts traffic on purpose; `rounds.py` checks the
+  record of a round over them (KOS-511; `docs/multi-node.md`).
 - `fixtures/pilot-a1/`: import, verification and hosted baseline for the
   pilot-a1 fixtures (KOS-012); see `fixtures/pilot-a1/README.md`.
   `compare_baseline.py` compares a fresh hosted baseline with the stored one

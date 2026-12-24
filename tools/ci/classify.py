@@ -222,6 +222,7 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("tools/fixtures/*", ("fixtures",)),
     ("tools/porting/*", ("fixtures",)),
     ("tools/hardware/*", ("test-matrix",)),
+    ("tools/multinode/*", ("test-matrix",)),
     ("tools/README.md", ()),
     # Tests and their stubs boot under QEMU.
     ("tests/*", ("build", "qemu", "kernel")),

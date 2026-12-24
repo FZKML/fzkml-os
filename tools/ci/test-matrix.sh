@@ -22,6 +22,7 @@ rm -f "$out/result.json"
 printf '\n== generator tests\n'
 python3 -I -m unittest discover -s tools/matrix -p 'test_*.py'
 python3 -I -m unittest discover -s tools/hardware -p 'test_*.py'
+python3 -I -m unittest discover -s tools/multinode -p 'test_*.py'
 
 printf '\n== lab records\n'
 if ! python3 -I tools/hardware/records.py check-all evidence/lab; then

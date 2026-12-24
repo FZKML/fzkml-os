@@ -1,0 +1,11 @@
+{
+  "memory_mib": 512,
+  "fault_after_line": "round: proofs accepted",
+  "fault_seconds": 5,
+  "done_line": "round: done",
+  "nodes": [
+    {"name": "node-a", "firmware": "uefi", "mac": "52:54:00:00:86:01", "uuid": "00000000-0000-4000-8000-000000008601", "disk": "disk.img", "roles": ["authority"]},
+    {"name": "node-b", "firmware": "uefi", "mac": "52:54:00:00:86:02", "uuid": "00000000-0000-4000-8000-000000008602", "disk": "disk.img", "roles": ["client-1", "client-2", "client-3"]},
+    {"name": "node-c", "firmware": "legacy-bios", "mac": "52:54:00:00:86:03", "uuid": "00000000-0000-4000-8000-000000008603", "disk": "disk.img", "roles": ["recipient"]}
+  ]
+}

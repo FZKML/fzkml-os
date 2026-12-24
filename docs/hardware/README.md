@@ -42,7 +42,8 @@ or physical, and the plan for the lab.
 
 [`lab-checklist.md`](lab-checklist.md) is the step-by-step procedure for the
 bench, the firmware settings, the image and the two series of ten cold boots
-(KOS-111, KOS-112).
+(KOS-111, KOS-112). [`power-cut.md`](power-cut.md) is the procedure for power
+cuts during commits (KOS-411).
 
 ## Selection criteria
 
