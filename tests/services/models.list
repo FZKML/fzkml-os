@@ -1,0 +1,8 @@
+fzkml-models 1
+# KOS-605: one file under several numbers. Only the first can run.
+model 1 boot/models/glyphs-v0.fzmodel 1ad90d64289375b2bda4ec97528ec6fd6e342d27778bcee648f0c8fefc0165fc 65536 100000 5000000
+model 2 boot/models/glyphs-v0.fzmodel 1ad90d64289375b2bda4ec97528ec6fd6e342d27778bcee648f0c8fefc0165fc 64 100000 5000000
+model 3 boot/models/glyphs-v0.fzmodel 1ad90d64289375b2bda4ec97528ec6fd6e342d27778bcee648f0c8fefc0165fc 65536 100 5000000
+model 4 boot/models/glyphs-v0.fzmodel 0ad90d64289375b2bda4ec97528ec6fd6e342d27778bcee648f0c8fefc0165fc 65536 100000 5000000
+model 5 boot/models/glyphs-v0.fzmodel 1ad90d64289375b2bda4ec97528ec6fd6e342d27778bcee648f0c8fefc0165fc 65536 100000 0
+model 6 boot/etc/secret 1ad90d64289375b2bda4ec97528ec6fd6e342d27778bcee648f0c8fefc0165fc 65536 100000 0
