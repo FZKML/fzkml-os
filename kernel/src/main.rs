@@ -5,7 +5,8 @@
 //! BootInfo with `fzkml-boot-info` before reading anything from it, reports
 //! what the loader handed over, checks that no loader reservation overlaps
 //! usable memory, builds the frame allocator and prints its statistics
-//! (KOS-203, ADR 0006), requires an initramfs (KOS-107), and halts.
+//! (KOS-203, ADR 0006), requires an initramfs (KOS-107), and starts `init`
+//! from it (KOS-308).
 //!
 //! The `qemu-test` feature adds the harness's conventions (ADR 0005): the
 //! kernel ends the run through `isa-debug-exit`, and the command line
@@ -29,26 +30,35 @@ extern crate alloc;
 
 mod apic;
 mod arch;
+mod caps;
 mod clock;
 mod cpu;
 mod devmap;
 mod diag;
+mod entropy;
 mod exceptions;
 mod fb;
 mod font;
 mod frames;
 mod heap;
+mod init;
+mod ipc;
 mod irq;
 #[cfg(feature = "qemu-test")]
 mod ktest;
 mod platform;
+mod process;
+mod region;
+mod sched;
 mod serial;
 mod stack;
+mod syscall;
+mod usercopy;
 mod vm;
 
 use fzkml_boot_info::{
-    BOOT_SOURCE_BIOS, BOOT_SOURCE_UEFI, BootInfo, FLAG_INITRAMFS, HEADER_SIZE, MAX_TOTAL_SIZE,
-    MemoryKind, PAGE_SIZE,
+    BOOT_SOURCE_BIOS, BOOT_SOURCE_UEFI, BootInfo, BootInfoV1, FLAG_INITRAMFS, HEADER_SIZE,
+    MAX_TOTAL_SIZE, MemoryKind, PAGE_SIZE,
 };
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -73,7 +83,10 @@ pub extern "sysv64" fn _start(boot_info: *const u8) -> ! {
     serial::init();
     cpu::init();
     kprintln!();
-    kprintln!("FZKML kernel {VERSION} (source {SOURCE_REV})");
+    kprintln!(
+        "FZKML kernel {VERSION} (source {SOURCE_REV}){}",
+        entropy::BANNER
+    );
 
     let info = match boot_info_bytes(boot_info).map(fzkml_boot_info::parse) {
         Some(Ok(info)) => info,
@@ -87,17 +100,23 @@ pub extern "sysv64" fn _start(boot_info: *const u8) -> ! {
             arch::exit_qemu(EXIT_FAIL)
         }
     };
+    entropy::init(&info);
+    // `kernel_main` erases the firmware's seed, when `info` is gone.
     // The console needs BootInfo, so it starts after validation, and the
     // banner, already on serial, is drawn again on screen.
     match fb::init(&info) {
         Ok(()) => {
             use core::fmt::Write as _;
-            let _ = writeln!(fb::Console, "FZKML kernel {VERSION} (source {SOURCE_REV})");
+            let _ = writeln!(
+                fb::Console,
+                "FZKML kernel {VERSION} (source {SOURCE_REV}){}",
+                entropy::BANNER
+            );
         }
         Err(why) => kprintln!("framebuffer: {why}; serial only"),
     }
     let h = info.header();
-    diag::set_boot_stack(
+    diag::set_stack(
         h.physmap_virt_base.get() + h.stack_phys.get(),
         h.physmap_virt_base.get() + h.stack_phys.get() + h.stack_size.get(),
     );
@@ -163,7 +182,7 @@ pub extern "sysv64" fn _start(boot_info: *const u8) -> ! {
         Ok(st) => st,
         Err(e) => fail("boot-stack", e),
     };
-    diag::set_boot_stack(main_stack.bottom, main_stack.top);
+    diag::set_stack(main_stack.bottom, main_stack.top);
     kprintln!(
         "vm: running on guarded stack {:#x}-{:#x}; ist stacks guarded",
         main_stack.bottom,
@@ -174,6 +193,7 @@ pub extern "sysv64" fn _start(boot_info: *const u8) -> ! {
 
 /// The rest of boot, on the guarded stack, with the kernel's own tables.
 extern "sysv64" fn kernel_main(boot_info: u64) -> ! {
+    erase_entropy_seed(boot_info as *mut u8);
     // Validated in `_start`; the BootInfo range is still mapped in the
     // kernel's physmap at the same address.
     let Some(Ok(info)) = boot_info_bytes(boot_info as *const u8).map(fzkml_boot_info::parse) else {
@@ -181,6 +201,21 @@ extern "sysv64" fn kernel_main(boot_info: u64) -> ! {
         arch::exit_qemu(EXIT_FAIL)
     };
     platform::init(&info);
+    usercopy::init();
+    syscall::init();
+    caps::init();
+    match sched::init() {
+        Ok(idle) => kprintln!(
+            "sched: {} threads at most, tick {} Hz, slice {} ticks; idle thread {idle}",
+            sched::MAX_THREADS,
+            sched::TICK_HZ,
+            fzkml_sched::SLICE_TICKS
+        ),
+        Err(e) => {
+            kprintln!("FZKML-KERNEL-ERROR sched: {e}");
+            arch::exit_qemu(EXIT_FAIL)
+        }
+    }
 
     let cmdline = info.cmdline();
     if cmdline.split(' ').any(|w| w == "fzkml.test=panic") {
@@ -204,8 +239,12 @@ extern "sysv64" fn kernel_main(boot_info: u64) -> ! {
     }
     #[cfg(feature = "qemu-test")]
     ktest::run_selected(&info);
-    kprintln!("kernel: nothing more to do; halting");
-    arch::halt()
+    // Without a timer there is no preemption, and nothing would wake.
+    if let Err(e) = sched::start() {
+        kprintln!("FZKML-KERNEL-ERROR sched: {e}");
+        arch::halt()
+    }
+    init::run(&info)
 }
 
 /// The first loader reservation (kernel image, BootInfo, page-table root,
@@ -242,6 +281,18 @@ fn reservation_overlapping_usable(info: &BootInfo<'_>) -> Option<(&'static str, 
                     && u128::from(start) < e.end()
             })
     })
+}
+
+/// Erase the firmware's entropy seed, which `entropy::init` has read (ADR
+/// 0003). BootInfo stays valid without it.
+#[allow(unsafe_code)]
+fn erase_entropy_seed(boot_info: *mut u8) {
+    let seed = boot_info.wrapping_add(core::mem::offset_of!(BootInfoV1, entropy_seed));
+    // SAFETY: `_start` validated the BootInfo here, so the header is mapped
+    // and writable. It left what referred to it on the stack it was called
+    // on, which nothing runs on any more, and `kernel_main` has yet to read
+    // it.
+    unsafe { seed.cast::<[u8; 32]>().write_volatile([0; 32]) };
 }
 
 /// The BootInfo bytes `RDI` points at, or `None` for a null pointer.

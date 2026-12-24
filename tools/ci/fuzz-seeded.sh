@@ -22,6 +22,8 @@ cases=(
   "fzkml-boot-info validate tests/vectors/valid-*.bin MemoryMapOverlap"
   "fzkml-elf parse tests/corpus/valid-*.elf SegmentsOverlap"
   "fzkml-acpi tables tests/corpus/*.bin local-APIC-alignment"
+  "fzkml-syscall dispatch tests/corpus/*.bin 32-bit-arguments"
+  "fzkml-cpio cpio tests/corpus/*.cpio absolute-paths"
 )
 
 nightly="$(cargo run -q -p fzkml-deps-ledger --locked -- tool-version rust-nightly)"
@@ -46,6 +48,12 @@ edits = [
     ("fzkml-acpi/src/lib.rs",
      'return Err(bad("local APIC address is not page aligned"));',
      ""),
+    ("fzkml-syscall/src/lib.rs",
+     "if bits < 64 && a >> bits != 0 {",
+     "if i >= call.arg_count() && a != 0 {"),
+    ("fzkml-cpio/src/lib.rs",
+     '!matches!(part, "" | "." | "..")',
+     '!matches!(part, "." | "..")'),
 ]
 for path, old, new in edits:
     text = open(f"{root}/{path}").read()

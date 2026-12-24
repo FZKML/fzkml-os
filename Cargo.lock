@@ -219,6 +219,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "fzkml-cap"
+version = "0.0.0"
+dependencies = [
+ "fzkml-abi",
+]
+
+[[package]]
+name = "fzkml-cpio"
+version = "0.0.0"
+
+[[package]]
 name = "fzkml-deps-ledger"
 version = "0.1.0"
 dependencies = [
@@ -231,16 +242,47 @@ name = "fzkml-elf"
 version = "0.0.0"
 
 [[package]]
+name = "fzkml-entropy"
+version = "0.0.0"
+dependencies = [
+ "fzkml-abi",
+ "sha2",
+]
+
+[[package]]
+name = "fzkml-ipc"
+version = "0.0.0"
+dependencies = [
+ "fzkml-abi",
+ "fzkml-cap",
+]
+
+[[package]]
 name = "fzkml-kernel"
 version = "0.0.0"
 dependencies = [
+ "fzkml-abi",
  "fzkml-acpi",
  "fzkml-allocator",
  "fzkml-boot-info",
+ "fzkml-cap",
+ "fzkml-cpio",
+ "fzkml-elf",
+ "fzkml-entropy",
+ "fzkml-ipc",
+ "fzkml-maps",
  "fzkml-memory",
  "fzkml-paging",
+ "fzkml-sched",
  "fzkml-sync",
+ "fzkml-syscall",
+ "sha2",
+ "zerocopy",
 ]
+
+[[package]]
+name = "fzkml-maps"
+version = "0.0.0"
 
 [[package]]
 name = "fzkml-memory"
@@ -253,6 +295,7 @@ dependencies = [
 name = "fzkml-mkimage"
 version = "0.1.0"
 dependencies = [
+ "fzkml-cpio",
  "serde_json",
  "sha2",
 ]
@@ -272,6 +315,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "fzkml-sched"
+version = "0.0.0"
+
+[[package]]
 name = "fzkml-symbolize"
 version = "0.1.0"
 dependencies = [
@@ -287,6 +334,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "fzkml-syscall"
+version = "0.0.0"
+dependencies = [
+ "fzkml-abi",
+]
+
+[[package]]
 name = "fzkml-test-stub-boot"
 version = "0.0.0"
 dependencies = [
@@ -298,6 +352,14 @@ dependencies = [
 [[package]]
 name = "fzkml-test-stub-efi"
 version = "0.0.0"
+
+[[package]]
+name = "fzkml-test-stub-init"
+version = "0.0.0"
+dependencies = [
+ "fzkml-abi",
+ "fzkml-cpio",
+]
 
 [[package]]
 name = "fzkml-unsafe-audit"

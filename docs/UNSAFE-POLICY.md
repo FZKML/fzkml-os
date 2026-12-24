@@ -35,11 +35,12 @@ assembly is covered by the same rule.
 
 | Crate | Path | Why |
 |---|---|---|
-| `fzkml-kernel` | `kernel/` | Kernel entry symbol, port I/O, framebuffer and device window mappings, CPU tables, exception and interrupt entry, APIC, HPET and MSR access, its own page tables, PAT and CR3 load, and the switch to guarded stacks (KOS-205); later the rest of the x86-64 architecture layer |
+| `fzkml-kernel` | `kernel/` | Kernel entry symbol, port I/O, framebuffer and device window mappings, CPU tables, exception and interrupt entry, APIC, HPET and MSR access, its own page tables, PAT and CR3 load, the switch to guarded stacks (KOS-205), the heap (KOS-207) and the context switch (KOS-209); later the rest of the x86-64 architecture layer, user address spaces and their erasure, the entry to ring 3, the copy routine for user memory and the system call entry |
 | `fzkml-test-stub-efi` | `tests/stubs/efi/` | UEFI entry symbol and port I/O for the QEMU harness stub; test-only |
 | `fzkml-boot-uefi` | `boot/uefi/` | UEFI loader: firmware calls, control registers, page-table switch and the jump to the kernel |
 | `fzkml-boot-bios` | `boot/bios/` | BIOS loader: real-mode and long-mode assembly, physical memory at fixed addresses, control registers, page-table switch and the jump to the kernel |
 | `fzkml-test-stub-boot` | `tests/stubs/kernel-boot/` | UEFI calls, control registers, page-table switch and the jump to the kernel, for the QEMU stub that boots the kernel skeleton; test-only, superseded by the loader (KOS-104) |
+| `fzkml-test-stub-init` | `tests/stubs/init/` | Entry symbol, the `syscall` instruction and reads of its own memory, for the ring 3 program that checks how the kernel starts `init` (KOS-308); test-only |
 | `fzkml-sync` | `crates/fzkml-sync/` | Lock primitives (`Send`/`Sync` impls, `UnsafeCell` access) and interrupt masking (`pushfq`, `cli`, `sti`); admitted in KOS-208 |
 
 ### Expected to join, each by its own reviewed PR

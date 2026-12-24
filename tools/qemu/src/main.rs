@@ -6,6 +6,7 @@
 //!                --out DIR [--payload test-stub|kernel] [--expect OUTCOME]
 //!                [--artifact ROLE=PATH]... [--artifact-version ROLE=VERSION]...
 //!                [--timeout-secs N] [--memory-mib N] [--cpus N] [--accel tcg|kvm]
+//!                [--cpu MODEL] [--rng none|virtio]
 //!                [--pins FILE] [--allow-unpinned] [--qemu PROGRAM]
 //!                [--display none|std-vga] [--screenshot-on SERIAL-LINE]
 //! fzkml-qemu validate RECORD...
@@ -22,6 +23,11 @@
 //! as the serial log contains LINE, saves it as `screenshot.ppm` and lists
 //! it in the record (schema 1.1.0). A run that ends before the screenshot
 //! was taken is recorded as `error`.
+//!
+//! `--cpu` is QEMU's `-cpu`, for example `qemu64,+rdrand`; the record has it in
+//! its command line. `--rng virtio` adds a device from which OVMF gets
+//! `EFI_RNG_PROTOCOL`, and the loader a seed. The state of the kernel's entropy, from its last
+//! `fzkml-entropy: STATE SOURCES` line, is in the record too (schema 1.2.0).
 
 mod bootsector;
 mod record;
@@ -35,7 +41,7 @@ use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use record::{
-    Artifact, Environment, Exit, Firmware, FirmwareFile, Machine, Outcome, Panic, Record,
+    Artifact, Entropy, Environment, Exit, Firmware, FirmwareFile, Machine, Outcome, Panic, Record,
     Screenshot, Serial, TestResult,
 };
 use serde_json::Value;
@@ -50,6 +56,7 @@ const EXIT_FAIL: u8 = 0x11;
 /// Serial markers (docs/adr/0005).
 const TEST_MARKER: &str = "fzkml-test: ";
 const PANIC_MARKER: &str = "fzkml-panic: ";
+const ENTROPY_MARKER: &str = "fzkml-entropy: ";
 /// Default firmware file locations on Ubuntu 24.04, used by `print-pins`.
 const DEFAULT_FIRMWARE: &[(&str, &str, &str, &str)] = &[
     ("ovmf", "ovmf", "code", "/usr/share/OVMF/OVMF_CODE_4M.fd"),
@@ -297,6 +304,8 @@ fn cmd_run(args: &[String]) -> Result<u8> {
         "memory-mib",
         "cpus",
         "accel",
+        "cpu",
+        "rng",
         "pins",
         "allow-unpinned",
         "qemu",
@@ -381,11 +390,22 @@ fn cmd_run(args: &[String]) -> Result<u8> {
         "-device".into(),
         DEBUG_EXIT_DEVICE.into(),
     ];
+    if let Some(cpu) = f.one("cpu")? {
+        qemu_args.extend(["-cpu".into(), cpu.into()]);
+    }
     let mut devices = vec![
         DEBUG_EXIT_DEVICE.to_string(),
         "isa-debugcon,iobase=0x402".into(),
         "com1".into(),
     ];
+    match f.one("rng")?.unwrap_or("none") {
+        "none" => {}
+        "virtio" => {
+            qemu_args.extend(["-device".into(), "virtio-rng-pci".into()]);
+            devices.push("virtio-rng-pci".into());
+        }
+        other => return Err(format!("--rng must be none or virtio, not {other}")),
+    }
     if display == "std-vga" {
         qemu_args.extend(["-device".into(), "VGA".into()]);
         devices.push("VGA".into());
@@ -614,6 +634,7 @@ fn cmd_run(args: &[String]) -> Result<u8> {
         },
         tests,
         panic,
+        entropy: parse_entropy(&serial_text),
         environment: Environment {
             harness: HARNESS,
             harness_version: env!("CARGO_PKG_VERSION"),
@@ -694,6 +715,20 @@ fn parse_serial(text: &str) -> (Vec<TestResult>, Panic) {
         }
     }
     (tests, panic)
+}
+
+/// What the kernel last said about its entropy.
+fn parse_entropy(text: &str) -> Option<Entropy> {
+    let (state, sources) = text
+        .lines()
+        .rev()
+        .find_map(|l| l.strip_prefix(ENTROPY_MARKER))?
+        .trim_end()
+        .split_once(' ')?;
+    Some(Entropy {
+        state: state.into(),
+        sources: sources.into(),
+    })
 }
 
 fn valid_test_name(name: &str) -> bool {
