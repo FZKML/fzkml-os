@@ -280,6 +280,12 @@ read, so that the client sees whether these are the ones it wrote.
 
 What `init` logged is compared with `services/verify.log`.
 
+## Native against hosted verdicts (KOS-316)
+
+`tools/conformance/verify_vectors.py` needs a checkout of upstream with the portable
+verifier. [docs/porting/verifyd.md](../docs/porting/verifyd.md) has its result and what
+it does not show.
+
 ## Symbolising a kernel backtrace (KOS-210)
 
 A panic or fatal exception prints `fzkml-diag: build-id ...` and

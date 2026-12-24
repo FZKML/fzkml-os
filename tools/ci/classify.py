@@ -225,6 +225,8 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("tools/fixtures/*", ("fixtures",)),
     ("tools/porting/*", ("fixtures",)),
     ("tools/hardware/*", ("test-matrix",)),
+    # Run by hand until upstream's verifier has a pin (KOS-316).
+    ("tools/conformance/*", ()),
     ("tools/README.md", ()),
     # Tests and their stubs boot under QEMU.
     ("tests/*", ("build", "qemu", "kernel")),

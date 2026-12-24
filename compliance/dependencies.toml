@@ -83,6 +83,11 @@ role = "guest-test"
 target = "x86_64-unknown-none"
 
 [[workspace]]
+name = "fzkml-test-verify-vectors"
+role = "guest-test"
+target = "x86_64-unknown-none"
+
+[[workspace]]
 name = "fzkml-test-echo"
 role = "guest-test"
 target = "x86_64-unknown-none"
