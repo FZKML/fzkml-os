@@ -276,5 +276,5 @@ in order, with the codes of the upstream manifest.
 |---|---|---|
 | #67, #78 | Drivers for the PCI IDs recorded in section 3 | The IDs are measured and #65 works |
 | #60 | Section 8 | #59 (native verifier) and #28 |
-| #73 | A fixed number of power cuts during commits, on the dedicated disks only; the number is set before the first cut | #72 and #67 |
+| #73 | [Power cuts during commits](power-cut.md), on a dedicated disk only | #72 and #67 |
 | #86 | At least three independently booted nodes, with the map of role, key and input to machine | #85 and #78 |
