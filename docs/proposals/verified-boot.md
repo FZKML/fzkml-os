@@ -1,7 +1,7 @@
 # Proposal: signed images and verified boot (KOS-702)
 
-Status: **proposal, not implemented.** The maintainer decided V1 and V3 below on
-2026-12-24; the rest is open. Issue:
+Status: **proposal, not implemented.** The maintainer has decided V1, V3 and V7
+below; the rest is open. Issue:
 [#98](https://github.com/FZKML/fzkml-os/issues/98). The policy belongs to ADR
 0014 ([#97](https://github.com/FZKML/fzkml-os/issues/97)), which is not
 written. This is input to it. No production key exists, and nothing here
@@ -64,8 +64,9 @@ exactly 64 + 48*n* + 100 bytes, so at most 312.
 | 20 | 4 | Machine | The ELF `e_machine` value; 62 for x86-64 |
 | 24 | 4 | Profile | 1 production, 2 development |
 | 28 | 4 | Reserved | 0 |
-| 32 | 8 | Security version | At least 1; see "Rollback" |
-| 40 | 24 | Reserved | 0 |
+| 32 | 8 | Image version | At least 1 |
+| 40 | 8 | Floor the image asks for | 1 to the image version; see "Rollback" |
+| 48 | 16 | Reserved | 0 |
 
 **Entry, 48 bytes,** in strictly increasing kind order
 
@@ -106,8 +107,8 @@ The model checks in this order and reports the first failure as
 1. **Framing:** length, magic, version, entry count, size.
 2. **Authenticity:** algorithm, key ID, signature.
 3. **Contents, now authenticated:** reserved fields, machine, profile,
-   security version, entry kinds and order.
-4. **Rollback:** the security version is at least the floor.
+   image version and floor, entry kinds and order.
+4. **Rollback:** the image version is not below the floor in force.
 5. **Files:** size and SHA-256 of each one. A listed file must exist. A file
    on disk that is not listed is refused too.
 
@@ -178,28 +179,45 @@ the **next** key.
 
 ## Rollback
 
-A signed old image is still signed. The **security version** goes up only when
-a release fixes something that must not come back. The loader refuses a
-version below a **floor**.
+A signed old image is still signed, so the loader refuses images below a
+**floor**. The manifest has two numbers, both signed:
+
+- The **image version** goes up with every release.
+- The **floor it asks for** is the oldest version that may still boot once this
+  release is confirmed. Most releases leave it alone. One that closes a
+  security hole sets it to its own version.
+
+Two numbers are needed when a release writes a new data format. It asks for the
+release before it, which can read that format, and so keeps a way back. With a
+single number, confirming the new release would shut the older one out.
+
+| Release | Data format | Version | Asks for |
+|---|---|---|---|
+| Reads old and new | Writes old | 2 | 1 |
+| Reads old and new | Writes new | 3 | 2: version 1 could not read the data |
+
+A floor above the image's own version is refused as malformed, because
+confirming such an image would lock it out.
 
 ```rust
 pub trait RollbackFloor {
-    /// The lowest security version that may boot. An error refuses the boot.
+    /// The lowest image version that may boot. An error refuses the boot.
     fn floor(&mut self) -> Result<u64, FloorError>;
 }
 ```
 
-- The loader only reads the floor. Raising it is the updater's job
-  (KOS-703, [#99](https://github.com/FZKML/fzkml-os/issues/99)), after the new
-  slot has booted successfully.
-- The floor used is the larger of a constant built into the loader and the
+- The loader only reads the stored floor, and ignores the one the image asks
+  for. Raising the stored floor to it is the updater's job (KOS-703,
+  [#99](https://github.com/FZKML/fzkml-os/issues/99)), after the new slot has
+  booted and been confirmed. It is never lowered.
+- The floor in force is the larger of a constant built into the loader and the
   stored value. A stored value that cannot be read refuses the boot.
 - **A floor stored on the disk does not stop an attacker who can write the
   disk.** Real protection needs a TPM NV counter or similar hardware. Until
   then only the built-in constant can be relied on, and only as far as the
   loader itself is protected.
-- Raising the floor makes the older A/B slot unbootable if its version is
-  lower. #99 must raise it only when that is acceptable.
+- A build whose loader has a built-in floor above the version of the image
+  shipped with it must fail.
 
 ## Code size and dependency
 
@@ -226,7 +244,8 @@ code.
 **Exist now, for the model** (`tools/ci/test_boot_manifest.py`): RFC 8032
 vectors; every single-bit change and every truncation of a manifest;
 malformed but correctly signed manifests; changed, missing, added and swapped
-files; wrong, retired and missing keys; mixed profiles; rollback.
+files; wrong, retired and missing keys; mixed profiles; rollback, a change
+of data format, and a floor an image could lock itself out with.
 
 **Needed with the implementation:**
 
@@ -272,3 +291,4 @@ Each step is a separate pull request, after ADR 0014 is accepted.
 | V4 | Is the BIOS path allowed in a production profile, given that nothing checks its loader? | Proposed: Yes, but never described as verified boot |
 | V5 | Admit `ed25519-dalek` with the serial backend? | Proposed: Decide in the dependency review |
 | V6 | Who keeps the two production keys, and where? | Proposed: Two places, not both reachable by one person |
+| V7 | One number against downgrades, or a version and a floor? | **Decided 2026-12-25:** a version and a separate floor. ADR 0014 lists it as R7 |

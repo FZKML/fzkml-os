@@ -7,7 +7,7 @@ can be reviewed against something that runs, and so a later Rust parser has
 an independently written encoder and checker to be tested against.
 
     boot_manifest.py payload --kernel K [--initrd I] [--cmdline C]
-        --security-version N --profile development --key-id HEX --out P
+        --version N --floor N --profile development --key-id HEX --out P
     boot_manifest.py attach --payload P --signature S --out MANIFEST.BIN
     boot_manifest.py dev-sign ... --out MANIFEST.BIN
     boot_manifest.py check MANIFEST.BIN --kernel K [--initrd I] [--cmdline C]
@@ -32,7 +32,7 @@ import sys
 
 MAGIC = b"FZKMANIF"
 VERSION = 1
-HEADER = struct.Struct("<8s6IQ24s")  # 64 bytes
+HEADER = struct.Struct("<8s6IQQ16s")  # 64 bytes
 ENTRY = struct.Struct("<IIQ32s")  # 48 bytes
 TRAILER = struct.Struct("<I32s64s")  # 100 bytes
 SIGNATURE_LEN = 64
@@ -57,7 +57,7 @@ ERRORS = (
     "BadLength", "BadMagic", "UnsupportedVersion", "BadEntryCount", "BadSignedSize",
     "UnsupportedAlgorithm", "UnknownKey", "BadSignature",
     # From here on every byte read is authenticated.
-    "ReservedNotZero", "WrongMachine", "WrongProfile", "BadSecurityVersion",
+    "ReservedNotZero", "WrongMachine", "WrongProfile", "BadImageVersion", "BadFloor",
     "UnknownKind", "BadEntryOrder", "MissingKernel",
     "RollbackUnavailable", "Rollback",
     "FileMissing", "FileNotListed", "FileSize", "FileDigest",
@@ -194,7 +194,7 @@ def dev_anchor(n: int) -> Anchor:
 # --- The manifest ----------------------------------------------------------
 
 
-def payload(files: dict[int, bytes], security_version: int, profile: int, key: bytes,
+def payload(files: dict[int, bytes], image_version: int, floor: int, profile: int, key: bytes,
             machine: int = MACHINE_X86_64) -> bytes:
     """Everything before the signature: header, entries, algorithm, key ID."""
     entries = b"".join(
@@ -202,8 +202,21 @@ def payload(files: dict[int, bytes], security_version: int, profile: int, key: b
         for kind, data in sorted(files.items())
     )
     header = HEADER.pack(MAGIC, VERSION, HEADER.size + len(entries), len(files), machine,
-                         profile, 0, security_version, bytes(24))
+                         profile, 0, image_version, floor, bytes(16))
     return header + entries + struct.pack("<I", ALG_ED25519) + key
+
+
+@dataclasses.dataclass(frozen=True)
+class Image:
+    """What a verified manifest says about its image."""
+
+    version: int
+    floor: int
+
+
+def raised_floor(stored: int, confirmed: Image) -> int:
+    """The stored floor after `confirmed` has booted and been confirmed."""
+    return max(stored, confirmed.floor)
 
 
 def signed_message(body: bytes) -> bytes:
@@ -211,15 +224,18 @@ def signed_message(body: bytes) -> bytes:
 
 
 def verify(manifest: bytes, files: dict[int, bytes], anchors: tuple[Anchor, ...],
-           floor: int | None, machine: int = MACHINE_X86_64) -> int:
-    """The security version, or `Refused`. There is no third outcome.
+           stored_floor: int | None, builtin_floor: int = 1,
+           machine: int = MACHINE_X86_64) -> Image:
+    """The image's version and floor, or `Refused`. There is no third outcome.
 
-    `floor` is the lowest security version allowed, or None when the store
-    that keeps it could not be read, which refuses the image.
+    An image older than either floor is refused. `stored_floor` is None when
+    the store that keeps it could not be read, which refuses every image.
+    The image's own floor changes nothing here: it is what the system raises
+    the stored floor to once this image is confirmed.
     """
     if not MIN_LEN <= len(manifest) <= MAX_LEN:
         raise Refused("BadLength", str(len(manifest)))
-    (magic, version, signed, count, got_machine, profile, reserved, security_version,
+    (magic, version, signed, count, got_machine, profile, reserved, image_version, floor,
      reserved2) = HEADER.unpack_from(manifest)
     if magic != MAGIC:
         raise Refused("BadMagic")
@@ -245,8 +261,11 @@ def verify(manifest: bytes, files: dict[int, bytes], anchors: tuple[Anchor, ...]
         raise Refused("WrongMachine", str(got_machine))
     if profile != anchor.profile:
         raise Refused("WrongProfile", str(profile))
-    if security_version == 0:
-        raise Refused("BadSecurityVersion")
+    if image_version == 0:
+        raise Refused("BadImageVersion")
+    if not 1 <= floor <= image_version:
+        # Above its own version, confirming the image would lock it out.
+        raise Refused("BadFloor", f"{floor}, version {image_version}")
     kinds = [e[0] for e in entries]
     if any(k not in KINDS for k in kinds):
         raise Refused("UnknownKind", str(kinds))
@@ -254,10 +273,10 @@ def verify(manifest: bytes, files: dict[int, bytes], anchors: tuple[Anchor, ...]
         raise Refused("BadEntryOrder", str(kinds))
     if kinds[0] != KERNEL:
         raise Refused("MissingKernel")
-    if floor is None:
+    if stored_floor is None:
         raise Refused("RollbackUnavailable")
-    if security_version < floor:
-        raise Refused("Rollback", f"{security_version} < {floor}")
+    if image_version < (lowest := max(stored_floor, builtin_floor)):
+        raise Refused("Rollback", f"{image_version} < {lowest}")
     for kind, _, size, digest in entries:
         if kind not in files:
             raise Refused("FileMissing", KINDS[kind])
@@ -267,7 +286,7 @@ def verify(manifest: bytes, files: dict[int, bytes], anchors: tuple[Anchor, ...]
             raise Refused("FileDigest", KINDS[kind])
     if extra := sorted(set(files) - set(kinds)):
         raise Refused("FileNotListed", KINDS[extra[0]])
-    return security_version
+    return Image(image_version, floor)
 
 
 # --- Command line ----------------------------------------------------------
@@ -287,7 +306,8 @@ def main(argv: list[str]) -> int:
         cmds[n].add_argument("--initrd", type=pathlib.Path)
         cmds[n].add_argument("--cmdline", type=pathlib.Path)
     for n in ("payload", "dev-sign"):
-        cmds[n].add_argument("--security-version", type=int, required=True)
+        cmds[n].add_argument("--version", type=int, required=True)
+        cmds[n].add_argument("--floor", type=int, required=True)
     for n in ("payload", "attach", "dev-sign"):
         cmds[n].add_argument("--out", type=pathlib.Path, required=True)
     for n in ("dev-sign", "check"):
@@ -297,12 +317,14 @@ def main(argv: list[str]) -> int:
     cmds["attach"].add_argument("--payload", type=pathlib.Path, required=True)
     cmds["attach"].add_argument("--signature", type=pathlib.Path, required=True)
     cmds["check"].add_argument("manifest", type=pathlib.Path)
-    cmds["check"].add_argument("--floor", type=int, default=1)
+    cmds["check"].add_argument("--stored-floor", type=int, default=1)
     a = ap.parse_args(argv)
+    if a.cmd in ("payload", "dev-sign") and not 1 <= a.floor <= a.version < 1 << 64:
+        ap.error("needs 1 <= --floor <= --version")
     if a.cmd == "payload":
         if len(a.key_id) != 32:
             ap.error("--key-id takes 64 hexadecimal digits")
-        body = payload(_files(a), a.security_version, PROFILES[a.profile], a.key_id)
+        body = payload(_files(a), a.version, a.floor, PROFILES[a.profile], a.key_id)
         a.out.write_bytes(signed_message(body))
     elif a.cmd == "attach":
         message, signature = a.payload.read_bytes(), a.signature.read_bytes()
@@ -310,15 +332,15 @@ def main(argv: list[str]) -> int:
             ap.error("not a payload of this tool, or not a 64-byte signature")
         a.out.write_bytes(message[len(DOMAIN):] + signature)
     elif a.cmd == "dev-sign":
-        body = payload(_files(a), a.security_version, DEVELOPMENT, dev_anchor(a.dev_key).key_id)
+        body = payload(_files(a), a.version, a.floor, DEVELOPMENT, dev_anchor(a.dev_key).key_id)
         a.out.write_bytes(body + sign(dev_seed(a.dev_key), signed_message(body)))
     else:
         try:
-            v = verify(a.manifest.read_bytes(), _files(a), (dev_anchor(a.dev_key),), a.floor)
+            image = verify(a.manifest.read_bytes(), _files(a), (dev_anchor(a.dev_key),), a.stored_floor)
         except Refused as e:
             print(e)
             return 1
-        print(f"manifest ok: development profile, security version {v}")
+        print(f"manifest ok: development profile, version {image.version}, floor {image.floor}")
     return 0
 
 

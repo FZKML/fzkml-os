@@ -21,9 +21,9 @@ def resign(body: bytes, key: int = 0) -> bytes:
     return body + bm.sign(bm.dev_seed(key), bm.signed_message(body))
 
 
-def make(files=None, version=5, profile=bm.DEVELOPMENT, key=0, **kw) -> bytes:
+def make(files=None, version=5, floor=4, profile=bm.DEVELOPMENT, key=0, **kw) -> bytes:
     files = FILES if files is None else files
-    return resign(bm.payload(files, version, profile, bm.dev_anchor(key).key_id, **kw), key)
+    return resign(bm.payload(files, version, floor, profile, bm.dev_anchor(key).key_id, **kw), key)
 
 
 GOOD = make()
@@ -85,9 +85,9 @@ class Ed25519(Case):
 
 class Accepts(Case):
     def test_good_manifests(self):
-        self.assertEqual(bm.verify(GOOD, FILES, ANCHORS, 5), 5)
+        self.assertEqual(bm.verify(GOOD, FILES, ANCHORS, 5), bm.Image(5, 4))
         kernel_only = {bm.KERNEL: b"k"}
-        self.assertEqual(bm.verify(make(kernel_only), kernel_only, ANCHORS, 1), 5)
+        self.assertEqual(bm.verify(make(kernel_only), kernel_only, ANCHORS, 1), bm.Image(5, 4))
 
     def test_layout_is_pinned(self):
         self.assertEqual((bm.HEADER.size, bm.ENTRY.size, bm.TRAILER.size), (64, 48, 100))
@@ -95,7 +95,7 @@ class Accepts(Case):
         self.assertEqual(hashlib.sha256(GOOD).hexdigest(), GOLDEN)
 
     def test_rotation_accepts_either_embedded_key(self):
-        self.assertEqual(bm.verify(make(key=1), FILES, ANCHORS, 1), 5)
+        self.assertEqual(bm.verify(make(key=1), FILES, ANCHORS, 1), bm.Image(5, 4))
         # A loader without the retired key refuses what it signed.
         self.refused("UnknownKey", GOOD, anchors=ANCHORS[1:])
 
@@ -157,7 +157,10 @@ class Malformed(Case):
         self.refused("ReservedNotZero", self.patched(63, "<B", 1))
         self.refused("ReservedNotZero", self.patched(64 + 4, "<I", 1))
         self.refused("WrongMachine", self.patched(20, "<I", 183))
-        self.refused("BadSecurityVersion", self.patched(32, "<Q", 0))
+        self.refused("ReservedNotZero", self.patched(48, "<B", 1))
+        self.refused("BadImageVersion", self.patched(32, "<Q", 0))
+        for floor in (0, 6, 2**64 - 1):
+            self.refused("BadFloor", self.patched(40, "<Q", floor))
 
     def test_entries(self):
         self.refused("UnknownKind", self.patched(64 + 96, "<I", 9))
@@ -182,12 +185,36 @@ class Policy(Case):
         self.refused("UnknownKey", GOOD, anchors=(production,))
 
     def test_rollback(self):
-        self.assertEqual(bm.verify(GOOD, FILES, ANCHORS, 5), 5)
+        self.assertEqual(bm.verify(GOOD, FILES, ANCHORS, 5, 5).version, 5)
         self.refused("Rollback", floor=6)
+        self.refused("Rollback", builtin_floor=6)
         self.refused("RollbackUnavailable", floor=None)
 
+    def test_a_format_change_keeps_the_way_back(self):
+        # 1 knows the old format only; 2 reads both; 3 writes the new one and
+        # so asks for floor 2. Before 3 is confirmed all of them may boot;
+        # after it, 2 is still a way back and 1 is not.
+        one, two, three = make(version=1, floor=1), make(version=2, floor=1), make(version=3, floor=2)
+        stored = 1
+        for image in (one, two, three):
+            bm.verify(image, FILES, ANCHORS, stored)
+        stored = bm.raised_floor(stored, bm.verify(three, FILES, ANCHORS, stored))
+        self.assertEqual(stored, 2)
+        self.assertEqual(bm.verify(two, FILES, ANCHORS, stored).version, 2)
+        self.refused("Rollback", one, floor=stored)
+        # Going back to 2 and confirming it must not lower the floor.
+        self.assertEqual(bm.raised_floor(stored, bm.verify(two, FILES, ANCHORS, stored)), 2)
 
-GOLDEN = "0cfaa88779306ea7665a8338a7691cba0b557b8a7cb91de3f03cb907dfa550f3"
+    def test_every_accepted_image_can_still_boot_once_confirmed(self):
+        for version in range(1, 5):
+            for floor in range(1, version + 1):
+                m = make(version=version, floor=floor)
+                for stored in range(1, version + 1):
+                    raised = bm.raised_floor(stored, bm.verify(m, FILES, ANCHORS, stored))
+                    bm.verify(m, FILES, ANCHORS, raised)
+
+
+GOLDEN = "bcacee5ab71ffec9e7a3c69174cf3610ea4bb718fc67e33eaede579d5b2d8b3e"
 
 
 if __name__ == "__main__":
