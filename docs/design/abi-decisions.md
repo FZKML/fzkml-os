@@ -7,18 +7,19 @@ pull requests had to choose something that ADR 0007 or ADR 0008 does not say.
 **How to use it:** answer each request with "as proposed" or with the other
 option. S02 then puts the answer in the ADR, and changes the code if needed.
 
-## Answered in pull requests that wait for a merge
+## Already answered
 
-These need no unsafe-code signature. They merge cleanly with each other and
-with the kernel stack: the workspace lints and the host tests of the ABI, IPC,
-capability and system call crates pass on the combination.
+[#194](https://github.com/FZKML/fzkml-os/pull/194) is merged, so its answers
+are in ADR 0008. [#196](https://github.com/FZKML/fzkml-os/pull/196) waits for
+a merge and needs no unsafe-code signature. The tests of the kernel's part are
+on the branches of the kernel pull requests.
 
 | Question | Contract | Where | Regression test |
 |---|---|---|---|
 | Who owns a buffer shared with a service | The service. It revokes the client's copy before it reads | [#194](https://github.com/FZKML/fzkml-os/pull/194) | `shm.service-owns-the-buffer`, on #191's branch: the client faults, the bytes stay, the service pays. With the client as owner, the client's end faults the service |
 | `ep_reply` fails because of the reply | The reply stays pending; the server can answer again | #194 | `a_reply_carries_capabilities_by_the_receiving_capability` (host) |
 | `ep_reply_recv` cannot deliver the reply | It is dropped; the client's call fails with `TransferRefused` or `ObjectDestroyed` | #194 | `a_dropped_reply_does_not_leave_the_client_waiting` (host) |
-| Exit causes | 1 `Exited`, 2 `Killed`, 3 `Destroyed` | #194 | `adr_tables.rs`. After #194 merges, `process.rs` should use `ExitCause` in place of the numbers |
+| Exit causes | 1 `Exited`, 2 `Killed`, 3 `Destroyed` | #194 | `adr_tables.rs`. `process.rs`, in #186, has to use `ExitCause` in place of the numbers |
 | Order of the slots in StartInfo | Ascending | #194 | The test `init` compares the whole list |
 | Vector state | Off, and opt-in per process | [#196](https://github.com/FZKML/fzkml-os/pull/196) | `user.faults-are-reported` runs SSE and x87 instructions, which fault |
 
