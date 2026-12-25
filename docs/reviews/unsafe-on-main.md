@@ -7,6 +7,7 @@ For the maintainer. It covers issues
 [#35](https://github.com/FZKML/fzkml-os/issues/35),
 [#36](https://github.com/FZKML/fzkml-os/issues/36) and
 [#39](https://github.com/FZKML/fzkml-os/issues/39) at `main` commit `44a322f`.
+At `7b488a3`, which includes #170, the inventory is still the same.
 
 **Status: nothing here is signed or approved.** An AI session (S02) prepared
 it. That session's reading is not the review the issues ask for. The issues
@@ -72,7 +73,7 @@ None of these is a memory error that S02 could trigger.
 | 3 | `SAFETY` comments are out of date: `load_idt` says vectors 32 to 255 are not present, `outb` and `inb` leave out the PIT, `halt` says there is no IDT | Fixed in #183 |
 | 4 | `stack::alloc` keeps the frames it already mapped when memory runs out half-way | Fixed in #183 |
 | 5 | The kernel went on booting when no-execute or write-protect was off | Fixed on the branch of this file |
-| 6 | UMIP, which ADR 0006 requires, is not turned on | Fixed in [#170](https://github.com/FZKML/fzkml-os/pull/170) |
+| 6 | UMIP, which ADR 0006 requires, is not turned on | Fixed on `main` by [#170](https://github.com/FZKML/fzkml-os/pull/170) |
 | 7 | An `IrqSpinLock` still counts as held when its release turns interrupts on. Harmless on `main`, which has no scheduler. With one, an interrupt that waited could not switch threads | Fixed in #183, with a test |
 | 8 | The addresses of the APICs and the HPET come from ACPI tables, and only their alignment was checked. A wrong table could make the kernel write registers into RAM | Fixed on the branch of this file: an address in RAM is refused. Test: `platform.registers-are-not-in-ram` |
 | 9 | An I/O APIC register is reached in two steps, index and then data. Nothing protects the pair. Harmless today: no handler uses it, and there is one CPU | Needs a lock with [#64](https://github.com/FZKML/fzkml-os/issues/64) or [#42](https://github.com/FZKML/fzkml-os/issues/42) |
@@ -98,7 +99,7 @@ passed on `44a322f`.
 S02 also ran the in-kernel suite on 2026-12-23, on `44a322f` with the fix for
 finding 5, under OVMF and SeaBIOS: 22 of 22 passed with the usual CPU, and 22
 of 22 with a CPU that has SMEP and SMAP, both reported on. CI on `main` does
-not cover that second CPU; #170 adds it.
+not cover that second CPU; #170, now merged, adds it.
 
 ## When to sign
 
