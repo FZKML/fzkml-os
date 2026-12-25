@@ -193,6 +193,11 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("tools/ci/fuzz-negative.sh", ("fuzz",)),
     ("tools/ci/os-image.sh", ("image",)),
     ("tools/ci/os-kernel.sh", ("kernel",)),
+    # The reproducible build is checked by os-image.
+    ("tools/ci/repro.sh", ("image",)),
+    ("tools/ci/repro-env.sh", ("image",)),
+    # Run by hand for gate G1, by no lane.
+    ("tools/ci/g1.sh", ()),
     # Run by os-security.yml: seeded bugs on every pull request, the rest on
     # its schedule.
     ("tools/ci/fuzz-seeded.sh", ()),

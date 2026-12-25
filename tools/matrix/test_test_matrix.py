@@ -143,6 +143,18 @@ class Matrix(unittest.TestCase):
     def errors(self):
         return tm.load_records(self.evidence)[1]
 
+    def test_every_schema_version_the_schema_accepts_is_read(self):
+        schema = json.loads((tm.ROOT / "schemas" / "evidence-v1.json").read_text(encoding="utf-8"))
+        accepted = schema["properties"]["schema_version"]["enum"]
+        self.assertEqual(list(tm.SCHEMA_VERSIONS), accepted)
+        for version in accepted:
+            self.add(record("uefi-boot", schema_version=version))
+        self.assertEqual(self.errors(), [])
+
+    def test_unknown_schema_version_is_refused(self):
+        self.add(record("uefi-boot", schema_version="2.0.0"))
+        self.assertIn("schema_version", " ".join(self.errors()))
+
     def test_tampered_serial_log_is_refused(self):
         self.add(record("uefi-boot"), tamper=True)
         self.assertIn("does not match", " ".join(self.errors()))
