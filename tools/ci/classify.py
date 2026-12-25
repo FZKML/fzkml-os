@@ -181,6 +181,8 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("tools/ci/os-repro.sh", ("repro",)),
     ("tools/ci/governance-negative.sh", ()),
     ("tools/ci/dco-negative.sh", ()),
+    # The G2 runs (KOS-312): by hand, once the code they boot is on main.
+    ("tools/ci/g2.sh", ()),
     ("tools/ci/os-deps.sh", ("deps",)),
     ("tools/ci/deps-negative.sh", ("deps",)),
     ("tools/ci/deps-tool-negative.sh", ("deps",)),

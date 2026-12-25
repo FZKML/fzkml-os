@@ -1,0 +1,188 @@
+# What each gate needs before its maintainer can sign it. Read by
+# tools/governance/gates.py, explained in docs/gates/README.md.
+#
+# `needs` are the issue's own prerequisites; `gates.py check --issues` fails
+# when the issue on GitHub lists others. A command whose `path` does not exist
+# yet is reported as missing work, never skipped. `artifacts` must exist and
+# are hashed. Nothing here says that a gate passed: only the filled sign-off
+# table in the gate's evidence folder does.
+schema_version = 1
+
+[[gate]]
+id = "G1"
+kos = "KOS-113"
+issue = 30
+title = "Identical kernel hash through dual boot"
+needs = [26, 27, 34, 37, 28, 29]
+evidence = "evidence/emulator/g1"
+environment = [
+  "emulator: Ubuntu 24.04, QEMU, OVMF and SeaBIOS as pinned in tools/qemu/pins.json",
+  "physical: reference board ref-x86_64-01, ten cold boots per firmware path",
+]
+negative = [
+  "BootInfo with a wrong magic, a wrong version and an overlapping memory map are refused",
+]
+artifacts = ["digests.txt", "bootinfo/report.txt", "README.md"]
+limits = "The emulator part and the physical part are separate results. The gate closes only on both."
+
+[[gate.command]]
+kind = "emulator"
+path = "tools/ci/g1.sh"
+run = "tools/ci/g1.sh --expect-kernel \"$(awk '$2 == \"fzkml-kernel\" { print $1 }' evidence/emulator/g1/digests.txt)\""
+expect = "G1 emulator runs: ok, kernel <the recorded digest>"
+
+[[gate.command]]
+kind = "physical"
+path = "tools/hardware/cold_boots.py"
+run = "see docs/hardware/lab-checklist.md (capture, then check, for each firmware path)"
+expect = "ten of ten boots reach the end with the CI kernel digest"
+
+[[gate]]
+id = "G2"
+kos = "KOS-312"
+issue = 55
+title = "Isolation demonstration and measurements"
+needs = [53, 50, 30]
+# Maintainer decision of 2026-12-23 on #55: G2 may start on G1's emulator
+# evidence. For #30 this folder has to be on main; the issue may stay open.
+evidence_only = { 30 = "evidence/emulator/g1/digests.txt" }
+evidence = "evidence/emulator/g2"
+independent_reviewer = "ADR 0001, U1: a named person who has not written the code, at the latest at this gate"
+environment = ["emulator: Ubuntu 24.04, QEMU, OVMF and SeaBIOS as pinned in tools/qemu/pins.json"]
+negative = [
+  "a program that reads kernel text ends with page fault 14, error 5",
+  "IPC on an empty slot gives EmptySlot, and without the right InsufficientRights",
+  "a faulting service is given up when its restart budget is used up",
+]
+artifacts = ["digests.txt", "clauses.txt", "lifecycle.txt", "measurements.txt", "README.md"]
+limits = "One CPU, emulator only. IPC latency under TCG says nothing about hardware."
+
+[[gate.command]]
+kind = "emulator"
+path = "tools/ci/g2.sh"
+run = "tools/ci/g2.sh --expect-kernel \"$(awk '$2 == \"fzkml-kernel\" { print $1 }' evidence/emulator/g2/digests.txt)\""
+expect = "G2 emulator runs: ok, kernel <the recorded digest>"
+
+[[gate]]
+id = "G3"
+kos = "KOS-318"
+issue = 61
+title = "First native FZKML result"
+needs = [60, 55]
+evidence = "evidence/emulator/g3"
+environment = [
+  "emulator: as for G2, with the pilot-a1 fixtures of fixtures/",
+  "physical: reference board, build machine disconnected, at least three cold boots",
+]
+negative = ["all seven negative vectors give the manifest's exact code"]
+artifacts = ["digests.txt", "conformance.txt", "tcb-inventory.txt", "README.md"]
+limits = "Verifying an envelope says nothing about data truth, share delivery, aggregate conservation or release; the keys come from a local research setup."
+
+[[gate.command]]
+kind = "emulator"
+path = "tools/ci/g3.sh"
+run = "tools/ci/g3.sh"
+expect = "eight of eight codes equal the pilot-a1 manifest on both boot paths, and native lines equal the hosted ones"
+
+[[gate]]
+id = "G4"
+kos = "KOS-412"
+issue = 74
+title = "Durable native node"
+needs = [73, 71, 61]
+evidence = "evidence/emulator/g4"
+environment = [
+  "emulator: QEMU with the power-cut disk harness of #72",
+  "physical: reference board with a switched supply and a disk that may be lost",
+]
+negative = [
+  "a seeded bug in the commit path is caught by the harness",
+  "a client without a key handle is refused, and no key bytes are found outside the key service",
+]
+artifacts = ["digests.txt", "cuts.txt", "README.md"]
+limits = "Simulated cuts and device power cuts are separate results."
+
+[[gate.command]]
+kind = "emulator"
+path = "tools/ci/g4.sh"
+run = "tools/ci/g4.sh"
+expect = "one committed release and a replayable receipt after each cut K1 to K6 and the fixed budget of random cuts"
+
+[[gate]]
+id = "G5"
+kos = "KOS-512"
+issue = 87
+title = "Distributed synthetic round with a verifiable receipt"
+needs = [86]
+evidence = "evidence/emulator/g5"
+environment = [
+  "emulator: several QEMU machines on one virtual network",
+  "physical: independently booted machines",
+  "independent host with the hosted fzkml-verify",
+]
+negative = [
+  "the five receipt mutations are rejected",
+  "loss, duplication, reordering, stale epochs, a dropped recipient and an authority restart change no outcome",
+]
+artifacts = ["digests.txt", "roles.txt", "receipt.json", "README.md"]
+limits = "Nodes run by one operator are not independent administrative domains."
+
+[[gate.command]]
+kind = "emulator"
+path = "tools/ci/g5.sh"
+run = "tools/ci/g5.sh"
+expect = "result 36/4 = 9 with 2 of 3 shares, and fzkml-verify receipt accepts on another host"
+
+[[gate]]
+id = "AI"
+kos = "KOS-607"
+issue = 95
+title = "Native inference matches the Python reference"
+needs = [93]
+evidence = "evidence/emulator/ai"
+environment = [
+  "host: the pinned Python reference that makes the frozen outputs",
+  "emulator: as for G2",
+  "physical: reference board",
+]
+negative = ["an untrusted model package is refused", "a model over its limits is refused"]
+artifacts = ["digests.txt", "inputs.sha256", "outputs.sha256", "README.md"]
+limits = "The reference model is chosen after G3 (maintainer, 2026-12-23). One model, bounded inputs."
+
+[[gate.command]]
+kind = "emulator"
+path = "tools/ci/ai-gate.sh"
+run = "tools/ci/ai-gate.sh"
+expect = "outputs equal the reference for every frozen input, with peak memory and time recorded"
+
+[[gate]]
+id = "G6"
+kos = "KOS-709"
+issue = 105
+title = "Operable release"
+needs = [99, 100, 102, 106]
+evidence = "evidence/emulator/g6"
+environment = [
+  "emulator: QEMU with the power-cut disk harness, and a soak run of fixed length",
+  "two separate machines for the reproducible build",
+  "physical: reference board for the interrupted update",
+]
+negative = [
+  "a cut at any update step still boots an authorised image",
+  "a downgrade below the counter is refused",
+  "an unsigned or altered image is refused",
+]
+artifacts = ["digests.txt", "soak.txt", "README.md"]
+limits = "If no independent security review was made, the release notes say so."
+
+[[gate.command]]
+kind = "host"
+path = "tools/ci/os-repro.sh"
+run = "see docs/REPRODUCIBLE-BUILDS.md (build on two machines, then compare)"
+expect = "equal digests for every unsigned release file"
+
+[[gate.command]]
+kind = "emulator"
+path = "tools/ci/g6.sh"
+run = "tools/ci/g6.sh"
+expect = "every interrupted update boots an authorised image and keeps the ledger's continuity"
