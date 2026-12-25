@@ -48,6 +48,8 @@ Host-side tools.
   `compare_baseline.py` compares a fresh hosted baseline with the stored one
   by meaning (timing ignored; result, counts, tests, commit and toolchain
   must match).
+- `ci/damage_image.py`: writes the damaged disk images `os-qemu.sh` expects
+  the loaders to refuse (KOS-104, KOS-106).
 - `ci/fuzz-seeded.sh`, `ci/fuzz-corpus.sh` and `ci/inventory-diff.sh`: the
   daily `os-security` run (KOS-710, `docs/FUZZING.md`).
 - `porting/`: `verifier-matrix.sh` regenerates the command outputs behind
