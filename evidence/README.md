@@ -19,5 +19,10 @@ Conventions for physical records: `firmware.name` is `uefi` or
 `legacy-bios` (the boot path used), and `firmware.version` is the board's
 firmware revision. Physical logs are reviewed before they are committed.
 
-No record is kept here yet: nothing but test stubs boots so far, and stub
-runs are harness evidence, not gate evidence.
+Kept so far:
+
+- [`emulator/g1/`](emulator/g1/README.md): gate G1, dual boot under QEMU
+  (KOS-113). Prepared, not signed.
+
+There is no physical record yet. Stub runs are harness evidence, not gate
+evidence.

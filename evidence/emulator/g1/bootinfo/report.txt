@@ -1,0 +1,50 @@
+BootInfo, UEFI / BIOS
+
+expected, boot source:
+  boot_source: 1 (UEFI) / 2 (BIOS)
+  loader_name: "fzkml-boot-uefi 0.0.0" / "fzkml-boot-bios 0.0.0"
+expected, firmware info:
+  rsdp revision: 2 / 0 (36 / 20 bytes)
+  rsdp tables at: rsdt 0xf77d074 and xsdt 0xf77d0e8 / rsdt 0xffe229d
+  rsdp_phys: 0xf77e014 / 0xf52c0
+  smbios_phys: 0xf586000 / 0xf52e0
+  firmware_revision: 0x10000 / 0x0
+  uefi_revision: 0x20046 / 0x0
+  firmware_vendor: "Ubuntu distribution of EDK II" / ""
+  memory (not reported) / Reserved: 262224 KiB in 3 range(s)
+  memory AcpiNvs / Reserved: 132 KiB in 1 range(s)
+  memory AcpiNvs / Usable: 1920 KiB in 5 range(s)
+  memory AcpiReclaimable / Usable: 72 KiB in 1 range(s)
+  memory FirmwareRuntime / Usable: 3348 KiB in 3 range(s)
+  memory Reserved / (not reported): 265984 KiB in 2 range(s)
+  memory Reserved / Usable: 512 KiB in 1 range(s)
+  memory Usable / Reserved: 4 KiB in 1 range(s)
+expected, map granularity:
+  total_size: 1304 / 864
+  memory_map_count: 38 / 21
+  memory LoaderReclaimable / Usable: 37884 KiB in 11 range(s)
+  memory Usable / LoaderReclaimable: 508 KiB in 2 range(s)
+expected, loader placement:
+  bootinfo_phys: 0xdff7000 / 0x131e000
+  page_table_root_phys: 0xd87e000 / 0x132f000
+  kernel_phys_start: 0xdc7d000 / 0x129c000
+  stack_phys: 0xe007000 / 0x130e000
+  initramfs_phys: 0xe75a000 / 0x129a000
+  memory BootInfo / Usable: 64 KiB in 1 range(s)
+  memory BootStack / Usable: 64 KiB in 1 range(s)
+  memory BootStructures / Usable: 4096 KiB in 1 range(s)
+  memory Initramfs / Usable: 4 KiB in 1 range(s)
+  memory KernelImage / Usable: 456 KiB in 1 range(s)
+  memory LoaderReclaimable / BootInfo: 64 KiB in 1 range(s)
+  memory LoaderReclaimable / BootStack: 64 KiB in 1 range(s)
+  memory LoaderReclaimable / BootStructures: 4096 KiB in 1 range(s)
+  memory LoaderReclaimable / Initramfs: 4 KiB in 1 range(s)
+  memory LoaderReclaimable / KernelImage: 456 KiB in 1 range(s)
+
+memory totals:
+  free memory (Usable + LoaderReclaimable): 251092 KiB / 256940 KiB; Usable alone: 205844 KiB / 253752 KiB
+  free memory differs by: 5848 KiB, tolerance 8192 KiB
+  the kernel's on UEFI, the firmware's on BIOS: 4 KiB, tolerance 8192 KiB
+  the kernel's on BIOS, the firmware's on UEFI: 5852 KiB, tolerance 8192 KiB
+
+bootinfo-diff: 36 expected difference(s), no unclassified difference
