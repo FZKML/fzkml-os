@@ -13,6 +13,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import classify  # noqa: E402
 
 ALL = set(classify.LANES)
+# Lanes every change takes; written out so that dropping one fails here.
+ALWAYS = {"deps", "unsafe"}
 
 
 def on(verdict: dict) -> set[str]:
@@ -20,22 +22,28 @@ def on(verdict: dict) -> set[str]:
 
 
 class Rules(unittest.TestCase):
-    def test_docs_only_selects_nothing(self):
+    def test_whole_tree_checks_run_on_every_change(self):
+        self.assertEqual(set(classify.ALWAYS), ALWAYS)
+        for paths in ([], ["README.md"], ["fixtures/x.json"], ["kernel/src/vm.rs"]):
+            with self.subTest(paths):
+                self.assertLessEqual(ALWAYS, on(classify.classify(paths)))
+
+    def test_docs_only_selects_only_the_whole_tree_checks(self):
         v = classify.classify(["docs/adr/0006-memory.md", "README.md", "governance/README.md"])
-        self.assertEqual(on(v), set())
+        self.assertEqual(on(v), ALWAYS)
         self.assertFalse(v["full"])
 
     def test_hardware_docs_select_the_matrix(self):
-        self.assertEqual(on(classify.classify(["docs/hardware/test-matrix.md"])), {"test-matrix"})
+        self.assertEqual(on(classify.classify(["docs/hardware/test-matrix.md"])), {"test-matrix"} | ALWAYS)
 
     def test_abi_adrs_select_the_build(self):
         for adr in ("0007-capabilities.md", "0008-process-and-ipc-abi.md"):
-            self.assertEqual(on(classify.classify([f"docs/adr/{adr}"])), {"build"})
+            self.assertEqual(on(classify.classify([f"docs/adr/{adr}"])), {"build"} | ALWAYS)
 
     def test_kernel_change(self):
         self.assertEqual(
             on(classify.classify(["kernel/src/vm.rs"])),
-            {"build", "qemu", "image", "kernel", "unsafe"},
+            {"build", "qemu", "image", "kernel", "repro"} | ALWAYS,
         )
 
     def test_parser_crate_adds_fuzz(self):
@@ -43,17 +51,23 @@ class Rules(unittest.TestCase):
         self.assertNotIn("fuzz", on(classify.classify(["crates/fzkml-sync/src/lib.rs"])))
 
     def test_crate_manifest_adds_deps(self):
-        self.assertIn("deps", on(classify.classify(["crates/fzkml-sync/Cargo.toml"])))
+        self.assertIn("deps", classify.lanes_for("crates/fzkml-sync/Cargo.toml")[0])
 
     def test_mixed_pr_is_the_union(self):
         v = classify.classify(["fixtures/pilot-a1/x.json", "tools/matrix/test_matrix.py"])
-        self.assertEqual(on(v), {"fixtures", "test-matrix"})
+        self.assertEqual(on(v), {"fixtures", "test-matrix"} | ALWAYS)
 
     def test_lane_script_selects_its_lane(self):
-        self.assertEqual(on(classify.classify(["tools/ci/os-qemu.sh"])), {"qemu"})
-        self.assertEqual(on(classify.classify(["tools/ci/unsafe-review-gate.sh"])), {"unsafe"})
-        self.assertEqual(on(classify.classify(["tools/ci/milestones.py"])), {"build", "kernel"})
-        self.assertEqual(on(classify.classify(["tools/ci/deps-tool-negative.sh"])), {"deps"})
+        self.assertEqual(on(classify.classify(["tools/ci/os-qemu.sh"])), {"qemu"} | ALWAYS)
+        self.assertEqual(on(classify.classify(["tools/ci/unsafe-review-gate.sh"])), ALWAYS)
+        self.assertEqual(on(classify.classify(["tools/ci/milestones.py"])), {"build", "kernel"} | ALWAYS)
+        self.assertEqual(classify.lanes_for("tools/ci/unsafe-review-gate.sh")[0], {"unsafe"})
+        self.assertEqual(classify.lanes_for("tools/ci/deps-tool-negative.sh")[0], {"deps"})
+        self.assertEqual(on(classify.classify(["tools/ci/os-repro.sh"])), {"repro"} | ALWAYS)
+
+    def test_ledger_pins_select_the_lanes_that_install_from_them(self):
+        self.assertLessEqual({"fuzz", "kernel"},
+                             on(classify.classify(["compliance/dependencies.toml"])))
 
     def test_unknown_path_selects_everything(self):
         v = classify.classify(["docs/x.md", "brand-new-dir/file"])
@@ -72,13 +86,15 @@ class Rules(unittest.TestCase):
             ("tools/ci/test_dual_boot.py", {"build"}),
             ("tools/ci/bootinfo_diff.py", {"build", "kernel"}),
             ("tools/ci/test_bootinfo_diff.py", {"build"}),
+            ("tools/ci/damage_image.py", {"build", "qemu"}),
+            ("tools/ci/test_damage_image.py", {"build"}),
             ("tools/ci/ci-diag.sh", {"build", "qemu", "image", "kernel"}),
             ("tools/ci/install-qemu.sh", {"qemu", "kernel"}),
         ]:
             with self.subTest(path):
                 v = classify.classify([path])
                 self.assertFalse(v["full"], v)
-                self.assertEqual(on(v), lanes)
+                self.assertEqual(on(v), lanes | ALWAYS)
 
     def test_ci_definition_selects_everything(self):
         for p in [".github/workflows/os-build.yml", "tools/ci/classify.py",
@@ -95,9 +111,9 @@ class Rules(unittest.TestCase):
         unknown = [f for f in files if f and not classify.lanes_for(f)[1]]
         self.assertEqual(unknown, [])
 
-    def test_no_change_selects_nothing(self):
+    def test_no_change_selects_only_the_whole_tree_checks(self):
         v = classify.classify([])
-        self.assertEqual(on(v), set())
+        self.assertEqual(on(v), ALWAYS)
         self.assertFalse(v["full"])
 
     def test_every_lane_is_reachable_without_full(self):
@@ -189,7 +205,7 @@ class Git(unittest.TestCase):
         self.assertGreater(len(self.git("merge-base", "--all", base, child).split()), 1)
         paths = classify.changed_paths(base, child)
         self.assertEqual(paths, ["docs/child.md"])
-        self.assertEqual(on(classify.classify(paths)), set())
+        self.assertEqual(on(classify.classify(paths)), ALWAYS)
 
     def test_conflict_is_a_reason_for_full_coverage(self):
         self.write("docs/a.md", "base")

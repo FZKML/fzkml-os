@@ -24,8 +24,14 @@ and add a row to `TESTS`:
 
 `tools/ci/os-kernel.sh` (workflow `os-kernel`) runs the host tests, Miri,
 and the suite under OVMF and SeaBIOS from one image with both loaders.
-`selftest.fail` fails on purpose in a boot of its own, which shows that a
-failing test turns the run red and is named in the log.
+`selftest.fail` fails on purpose in a boot of its own and is named in the
+log. The script then boots it once more expecting a pass, and checks that the
+harness exits 1: that is how a failing test turns the workflow red.
+
+QEMU's default CPU has no SMEP, SMAP or UMIP, so the script also runs the
+suite with `-cpu qemu64,+smep,+smap,+umip` on both boot paths
+(`*-ktest-protection`) and requires the boot line to show all three on
+(KOS-204, ADR 0006).
 
 ## Timer and clock tests (KOS-206)
 
@@ -65,7 +71,7 @@ In the kernel, after the switch to its own tables:
 
 | Test | Checks |
 |---|---|
-| `vm.map-unmap-round-trip` | A 4 KiB heap-slot mapping reads back through its physmap alias, unmaps, and leaves the frame allocator's counts unchanged |
+| `vm.map-unmap-round-trip` | A 4 KiB heap-slot mapping reads back through its physmap alias, unmaps, gives back the page tables it needed, and leaves the frame allocator's counts unchanged |
 | `vm.wx-walk` | A walk of every leaf finds none writable and executable, and none executable outside the kernel's text |
 | `vm.guard-page-faults` | Touching the guard page under a kernel stack raises #PF (own boot) |
 | `vm.write-text-faults` | Writing the kernel's text raises #PF (own boot) |

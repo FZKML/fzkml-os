@@ -97,7 +97,7 @@ Physical runs follow the lab rules in [README.md](README.md). In addition:
 
 ## What still needs a person or a machine
 
-- A reference board bought and recorded (`reference-x86_64.md`), and an
+- The reference board measured and recorded (`reference-x86_64.md`), and an
   operator for the first physical record.
 - Admins: make the summary check and the review gate required on `main`
   (see the CI notes in the pull request that added this page).

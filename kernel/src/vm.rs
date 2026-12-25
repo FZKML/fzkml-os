@@ -28,8 +28,8 @@
 //! image (the static window tables), which the physmap maps read-only:
 //! those are reached through the image's own read/write data mapping.
 
-// Unmapping, translating and freeing have no users outside the in-kernel
-// tests until the heap (KOS-207) and the scheduler (KOS-209).
+// Translating and walking have no users outside the in-kernel tests until
+// the scheduler (KOS-209).
 #![cfg_attr(not(feature = "qemu-test"), allow(dead_code))]
 
 use core::arch::asm;
@@ -48,6 +48,8 @@ const PHYS_LIMIT: u64 = 1 << 46;
 pub(crate) const HEAP_SLOT: usize = 448;
 pub(crate) const STACK_SLOT: usize = 456;
 const PER_CPU_SLOT: usize = 464;
+/// Slots where an empty page table goes back to the frame allocator.
+const RECLAIM_SLOTS: [usize; 2] = [HEAP_SLOT, STACK_SLOT];
 const DEVICE_SLOT: usize = 472;
 const FB_SLOT: usize = 508;
 const IMAGE_SLOT: usize = 511;
@@ -61,6 +63,8 @@ static PHYSMAP: AtomicU64 = AtomicU64::new(0);
 static IMAGE_PHYS: AtomicU64 = AtomicU64::new(0);
 static IMAGE_VIRT: AtomicU64 = AtomicU64::new(0);
 static IMAGE_SIZE: AtomicU64 = AtomicU64::new(0);
+/// Page-table pages in use.
+static TABLES: AtomicU64 = AtomicU64::new(0);
 // lock-order: 5. Held while editing the kernel's tables; takes the frame
 // allocator's lock (10, a leaf) to get new tables. Never in interrupt context.
 static EDIT: SpinLock<()> = SpinLock::new(());
@@ -132,7 +136,9 @@ impl TableMemory for KernelTables {
     }
 
     fn alloc_table(&mut self) -> Option<u64> {
-        frames::alloc_zeroed()
+        let table = frames::alloc_zeroed()?;
+        TABLES.fetch_add(1, Relaxed);
+        Some(table)
     }
 }
 
@@ -319,7 +325,35 @@ fn set_pat_and_load(root: u64) {
 /// Map one 4 KiB page in the kernel's tables.
 pub(crate) fn map_4k(virt: u64, phys: u64, flags: Flags) -> Result<(), Error> {
     let _guard = EDIT.lock();
-    kernel_space().map(&mut KernelTables, virt, phys, PageSize::Size4K, flags)
+    let mapped = kernel_space().map(&mut KernelTables, virt, phys, PageSize::Size4K, flags);
+    if mapped == Err(Error::OutOfMemory) {
+        free_empty_tables(virt);
+    }
+    mapped
+}
+
+/// Free the tables on the path to `virt` that hold no entry any more, in
+/// the slots whose tables all come from the frame allocator (the device and
+/// framebuffer windows have static ones). The caller holds [`EDIT`].
+///
+/// So the heap's and stacks' page tables are bounded by what is mapped, not
+/// by what ever was.
+fn free_empty_tables(virt: u64) {
+    if !RECLAIM_SLOTS.contains(&((virt >> 39 & 0x1FF) as usize)) {
+        return;
+    }
+    let detached = kernel_space().detach_empty(&mut KernelTables, virt);
+    if detached.tables == [None; 2] {
+        return;
+    }
+    // `invlpg` also drops this CPU's paging-structure caches (SDM 3A,
+    // 4.10.4.1), so nothing refers to the tables when they are freed. Other
+    // CPUs need a shootdown here (KOS-211).
+    flush(detached.flush);
+    for table in detached.tables.into_iter().flatten() {
+        TABLES.fetch_sub(1, Relaxed);
+        frames::free(table, 0);
+    }
 }
 
 /// Unmap the 4 KiB page at `virt` and flush it; returns its frame.
@@ -327,7 +361,13 @@ pub(crate) fn unmap_4k(virt: u64) -> Result<u64, Error> {
     let _guard = EDIT.lock();
     let (phys, f) = kernel_space().unmap(&mut KernelTables, virt, PageSize::Size4K)?;
     flush(f);
+    free_empty_tables(virt);
     Ok(phys)
+}
+
+/// Page-table pages in use.
+pub(crate) fn tables_in_use() -> u64 {
+    TABLES.load(Relaxed)
 }
 
 /// The mapping that covers `virt` in the kernel's tables.

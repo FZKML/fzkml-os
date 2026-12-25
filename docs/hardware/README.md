@@ -6,10 +6,10 @@ ID from here, and an ID that has no record here cannot be cited.
 
 | Record | Machine ID | Status |
 |---|---|---|
-| [`reference-x86_64.md`](reference-x86_64.md) | `ref-x86_64-01` | **Pending: no board named yet** (KOS-003, [#4](https://github.com/FZKML/fzkml-os/issues/4)) |
+| [`reference-x86_64.md`](reference-x86_64.md) | `ref-x86_64-01` | **Board chosen: Supermicro X11SCL-IF. Arrived, not measured yet** (KOS-003, [#4](https://github.com/FZKML/fzkml-os/issues/4)) |
 
-Choosing the board is the maintainer's decision. Until a board is named, the
-physical gates stay blocked:
+The maintainer chose the board on 2026-12-22, and it has arrived. Until it is
+measured and recorded, the physical gates stay blocked:
 
 - KOS-111 ([#28](https://github.com/FZKML/fzkml-os/issues/28));
 - KOS-112 ([#29](https://github.com/FZKML/fzkml-os/issues/29));
@@ -18,8 +18,8 @@ physical gates stay blocked:
 - KOS-512 ([#87](https://github.com/FZKML/fzkml-os/issues/87)).
 
 The physical drivers, KOS-405 ([#67](https://github.com/FZKML/fzkml-os/issues/67))
-and KOS-503 ([#78](https://github.com/FZKML/fzkml-os/issues/78)), cannot be
-scoped either. QEMU work continues regardless.
+and KOS-503 ([#78](https://github.com/FZKML/fzkml-os/issues/78)), need the
+measured PCI IDs before they start. QEMU work continues regardless.
 
 ## Test matrix
 
@@ -37,6 +37,12 @@ the committed file differs. A cell cannot be marked pass by hand (KOS-015).
 the runtime boots without a host OS (freestanding image, one kernel digest on
 both boot paths, ordered serial milestones), which evidence is host, emulator
 or physical, and the plan for the lab.
+
+## Lab checklist
+
+[`lab-checklist.md`](lab-checklist.md) is the step-by-step procedure for the
+bench, the firmware settings, the image and the two series of ten cold boots
+(KOS-111, KOS-112).
 
 ## Selection criteria
 
@@ -137,7 +143,8 @@ These apply to every physical record (ADR 0005), in addition to ADR 0001 D1:
    MAC addresses, because this repository is public. Check the raw files before
    committing them anyway.
 4. Copy the summary values into `reference-x86_64.md`. Commit the raw outputs
-   under `docs/hardware/raw/ref-x86_64-01/<firmware revision>/`.
+   and the record made from them under
+   `evidence/lab/ref-x86_64-01/r<revision>/machine/` ([lab checklist](lab-checklist.md), section 3).
 5. Fill in by hand what no OS can read:
    - whether CSM is available;
    - settings changed from default;

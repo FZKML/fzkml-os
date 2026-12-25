@@ -1,0 +1,561 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/FZKML/fzkml-os/schemas/lab-machine-v1.json",
+  "title": "FZKML OS machine record, version 1",
+  "description": "What was read from one lab machine at one firmware revision (docs/hardware/lab-checklist.md). `null` means not measured: nothing is guessed. Written and checked by tools/hardware/records.py.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "record",
+    "version",
+    "machine_id",
+    "revision",
+    "collected_utc",
+    "collected_in",
+    "raw",
+    "firmware",
+    "board",
+    "cpu",
+    "memory_kib",
+    "pci",
+    "serial_ports",
+    "disks",
+    "acpi_tables",
+    "setup",
+    "bench"
+  ],
+  "properties": {
+    "record": {
+      "const": "machine"
+    },
+    "version": {
+      "const": 1
+    },
+    "machine_id": {
+      "description": "From docs/hardware/README.md.",
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$"
+    },
+    "revision": {
+      "description": "The revision row in the machine's page that this belongs to. A firmware update or a changed setting makes a new one.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "collected_utc": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    },
+    "collected_in": {
+      "description": "How the live system that read the values was booted.",
+      "enum": [
+        "uefi",
+        "legacy-bios"
+      ]
+    },
+    "raw": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "sha256"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sha256": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        }
+      },
+      "minItems": 1
+    },
+    "firmware": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "vendor",
+        "version",
+        "date"
+      ],
+      "properties": {
+        "vendor": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "date": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        }
+      }
+    },
+    "board": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "vendor",
+        "model",
+        "revision"
+      ],
+      "properties": {
+        "vendor": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "revision": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        }
+      }
+    },
+    "cpu": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "model",
+        "family",
+        "model_number",
+        "stepping",
+        "microcode",
+        "logical"
+      ],
+      "properties": {
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "family": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "model_number": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "stepping": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "microcode": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "logical": {
+          "description": "Logical CPUs present.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        }
+      }
+    },
+    "memory_kib": {
+      "description": "Visible to Linux.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 1
+    },
+    "pci": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "address",
+          "name",
+          "class",
+          "interface",
+          "vendor",
+          "device",
+          "revision",
+          "bus_master",
+          "driver",
+          "iommu_group"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^([0-9a-f]{4}:)?[0-9a-f]{2}:[0-9a-f]{2}\\.[0-7]$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "class": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[0-9a-f]{4}$"
+          },
+          "interface": {
+            "description": "Programming interface.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "pattern": "^[0-9a-f]{2}$"
+          },
+          "vendor": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[0-9a-f]{4}$"
+          },
+          "device": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[0-9a-f]{4}$"
+          },
+          "revision": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "pattern": "^[0-9a-f]{2}$"
+          },
+          "bus_master": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "driver": {
+            "description": "The Linux driver.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1
+          },
+          "iommu_group": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          }
+        }
+      },
+      "description": "Every function `lspci` lists. #67 and #78 take their device IDs from here."
+    },
+    "serial_ports": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "uart",
+          "port",
+          "irq"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uart": {
+            "type": "string",
+            "minLength": 1
+          },
+          "port": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^0x[0-9a-f]+$"
+          },
+          "irq": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "disks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "transport",
+          "model",
+          "revision",
+          "write_cache"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "transport": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1
+          },
+          "revision": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1
+          },
+          "write_cache": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "write back",
+              "write through",
+              null
+            ]
+          }
+        }
+      }
+    },
+    "acpi_tables": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "setup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "uefi_boot",
+        "legacy_boot",
+        "secure_boot",
+        "console_redirection",
+        "sata_mode",
+        "vtd",
+        "power_on_after_ac_loss",
+        "changed"
+      ],
+      "properties": {
+        "uefi_boot": {
+          "description": "Offered by the setup screen.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "legacy_boot": {
+          "description": "Offered by the setup screen (S1).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "secure_boot": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "console_redirection": {
+          "description": "On COM1. Off for the counted boots.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "sata_mode": {
+          "description": "As the setup screen names it, such as AHCI.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "vtd": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "power_on_after_ac_loss": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "changed": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "setting",
+              "found",
+              "set"
+            ],
+            "properties": {
+              "setting": {
+                "type": "string",
+                "minLength": 1
+              },
+              "found": {
+                "type": "string",
+                "minLength": 1
+              },
+              "set": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      },
+      "description": "Read from the firmware setup screens by a person."
+    },
+    "bench": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "owner",
+        "serial_path",
+        "capture_host",
+        "power_fixture",
+        "shortest_off_seconds",
+        "off_seconds",
+        "boot_medium",
+        "recovery"
+      ],
+      "properties": {
+        "owner": {
+          "description": "A person's public handle.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "serial_path": {
+          "description": "Header, cable and adapter chip.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "capture_host": {
+          "description": "Its operating system. Not the build host.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "power_fixture": {
+          "description": "Type and model.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "shortest_off_seconds": {
+          "description": "The shortest AC-off time after which the board always came back from a cold start, as measured.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "off_seconds": {
+          "description": "The AC-off time used for every counted boot.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "boot_medium": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "recovery": {
+          "description": "Medium and procedure.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        }
+      },
+      "description": "Entered by the operator."
+    }
+  }
+}
