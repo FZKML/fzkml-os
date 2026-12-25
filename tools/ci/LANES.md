@@ -85,7 +85,7 @@ GitHub runs `schedule:` triggers **only from the default branch**, which is `mai
 | `os-fixtures` | `29 5 * * 3` (Wed) | [2026-12-16](https://github.com/FZKML/fzkml-os/actions/runs/49842164115), success | Also re-runs the hosted baseline and compares its meaning (`compare_baseline.py`). Pull requests run only the offline byte checks through `ci.yml` |
 | `os-deps` (RustSec) | `17 4 * * 1` (Mon) | [2026-12-21](https://github.com/FZKML/fzkml-os/actions/runs/50795276433), success | Fails if the fetched advisory database is more than 14 days old. Never restores a pull request's cache |
 | `os-fuzz` | `41 3 * * 2` (Tue) | [2026-12-22](https://github.com/FZKML/fzkml-os/actions/runs/51037606533), success | 900 s per target instead of 120 s |
-| `os-security` | `23 2 * * *` (daily) | none yet on 2026-12-24, 00:20 | Fuzzes 900 s per target with a corpus kept from run to run (KOS-710) |
+| `os-security` | `23 2 * * *` (daily) | [2026-12-24](https://github.com/FZKML/fzkml-os/actions/runs/51550727951), success; its corpus was [restored on 2026-12-25](https://github.com/FZKML/fzkml-os/actions/runs/51760938683) | Fuzzes 900 s per target with a corpus kept from run to run (KOS-710) |
 
 Cron and pull-request behaviour stay separate in these ways:
 - the scheduled job runs from the default branch's own workflow file;
