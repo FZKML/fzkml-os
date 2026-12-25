@@ -157,6 +157,16 @@ class Machine(Lab):
         for firmware in ("uefi", "legacy-bios"):
             self.expect(self.machine, "qualifies", "--firmware", firmware, code=0)
 
+    def test_a_disk_list_that_was_not_collected_is_not_an_empty_one(self):
+        # The first version of the collector did not write lsblk.json.
+        path = self.collect("old", lsblk_json=None)
+        self.assertIsNone(json.loads(path.read_text())["disks"])
+        self.expect(path, "not yet: disks is not measured")
+        # No disk at all is a measurement.
+        path = self.collect("none", lsblk_json='{"blockdevices": []}')
+        self.assertEqual(json.loads(path.read_text())["disks"], [])
+        self.expect(path, "valid, qualifies", code=0)
+
     def test_what_was_not_measured_is_null_and_does_not_qualify(self):
         path = self.collect("bare", dmidecode_txt="pending: dmidecode is not installed\n", lspci__nnvv_txt=None,
                             serial_txt="pending: unreadable\n")
