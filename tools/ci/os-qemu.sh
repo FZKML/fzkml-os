@@ -113,6 +113,11 @@ python3 -I tools/ci/damage_image.py "$disk_dir/loader-banner.img" \
 # answers SeaBIOS never gives. Each is $disk_dir/hooked/<name>.img.
 mkdir "$disk_dir/hooked"
 python3 -I tools/ci/bios_hook.py write "$disk_dir/loader-bootinfo.img" "$disk_dir/hooked"
+# Memory for the BIOS loader's files, which start at 16 MiB, and 1 to 2 MiB
+# more: too little for the kernel's memory and the page tables. A fixed size
+# would stop holding the files once the kernel outgrows it.
+kernel_bytes="$(stat -c %s "$disk_dir/kernel-qemu-test.elf")"
+files_only_mib=$((16 + (kernel_bytes + 1048575) / 1048576 + 1))
 # The records name the kernel ELF and the loader the image was built from,
 # so the dual-boot check below can compare them.
 kernel_elf="$disk_dir/kernel-qemu-test.elf"
@@ -159,7 +164,7 @@ cases=(
   "seabios-bios-loader-kernel-last-lba|fail|FZKML-LOADER-ERROR read-error: INT 13h read failed|$(bd damaged/kernel-last-lba)"
   "seabios-bios-loader-cmdline-not-utf8|fail|FZKML-LOADER-ERROR read-error: CMDLINE.TXT is not UTF-8|$(bd damaged/cmdline-not-utf8)"
   "seabios-bios-loader-cmdline-too-long|fail|FZKML-LOADER-ERROR read-error: CMDLINE.TXT is too long|$(bd damaged/cmdline-too-long)"
-  "seabios-bios-loader-out-of-memory|fail|FZKML-LOADER-ERROR out-of-memory|$(bd loader-banner) --memory-mib 20"
+  "seabios-bios-loader-out-of-memory|fail|out-of-memory: the usable range at 16 MiB is too small|$(bd loader-banner) --memory-mib $files_only_mib"
   # Stage 2 must refuse these before it copies: the kernel ends past 17 MiB,
   # the initramfs past 64 MiB.
   "seabios-bios-loader-kernel-past-ram|fail|out-of-memory: the files do not fit in usable memory|$(bd loader-banner) --memory-mib 17"

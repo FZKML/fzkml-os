@@ -37,6 +37,13 @@ Host-side tools.
   golden fixtures in `crates/fzkml-boot-info/tests/vectors/` (KOS-101), by
   hand from ADR 0003's offsets. `elf_corpus.py` does the same for the
   `fzkml-elf` corpus in `crates/fzkml-elf/tests/corpus/` (KOS-102).
+- `hardware/`: `collect-machine-record.sh` reads a machine's identity and
+  devices from a Linux live USB (KOS-003). `cold_boots.py` captures a series
+  of cold boots from a serial port and passes it only if every boot reached
+  the end with the right kernel digest (KOS-111, KOS-112;
+  `docs/hardware/lab-checklist.md`). `records.py` writes the machine and
+  session records (`schemas/lab-*-v1.json`) and refuses one that its files do
+  not support.
 - `fixtures/pilot-a1/`: import, verification and hosted baseline for the
   pilot-a1 fixtures (KOS-012); see `fixtures/pilot-a1/README.md`.
   `compare_baseline.py` compares a fresh hosted baseline with the stored one
