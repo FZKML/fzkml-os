@@ -20,7 +20,9 @@ summary="${GITHUB_STEP_SUMMARY:-/dev/null}"
 # "crate target"; test_fuzz_targets.py holds this to crates/*/fuzz.
 targets="fzkml-boot-info validate
 fzkml-elf parse
-fzkml-acpi tables"
+fzkml-acpi tables
+fzkml-pci config
+fzkml-virtio block"
 
 count() { find "$1" -type f | wc -l; }
 
