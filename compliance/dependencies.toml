@@ -93,6 +93,11 @@ role = "host-tool"
 target = "x86_64-unknown-linux-gnu"
 
 [[workspace]]
+name = "fzkml-crashdisk"
+role = "host-tool"
+target = "x86_64-unknown-linux-gnu"
+
+[[workspace]]
 name = "fzkml-qtest"
 role = "host-tool"
 target = "x86_64-unknown-linux-gnu"

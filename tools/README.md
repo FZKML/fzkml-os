@@ -39,8 +39,15 @@ Host-side tools.
   `pci_snapshot.py` records PCI configuration space and QEMU's own device
   list for the `fzkml-pci` tests (KOS-403).
 - `qtest/`: host tests that drive QEMU's device models through its qtest
-  socket, with no firmware, kernel or guest code (KOS-403). They run in
+  socket, with a CPU that only halts and no kernel (KOS-403). They run in
   `os-qemu`; locally, `cargo test -p fzkml-qtest -- --ignored`.
+- `crashdisk/`: a disk for QEMU, over NBD, that logs every write and flush and
+  builds what a power cut could leave behind at any point (KOS-410). The
+  model and its limits are in `src/lib.rs`. `src/ledger.rs` judges a
+  transactional store on those disks, whatever its format: lost, incomplete,
+  corrupt, repeated or invented transactions, and failed recovery, also when
+  the power goes again during recovery. `src/standin.rs` is a small store
+  with switchable bugs that tests the judge; it is not the OS's store.
 - `hardware/`: `collect-machine-record.sh` reads a machine's identity and
   devices from a Linux live USB (KOS-003). `cold_boots.py` captures a series
   of cold boots from a serial port and passes it only if every boot reached

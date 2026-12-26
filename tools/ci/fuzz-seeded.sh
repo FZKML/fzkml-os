@@ -24,6 +24,7 @@ cases=(
   "fzkml-acpi tables tests/corpus/*.bin local-APIC-alignment"
   "fzkml-pci config tests/corpus/*.bin MSI-X-table-bounds"
   "fzkml-virtio block tests/corpus/honest.bin block-device-given-up"
+  "fzkml-virtio net tests/corpus-net/both-ways.bin network-device-given-up"
 )
 
 nightly="$(cargo run -q -p fzkml-deps-ledger --locked -- tool-version rust-nightly)"
@@ -54,6 +55,9 @@ edits = [
     ("fzkml-virtio/src/block.rs",
      "        self.gone = true;\n",
      ""),
+    ("fzkml-virtio/src/net.rs",
+     "        self.gone = true;\n",
+     ""),
 ]
 for path, old, new in edits:
     text = open(f"{root}/{path}").read()
@@ -81,7 +85,7 @@ run_case() { # run_case CRATE TARGET SEEDS CHECK; writes OUT/TARGET.row
   fuzz -max_total_time="$budget" >> "$log" 2>&1 || status=$?
   took=$((SECONDS - took))
   [[ "$status" -ne 0 ]] || { fail "not found in ${budget}s"; return 1; }
-  grep -q "panicked at .*src/fuzz.rs" "$log" || { fail "stopped for another reason"; return 1; }
+  grep -q "panicked at .*src/fuzz\(_net\)\?.rs" "$log" || { fail "stopped for another reason"; return 1; }
   found="$(find "$out/$name-artifacts" -name 'crash-*' -size +0 | head -1)"
   [[ -n "$found" ]] || { fail "found, but no input kept"; return 1; }
   echo "| \`$name\` | $check | found in ${took}s |" > "$out/$name.row"

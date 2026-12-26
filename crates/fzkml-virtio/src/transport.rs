@@ -19,6 +19,7 @@ const DEVICE_FEATURE_SELECT: u32 = 0;
 const DEVICE_FEATURE: u32 = 4;
 const DRIVER_FEATURE_SELECT: u32 = 8;
 const DRIVER_FEATURE: u32 = 12;
+const CONFIG_VECTOR: u32 = 16;
 const NUM_QUEUES: u32 = 18;
 const STATUS: u32 = 20;
 const GENERATION: u32 = 21;
@@ -216,6 +217,12 @@ impl Layout {
             offset: u64::from(self.notify.offset) + place,
             queue: index,
         })
+    }
+
+    /// Have the device interrupt with `vector` when its configuration
+    /// changes, or never.
+    pub(crate) fn on_change(&self, p: &mut dyn Platform, vector: Option<u16>) -> Result<(), Error> {
+        self.vector(p, CONFIG_VECTOR, vector)
     }
 
     /// Set one vector register. The device shows there whether it took it.
