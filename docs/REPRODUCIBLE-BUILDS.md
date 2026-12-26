@@ -6,8 +6,18 @@ runners build separately, and the `reproducible` job fails unless every
 SHA-256 matches.
 
 **Covered:** the release kernel, the UEFI loader, both BIOS stages, and one
-disk image made from them. There are no services or initramfs yet; they are
-added to `tools/ci/os-repro.sh` when they exist.
+disk image made from them with a one-line placeholder initramfs. There are no
+services and no real initramfs yet.
+
+**How a service joins.** The pull request that adds the first program to the
+image, in the same change:
+
+1. builds it in `tools/ci/os-repro.sh` with the same path-remapping flags;
+2. adds its file name to `artifacts` there, so that both runners must agree on
+   its digest and a missing one fails the comparison;
+3. replaces the placeholder with the initramfs that holds it, built with a
+   fixed order and no times or host paths;
+4. adds any new input to the table below.
 
 **Nothing here is a release.** The images are experimental and unsigned, and
 the workflow does not upload them.
@@ -27,7 +37,9 @@ another machine's file:
 tools/ci/os-repro.sh compare target/os-repro/digests.txt OTHER-DIGESTS.txt
 ```
 
-A CI run shows both digest sets in its summary.
+A CI run shows both digest sets in its summary. `REPRO_KEEP_IMAGE=1` keeps the
+disk image as well: this is how the hardware lab gets the bytes CI built on
+`main` without downloading them ([hardware/lab-checklist.md](hardware/lab-checklist.md)).
 
 ## What the bytes depend on
 
@@ -37,7 +49,7 @@ A CI run shows both digest sets in its summary.
 | Rust compiler, standard library and linker (`rust-lld`) | `rust-toolchain.toml`. No linker from the host is used |
 | Third-party crates | `Cargo.lock`, with `--locked` |
 | Compiler flags | `.cargo/config.toml`, `[profile.release]`, and the flags below. The script clears `RUSTFLAGS` |
-| Kernel command line in the image | `console=ttyS0`, written by the script |
+| Kernel command line and placeholder initramfs in the image | Written by the script |
 
 ## What was removed
 

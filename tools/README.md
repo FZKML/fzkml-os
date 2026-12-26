@@ -41,11 +41,20 @@ Host-side tools.
 - `qtest/`: host tests that drive QEMU's device models through its qtest
   socket, with no firmware, kernel or guest code (KOS-403). They run in
   `os-qemu`; locally, `cargo test -p fzkml-qtest -- --ignored`.
+- `hardware/`: `collect-machine-record.sh` reads a machine's identity and
+  devices from a Linux live USB (KOS-003). `cold_boots.py` captures a series
+  of cold boots from a serial port and passes it only if every boot reached
+  the end with the right kernel digest (KOS-111, KOS-112;
+  `docs/hardware/lab-checklist.md`). `records.py` writes the machine and
+  session records (`schemas/lab-*-v1.json`) and refuses one that its files do
+  not support.
 - `fixtures/pilot-a1/`: import, verification and hosted baseline for the
   pilot-a1 fixtures (KOS-012); see `fixtures/pilot-a1/README.md`.
   `compare_baseline.py` compares a fresh hosted baseline with the stored one
   by meaning (timing ignored; result, counts, tests, commit and toolchain
   must match).
+- `ci/damage_image.py`: writes the damaged disk images `os-qemu.sh` expects
+  the loaders to refuse (KOS-104, KOS-106).
 - `ci/fuzz-seeded.sh`, `ci/fuzz-corpus.sh` and `ci/inventory-diff.sh`: the
   daily `os-security` run (KOS-710, `docs/FUZZING.md`).
 - `porting/`: `verifier-matrix.sh` regenerates the command outputs behind

@@ -28,7 +28,8 @@ pub struct CapTransfer {
 }
 
 /// A thread's IPC buffer: one page.
-#[derive(Clone, Copy, Debug, FromBytes, IntoBytes, Immutable, KnownLayout)]
+// Not `Copy`: it is a page, and the kernel writes to it.
+#[derive(Clone, Debug, FromBytes, IntoBytes, Immutable, KnownLayout)]
 #[repr(C)]
 pub struct IpcBuffer {
     /// Chosen by the sender, or a [`crate::ReportLabel`].
