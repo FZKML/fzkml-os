@@ -47,6 +47,7 @@ header() {
     printf '# command: %s\n\n' "$2"
 }
 
+# cargo tree is run with --quiet: its download and lock-wait messages are not evidence.
 # 1. Feature-resolved graphs, one per intended target, on upstream's own toolchain.
 tree() { # name target packages... (edges after --)
     local name="$1" target="$2"; shift 2
@@ -55,7 +56,7 @@ tree() { # name target packages... (edges after --)
     {
         header "Feature-resolved dependency graph: $name" \
             "cargo tree --locked -e $EDGES ${packages[*]} --target $target"
-        (cd "$upstream" && cargo tree --locked -e "$EDGES" "${packages[@]}" \
+        (cd "$upstream" && cargo tree --quiet --locked -e "$EDGES" "${packages[@]}" \
             --target "$target") 2>&1 | normalize
     } > "$out/tree-$name.txt"
 }
@@ -72,7 +73,7 @@ EDGES=normal,build,dev,features tree hosted-tooling x86_64-unknown-linux-gnu \
     for package in ark-std ark-groth16 ark-relations serde_json rand rand_core@0.6.4 getrandom@0.2.17 \
         ed25519-dalek sha2 once_cell tracing libsqlite3-sys; do
         echo "## $package"
-        (cd "$upstream" && cargo tree --locked -e features -i "$package" -p fzkml-core \
+        (cd "$upstream" && cargo tree --quiet --locked -e features -i "$package" -p fzkml-core \
             --target x86_64-unknown-none) 2>&1 | normalize
         echo
     done
@@ -157,7 +158,7 @@ serial='--cfg curve25519_dalek_backend="serial"'
 {
     header "no_std probe: feature-resolved graph for x86_64-unknown-none" \
         "cargo +$os_toolchain tree -e normal,build,features --target x86_64-unknown-none"
-    (cd "$work/p3" && RUSTFLAGS="$serial" cargo "+$os_toolchain" tree \
+    (cd "$work/p3" && RUSTFLAGS="$serial" cargo "+$os_toolchain" tree --quiet \
         -e normal,build,features --target x86_64-unknown-none) 2>&1 | normalize
     echo
     echo "## Lockfile check: probe packages not at a version upstream's Cargo.lock holds"
@@ -175,9 +176,9 @@ EOF
 
 {
     header "no_std probe on the host against the pilot-a1 vectors" \
-        "PILOT_A1=fixtures/pilot-a1/upstream/specs/vectors/pilot-a1 cargo +$os_toolchain test --release"
+        "PILOT_A1=fixtures/pilot-a1/upstream/specs/vectors/pilot-a1 cargo +$os_toolchain test --release -- --test-threads=1"
     (cd "$work/p3" && RUSTFLAGS="$serial" PILOT_A1="$vectors" \
-        cargo "+$os_toolchain" test --release --test pilot_a1 2>&1) \
+        cargo "+$os_toolchain" test --release --test pilot_a1 -- --test-threads=1 2>&1) \
         | grep -E '^test |test result' | sed "s#$repo#<repo>#g" | normalize
 } > "$out/probe-vectors.txt"
 
