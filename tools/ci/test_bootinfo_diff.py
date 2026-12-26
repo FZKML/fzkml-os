@@ -262,6 +262,156 @@ class CommandLine(unittest.TestCase):
         self.assertIn("DEFECT: kernel_size", (out / "report.txt").read_text())
         self.assertEqual(self.run_main(text(uefi()), "")[0], 2)
 
+    def test_bad_firmware_log_is_an_error(self):
+        for log in ("", e820_log() * 2, e820_log().replace("= 1 RAM", "RAM", 1),
+                    "\n".join(e820_log().split("\n")[:3])):
+            with self.subTest(log[:40]), self.assertRaises(bd.BadDump):
+                bd.parse_e820(log)
+
+
+# What SeaBIOS logs for the machine bios() describes: conventional memory ends
+# at 0x9fc00, inside a page.
+E820 = [(0, 0x9FC00, 1), (0x9FC00, 640 * K, 2), (960 * K, 1 * M, 2),
+        (1 * M, 64 * M - 128 * K, 1), (64 * M - 128 * K, 64 * M, 2), (0xB000_0000, 0xC000_0000, 2)]
+
+
+def e820_log() -> str:
+    rows = [f"  {i}: {s:016x} - {e:016x} = {t} {'RAM' if t == 1 else 'RESERVED'}"
+            for i, (s, e, t) in enumerate(E820)]
+    return "\n".join(["SeaBIOS", f"e820 map has {len(rows)} items:", *rows, "enter handle_19:", ""])
+
+
+class FirmwareMap(unittest.TestCase):
+    """The BIOS map against the firmware's own, with no tolerance."""
+
+    def defects(self, map_: list) -> list[str]:
+        r = bd.Report()
+        bd.check_e820(bd.parse(text((bios()[0], map_))), bd.parse_e820(e820_log()), r)
+        return r.defects
+
+    def test_the_real_map_agrees(self):
+        self.assertEqual(self.defects(bios()[1]), [])
+
+    def test_reserved_memory_given_to_the_kernel(self):
+        at = 64 * M - 128 * K
+        found = self.defects(replace(bios()[1], at, (at, 64 * M, "Usable")))
+        self.assertEqual(len(found), 1)
+        self.assertIn("0x3fe0000-0x4000000, which is not RAM", found[0])
+
+    def test_one_page_of_ram_lost(self):
+        end = 16 * M
+        for kind in ("Reserved", None):
+            page = [(end - 4 * K, end, kind)] if kind else []
+            found = self.defects(replace(bios()[1], 1 * M, (1 * M, end - 4 * K, "Usable"), *page))
+            with self.subTest(kind):
+                self.assertEqual(len(found), 1)
+                self.assertIn("keeps 0xfff000-0x1000000 from the kernel", found[0])
+
+    def test_the_partial_page_is_not_ram(self):
+        found = self.defects(replace(bios()[1], 636 * K, (636 * K, 640 * K, "Usable")))
+        self.assertEqual(len(found), 1)
+
+
+class E820Kinds(unittest.TestCase):
+    """Firmware memory must have exactly the kind ADR 0003 gives its type."""
+
+    # RAM, then ACPI tables, ACPI NVS, a faulty page, an unknown type, RAM.
+    LOG = [(0, 16 * M, 1), (16 * M, 17 * M, 3), (17 * M, 18 * M, 4), (18 * M, 18 * M + 4 * K, 5),
+           (18 * M + 4 * K, 19 * M, 12), (19 * M, 32 * M, 1), (0xFFFC_0000, 1 << 32, 2)]
+    MAP = [(0, 16 * M, "Usable"), (16 * M, 17 * M, "AcpiReclaimable"), (17 * M, 18 * M, "AcpiNvs"),
+           (18 * M, 18 * M + 4 * K, "BadMemory"), (18 * M + 4 * K, 19 * M, "Reserved"),
+           (19 * M, 32 * M, "Usable"), (0xFFFC_0000, 1 << 32, "Reserved")]
+
+    def defects(self, map_: list, e820: list | None = None) -> list[str]:
+        r = bd.Report()
+        bd.check_e820(bd.Dump([], {}, map_), e820 or self.LOG, r)
+        return r.defects
+
+    def test_every_type_has_its_kind(self):
+        self.assertEqual(self.defects(self.MAP), [])
+
+    def test_every_other_kind_is_a_defect(self):
+        """Each firmware range with each wrong kind, and left out."""
+        for i, (start, end, want) in enumerate(self.MAP):
+            for kind in sorted(bd.KINDS - {want}) + [None]:
+                if want == "Usable" and kind in bd.FREE | bd.LOADED:
+                    continue
+                changed = self.MAP[:i] + ([(start, end, kind)] if kind else []) + self.MAP[i + 1:]
+                with self.subTest(want=want, kind=kind):
+                    self.assertEqual(len(self.defects(changed)), 1)
+
+    def test_memory_the_firmware_did_not_report(self):
+        extra = self.MAP[:6] + [(64 * M, 65 * M, "Reserved")] + self.MAP[6:]
+        self.assertEqual(len(self.defects(extra)), 1)
+
+    def test_the_stricter_kind_wins_an_overlap(self):
+        e820 = [(0, 8 * M, 1), (4 * M, 5 * M, 2), (4 * M, 6 * M, 3)]
+        good = [(0, 4 * M, "Usable"), (4 * M, 5 * M, "Reserved"), (5 * M, 6 * M, "AcpiReclaimable"),
+                (6 * M, 8 * M, "Usable")]
+        self.assertEqual(self.defects(good, e820), [])
+        self.assertEqual(len(self.defects([(0, 8 * M, "Usable")], e820)), 2)
+
+    def test_partial_pages(self):
+        """RAM shrinks to whole pages; everything else grows to them."""
+        e820 = [(0x200, 0x9FC00, 1), (0x9FC00, 0xA0000, 2), (0x10_0800, 0x10_1800, 1), (0x20_0800, 0x20_0900, 4)]
+        good = [(0x1000, 0x9F000, "Usable"), (0x9F000, 0xA0000, "Reserved"), (0x20_0000, 0x20_1000, "AcpiNvs")]
+        self.assertEqual(self.defects(good, e820), [])
+        self.assertEqual(len(self.defects([(0, 0x9F000, "Usable"), *good[1:]], e820)), 1)
+
+
+def raw_uefi_log(change: dict | None = None) -> str:
+    """The descriptors behind uefi()'s map, 48 bytes each as OVMF makes them."""
+    types = {"Usable": 7, "LoaderReclaimable": 4, "FirmwareRuntime": 6, "AcpiReclaimable": 9,
+             "AcpiNvs": 10, "Reserved": 0}
+    rows = []
+    for s, e, kind in uefi()[1]:
+        t = (change or {}).get(s, types.get(kind, 2))
+        rows.append(b"".join([t.to_bytes(4, "little"), bytes(4), s.to_bytes(8, "little"), bytes(8),
+                              ((e - s) // (4 * K)).to_bytes(8, "little"), bytes(16)]).hex())
+    return "\r\n".join(["uefi-map: begin", *(f"uefi-map: {r}" for r in rows), f"uefi-map: end {len(rows)}", ""])
+
+
+class RawUefiMap(unittest.TestCase):
+    """The UEFI map against the descriptors the loader was given."""
+
+    def defects(self, map_: list, change: dict | None = None) -> list[str]:
+        r = bd.Report()
+        bd.check_uefi_map(bd.parse(text((uefi()[0], map_))), bd.parse_uefi_map(raw_uefi_log(change)), r)
+        return r.defects
+
+    def test_the_real_map_agrees(self):
+        self.assertEqual(self.defects(uefi()[1]), [])
+
+    def test_firmware_memory_given_to_the_kernel(self):
+        found = self.defects(replace(uefi()[1], 58 * M, (58 * M, 60 * M, "Usable")))
+        self.assertEqual(len(found), 1)
+        self.assertIn("as Usable; the firmware's type 6 means FirmwareRuntime", found[0])
+
+    def test_one_page_of_ram_lost(self):
+        end = 16 * M
+        for kind in ("Reserved", None):
+            page = [(end - 4 * K, end, kind)] if kind else []
+            with self.subTest(kind):
+                self.assertEqual(len(self.defects(
+                    replace(uefi()[1], 1 * M, (1 * M, end - 4 * K, "Usable"), *page))), 1)
+
+    def test_memory_the_firmware_did_not_report(self):
+        found = self.defects(uefi()[1] + [(0xF000_0000, 0xF000_1000, "Reserved")])
+        self.assertEqual(len(found), 1)
+
+    def test_loader_allocation_must_be_loader_data(self):
+        self.assertEqual(len(self.defects(uefi()[1], {32 * M: 7})), 1)
+
+    def test_unknown_type_is_reserved(self):
+        self.assertEqual(self.defects(uefi()[1], {0xE000_0000: 14}), [])
+        self.assertEqual(len(self.defects(uefi()[1], {1 * M: 14})), 1)
+
+    def test_bad_raw_map_is_an_error(self):
+        good = raw_uefi_log()
+        for log in ("", good + good, good.replace("uefi-map: end", "x"), good.replace("0" * 32, "0", 1)):
+            with self.subTest(log[-40:]), self.assertRaises(bd.BadDump):
+                bd.parse_uefi_map(log)
+
 
 if __name__ == "__main__":
     unittest.main()
