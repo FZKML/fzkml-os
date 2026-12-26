@@ -219,6 +219,47 @@ In the kernel:
 `tools/ci/os-kernel.sh` collects the `fzkml-shm:` lines into
 `shared-memory.txt`: the evidence artifact.
 
+## Services on `fzkml-runtime` (KOS-309)
+
+`services/init`, `services/echo` and `services/hello` are ordinary programs: no
+unsafe code, linked with `crates/fzkml-runtime/user.ld`. `os-kernel.sh` puts them in
+an initramfs. The kernel starts `init`, which loads the others from there with
+`spawn` as separate processes, and exits with 777 if all of this holds:
+
+- a child whose quota is too small, or whose file is not an ELF image, is refused,
+  and the slots set aside for it can be used again;
+- `hello` fills its 256 KiB heap until an allocation is refused, and then talks to
+  `echo` again, checking what comes back;
+- a second `hello` allocates in a way that cannot fail gracefully. It panics and
+  ends with status 101, and `echo` keeps answering a third one;
+- each end arrives as an EXIT report with the right badge and status;
+- `echo` runs until `init` destroys it.
+
+Any other status is the number of the check that failed. The script also compares
+what the services wrote to the kernel's log: that `echo` is ready, once, and the
+panic message of the second `hello`.
+
+The crate's host tests cover the heap's bookkeeping against a model, StartInfo in
+both directions, and messages. The `runtime` lines of `init.txt`, and
+`runtime.txt`, are the evidence artifact.
+
+## `init` and its services (KOS-310)
+
+`crates/fzkml-supervise` is tested on the host: every rule of the manifest with the
+line and the reason of the refusal, the limits, manifests damaged at random, the
+restart budget, and the log lines.
+
+`os-kernel.sh` boots the real `init` with `services/restart.services`, the
+acceptance test. `crash` overflows its stack on every run. `witness` sees it come
+three times, once and two restarts, and not again in the half second after; between
+all that `echo`, which is never started again, has to answer each call. `init` ends
+with `witness`'s status, 0. With a file that is no manifest it starts nothing and ends
+with 227.
+
+The script also compares what `init` logged, every event in order, with
+`services/restart.log` and `services/bad-services.log`. In these images nobody else can
+write to the log. `lifecycle.txt` is the evidence artifact.
+
 ## Symbolising a kernel backtrace (KOS-210)
 
 A panic or fatal exception prints `fzkml-diag: build-id ...` and

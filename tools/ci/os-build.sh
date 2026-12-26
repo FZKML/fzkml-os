@@ -20,6 +20,12 @@ builds=(
   "fzkml-boot-uefi x86_64-unknown-uefi release"
   "fzkml-boot-bios x86_64-unknown-none dev"
   "fzkml-boot-bios x86_64-unknown-none release"
+  "fzkml-init x86_64-unknown-none release"
+  "fzkml-test-crash x86_64-unknown-none release"
+  "fzkml-test-witness x86_64-unknown-none release"
+  "fzkml-test-hello x86_64-unknown-none release"
+  "fzkml-test-echo x86_64-unknown-none release"
+  "fzkml-test-runtime-init x86_64-unknown-none release"
   "fzkml-test-stub-efi x86_64-unknown-uefi dev"
   "fzkml-test-stub-boot x86_64-unknown-uefi dev"
 )
@@ -71,7 +77,7 @@ cargo clippy -p fzkml-boot-bios --target x86_64-unknown-none --features qemu-tes
 
 # Libraries the kernel and loaders link (KOS-101 onward): lint and build
 # them for the bare-metal target too. They produce no artifact.
-guest_libs=(fzkml-abi fzkml-acpi fzkml-allocator fzkml-boot-info fzkml-cap fzkml-cpio fzkml-elf fzkml-entropy fzkml-ipc fzkml-klog fzkml-maps fzkml-memory fzkml-paging fzkml-sched fzkml-syscall)
+guest_libs=(fzkml-abi fzkml-acpi fzkml-allocator fzkml-boot-info fzkml-cap fzkml-cpio fzkml-elf fzkml-entropy fzkml-ipc fzkml-klog fzkml-maps fzkml-memory fzkml-paging fzkml-runtime fzkml-sched fzkml-supervise fzkml-syscall)
 for lib in "${guest_libs[@]}"; do
   step "cargo clippy ($lib on x86_64-unknown-none)"
   cargo clippy -p "$lib" --target x86_64-unknown-none --locked -- -D warnings
@@ -84,6 +90,11 @@ done
 # fzkml-sync's interrupt-masking assembly only exists on this target.
 step "cargo clippy (fzkml-sync on x86_64-unknown-none)"
 cargo clippy -p fzkml-sync --target x86_64-unknown-none --locked -- -D warnings
+
+step "cargo clippy (services on x86_64-unknown-none)"
+cargo clippy -p fzkml-init -p fzkml-test-crash -p fzkml-test-echo -p fzkml-test-hello \
+  -p fzkml-test-runtime-init -p fzkml-test-witness \
+  --target x86_64-unknown-none --locked -- -D warnings
 
 step "acceptance checker tests (freestanding, boot milestones, dual boot, BootInfo)"
 python3 -I tools/ci/test_acceptance.py

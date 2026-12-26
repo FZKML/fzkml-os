@@ -28,7 +28,10 @@
 #    and what shared memory did into OUT_DIR/shared-memory.txt (KOS-307),
 #    and how long a log record takes into OUT_DIR/log-latency.txt (KOS-309).
 # 6. `init` started from an initramfs on both boot paths, and the initramfs
-#    images the kernel must reject, into OUT_DIR/init.txt (KOS-308).
+#    images the kernel must reject, into OUT_DIR/init.txt (KOS-308). One
+#    `init` starts services on fzkml-runtime (KOS-309), whose log lines go to
+#    OUT_DIR/runtime.txt, and the real one supervises services (KOS-310),
+#    whose lifecycle events go to OUT_DIR/lifecycle.txt.
 # 7. `entropy_get` without a source, with `RDRAND`, with `RDSEED` and in the
 #    test configuration, into OUT_DIR/entropy.txt (KOS-311).
 #
@@ -64,6 +67,7 @@ cargo "+$nightly" miri test --locked -p fzkml-syscall --test dispatch -- --skip 
 cargo "+$nightly" miri test --locked -p fzkml-cap --test model -- --skip exhaustively
 cargo "+$nightly" miri test --locked -p fzkml-ipc --test model
 cargo "+$nightly" miri test --locked -p fzkml-maps --test model
+cargo "+$nightly" miri test --locked -p fzkml-supervise --test supervise
 cargo "+$nightly" miri test --locked -p fzkml-entropy
 cargo "+$nightly" miri test --locked -p fzkml-klog
 cargo "+$nightly" miri test --locked -p fzkml-cpio --test archive -- --skip fuzz_target
@@ -207,9 +211,21 @@ step "init from the initramfs (KOS-308)"
 cargo build --release -p fzkml-test-stub-init --target x86_64-unknown-none --locked
 init=target/x86_64-unknown-none/release/fzkml-test-stub-init
 elves=crates/fzkml-elf/tests/corpus
+# An `init` on fzkml-runtime that starts other processes (KOS-309). It exits
+# with 777 if they all end as they should. Then the real one (KOS-310): with
+# 0 if a crashing service comes back as often as it may and its peer answers
+# all the while, and with 227 if it refuses the manifest.
+cargo build --release -p fzkml-test-hello -p fzkml-test-echo \
+  -p fzkml-test-runtime-init -p fzkml-init -p fzkml-test-crash \
+  -p fzkml-test-witness --target x86_64-unknown-none --locked
+real_init=target/x86_64-unknown-none/release/fzkml-init
+services=target/x86_64-unknown-none/release/fzkml-test
 boots=(
   "good|INIT-EXIT exit 42 0x0|console=ttyS0|--file init=$init --file etc/motd=README.md"
   "junk-behind|INIT-EXIT exit 42 0x0||--file init=$init"
+  "runtime|INIT-EXIT exit 777 0x0||--file init=$services-runtime-init --file echo=$services-echo --file hello=$services-hello"
+  "restart|INIT-EXIT exit 0 0x0||--file init=$real_init --file etc/services=tests/services/restart.services --file bin/echo=$services-echo --file bin/crash=$services-crash --file bin/witness=$services-witness"
+  "bad-services|INIT-EXIT exit 227 0x0||--file init=$real_init --file etc/services=tests/services/restart.log"
   "log|INIT-EXIT exit 42 0x0|init=log|--file init=$init"
   "null|INIT-EXIT exception 14 0x4|init=null|--file init=$init"
   "guard|INIT-EXIT exception 14 0x4|init=guard|--file init=$init"
@@ -284,6 +300,28 @@ PY
     }; then
       echo "$name: the program's own lines are missing, or in the record" >&2
       failed=1
+    fi
+    # What `init` wrote, which nobody else in these images can: every event,
+    # in order. Addresses depend on the build.
+    if [[ "$image" == restart || "$image" == bad-services ]]; then
+      grep -a '^user: ' "$log" | tr -d '\r' | sed 's/^user: //' > "$work/said.txt" || true
+      sed "s/^/$fw $image: /" "$work/said.txt" >> "$out/lifecycle.txt"
+      if ! sed -E 's/ (rip|address)=0x[0-9a-f]+/ \1=*/g' "$work/said.txt" |
+        diff "tests/services/$image.log" -; then
+        echo "$name: not the lifecycle events there should be" >&2
+        failed=1
+      fi
+    fi
+    # What the services wrote: `echo` once, and the `hello` that panics.
+    if [[ "$image" == runtime ]]; then
+      grep -a '^user: ' "$log" | tr -d '\r' > "$work/said.txt" || true
+      sed "s/^/$fw: /" "$work/said.txt" >> "$out/runtime.txt"
+      if [[ "$(grep -cx 'user: echo: ready' "$work/said.txt")" != 1 ||
+        "$(grep -c '^user: panic: .*memory allocation of 524288 bytes failed' "$work/said.txt")" != 1 ||
+        "$(wc -l < "$work/said.txt")" != 2 ]]; then
+        echo "$name: not the log lines the services should write" >&2
+        failed=1
+      fi
     fi
     grep -hE '^(initramfs: sha256|init: |INIT-EXIT|FZKML-KERNEL-ERROR)' "$log" |
       sed "s/^/$fw $image: /" >> "$started" || true

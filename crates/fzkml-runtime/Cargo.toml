@@ -1,0 +1,34 @@
+[package]
+name = "fzkml-runtime"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "User-space runtime for FZKML services: entry, heap, system calls, IPC (KOS-309)"
+
+[lib]
+bench = false
+doctest = false
+
+[dependencies]
+fzkml-abi = { path = "../fzkml-abi" }
+fzkml-elf = { path = "../fzkml-elf" }
+# Ledger: compliance/dependencies.toml. The version fzkml-abi uses.
+zerocopy = { version = "=0.8.66", default-features = false, features = ["derive"] }
+
+# On the unsafe allow-list (governance/unsafe-allowlist.toml, KOS-309), so that
+# services need no unsafe code. It may not inherit the workspace `forbid`, so it
+# repeats the workspace lints with `unsafe_code = "deny"`, allowed on individual
+# items with a SAFETY note, plus the lints docs/UNSAFE-POLICY.md requires.
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+missing_safety_doc = "deny"
+multiple_unsafe_ops_per_block = "deny"

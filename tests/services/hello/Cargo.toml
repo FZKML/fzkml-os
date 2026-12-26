@@ -1,0 +1,22 @@
+[package]
+name = "fzkml-test-hello"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Test service for fzkml-runtime (KOS-309): hello"
+
+[[bin]]
+name = "fzkml-test-hello"
+path = "src/main.rs"
+# Freestanding binary: never built as a host test or bench harness.
+test = false
+bench = false
+
+[dependencies]
+fzkml-runtime = { path = "../../../crates/fzkml-runtime" }
+
+[lints]
+workspace = true

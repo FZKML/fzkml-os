@@ -229,6 +229,7 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     # Tests and their stubs boot under QEMU.
     ("tests/*", ("build", "qemu", "kernel")),
     ("tests/stubs/*", ("unsafe",)),
+    ("tests/services/*", ("unsafe",)),
     # Data checked by lanes.
     ("fixtures/*", ("fixtures",)),
     ("evidence/*", ("test-matrix",)),

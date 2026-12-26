@@ -41,6 +41,7 @@ fzkml-boot-uefi	boot/uefi/src/main.rs	exit_boot_services	unsafe-block	abb137b2bc
 fzkml-boot-uefi	boot/uefi/src/main.rs	read_config_tables	unsafe-block	1a905daf51e2
 fzkml-boot-uefi	boot/uefi/src/main.rs	read_config_tables	unsafe-block	ec190a880fa7
 fzkml-boot-uefi	boot/uefi/src/main.rs	read_framebuffer	unsafe-block	836cffd03ac7
+fzkml-init	services/init/build.rs	(build-script)	build-script	50739a03e1e0
 fzkml-kernel	kernel/build.rs	(build-script)	build-script	62a9ca3f26c7
 fzkml-kernel	kernel/src/apic.rs	mmio_read	unsafe-block	652a62e7423b
 fzkml-kernel	kernel/src/apic.rs	mmio_write	unsafe-block	e4c369e1c5a2
@@ -214,6 +215,75 @@ fzkml-kernel	kernel/src/vm.rs	set_pat_and_load	asm	e7c1d62afbf3
 fzkml-kernel	kernel/src/vm.rs	set_pat_and_load	unsafe-block	36b31e6b8403
 fzkml-kernel	kernel/src/vm.rs	set_pat_and_load	unsafe-block	904baa970989
 fzkml-memory	crates/fzkml-memory/src/buddy.rs	display!	macro-def	9215b64bab16
+fzkml-runtime	crates/fzkml-runtime/src/arch.rs	<impl Buffer>::new	unsafe-fn	5ffddb620581
+fzkml-runtime	crates/fzkml-runtime/src/arch.rs	<impl Buffer>::with	unsafe-block	4983f7046441
+fzkml-runtime	crates/fzkml-runtime/src/arch.rs	entry::<extern>	extern-block	64b061b17462
+fzkml-runtime	crates/fzkml-runtime/src/arch.rs	entry::_start	unsafe-attr:no_mangle	9a655f8f813f
+fzkml-runtime	crates/fzkml-runtime/src/arch.rs	entry::_start	unsafe-block	c2b1100f73c3
+fzkml-runtime	crates/fzkml-runtime/src/arch.rs	entry::_start	unsafe-fn	769e8a8fc62a
+fzkml-runtime	crates/fzkml-runtime/src/arch.rs	entry::read_start	unsafe-block	289f4bcd33d3
+fzkml-runtime	crates/fzkml-runtime/src/arch.rs	entry::read_start	unsafe-block	2c388a2f056c
+fzkml-runtime	crates/fzkml-runtime/src/arch.rs	entry::read_start	unsafe-fn	25073b923b38
+fzkml-runtime	crates/fzkml-runtime/src/arch.rs	entry::run	unsafe-block	7ab55217539c
+fzkml-runtime	crates/fzkml-runtime/src/arch.rs	entry::run	unsafe-block	a425def0528d
+fzkml-runtime	crates/fzkml-runtime/src/arch.rs	entry::run	unsafe-block	ba6257347d0f
+fzkml-runtime	crates/fzkml-runtime/src/arch.rs	syscall	asm	7e028e6b6621
+fzkml-runtime	crates/fzkml-runtime/src/arch.rs	syscall	unsafe-block	335fcb90dc4c
+fzkml-runtime	crates/fzkml-runtime/src/arch.rs	syscall	unsafe-fn	4cb896048e32
+fzkml-runtime	crates/fzkml-runtime/src/heap.rs	<impl GlobalAlloc for Heap<BLOCKS>>	unsafe-impl	798f9545ff23
+fzkml-runtime	crates/fzkml-runtime/src/heap.rs	<impl GlobalAlloc for Heap<BLOCKS>>::alloc	unsafe-fn	850eed92b703
+fzkml-runtime	crates/fzkml-runtime/src/heap.rs	<impl GlobalAlloc for Heap<BLOCKS>>::dealloc	unsafe-fn	6fd75a75984f
+fzkml-runtime	crates/fzkml-runtime/src/heap.rs	<impl Heap<BLOCKS>>::with_books	unsafe-block	5dbe4f20800e
+fzkml-runtime	crates/fzkml-runtime/src/heap.rs	<impl Sync for Heap<BLOCKS>>	unsafe-impl	bf3cfaeae264
+fzkml-runtime	crates/fzkml-runtime/src/ipc.rs	<impl Ipc>::make	unsafe-block	b1f69e6c9500
+fzkml-runtime	crates/fzkml-runtime/src/lib.rs	service!	macro-def	72c5bfc05140
+fzkml-runtime	crates/fzkml-runtime/src/spawn.rs	<impl Memory>::add	unsafe-block	3e7ff7c24a83
+fzkml-runtime	crates/fzkml-runtime/src/spawn.rs	<impl Memory>::add	unsafe-block	7f4a3ef5e349
+fzkml-runtime	crates/fzkml-runtime/src/spawn.rs	<impl Memory>::add	unsafe-block	8e58ea601a3b
+fzkml-runtime	crates/fzkml-runtime/src/spawn.rs	<impl Memory>::add	unsafe-block	b6b95fda0f35
+fzkml-runtime	crates/fzkml-runtime/src/spawn.rs	<impl Running>::destroy	unsafe-block	6438d587c5c9
+fzkml-runtime	crates/fzkml-runtime/src/spawn.rs	configure	unsafe-block	254612a6be67
+fzkml-runtime	crates/fzkml-runtime/src/spawn.rs	map_archive	unsafe-block	121467e808c0
+fzkml-runtime	crates/fzkml-runtime/src/spawn.rs	map_archive	unsafe-block	39673d65ebfe
+fzkml-runtime	crates/fzkml-runtime/src/spawn.rs	map_archive	unsafe-fn	6598a2e533a3
+fzkml-runtime	crates/fzkml-runtime/src/sys.rs	as_map	unsafe-block	d024906ef727
+fzkml-runtime	crates/fzkml-runtime/src/sys.rs	as_map	unsafe-fn	4ce78fda330d
+fzkml-runtime	crates/fzkml-runtime/src/sys.rs	as_unmap	unsafe-block	d12afb9862a4
+fzkml-runtime	crates/fzkml-runtime/src/sys.rs	as_unmap	unsafe-fn	0cbaa6340244
+fzkml-runtime	crates/fzkml-runtime/src/sys.rs	cap_copy	unsafe-block	7d73e388cc19
+fzkml-runtime	crates/fzkml-runtime/src/sys.rs	cap_delete	unsafe-block	223e036bcc7d
+fzkml-runtime	crates/fzkml-runtime/src/sys.rs	cap_delete	unsafe-fn	679f9c005558
+fzkml-runtime	crates/fzkml-runtime/src/sys.rs	cap_identify	unsafe-block	df6eba4626c7
+fzkml-runtime	crates/fzkml-runtime/src/sys.rs	cap_mint_badge	unsafe-block	e25cbd19c506
+fzkml-runtime	crates/fzkml-runtime/src/sys.rs	cap_mint_window	unsafe-block	e25cbd19c506
+fzkml-runtime	crates/fzkml-runtime/src/sys.rs	cap_move	unsafe-block	33fde35cd928
+fzkml-runtime	crates/fzkml-runtime/src/sys.rs	cap_revoke	unsafe-block	794d79b3e61f
+fzkml-runtime	crates/fzkml-runtime/src/sys.rs	cap_revoke	unsafe-fn	c134f421e957
+fzkml-runtime	crates/fzkml-runtime/src/sys.rs	entropy_get	unsafe-block	80961f1a463e
+fzkml-runtime	crates/fzkml-runtime/src/sys.rs	entropy_status	unsafe-block	b5a5d770be8d
+fzkml-runtime	crates/fzkml-runtime/src/sys.rs	ioport_disable	unsafe-block	13116de249ab
+fzkml-runtime	crates/fzkml-runtime/src/sys.rs	ioport_enable	unsafe-block	27d81a4b6120
+fzkml-runtime	crates/fzkml-runtime/src/sys.rs	irq_ack	unsafe-block	4aef8252998c
+fzkml-runtime	crates/fzkml-runtime/src/sys.rs	irq_bind	unsafe-block	1d2d40702330
+fzkml-runtime	crates/fzkml-runtime/src/sys.rs	log_read	unsafe-block	54834a792d4d
+fzkml-runtime	crates/fzkml-runtime/src/sys.rs	log_write	unsafe-block	bfe5cb4b3bb8
+fzkml-runtime	crates/fzkml-runtime/src/sys.rs	ntfn_poll	unsafe-block	bf5023555902
+fzkml-runtime	crates/fzkml-runtime/src/sys.rs	ntfn_signal	unsafe-block	9352ef2f3f98
+fzkml-runtime	crates/fzkml-runtime/src/sys.rs	ntfn_wait	unsafe-block	9e0dea1c9bc6
+fzkml-runtime	crates/fzkml-runtime/src/sys.rs	obj_create	unsafe-block	a3562e0e1b14
+fzkml-runtime	crates/fzkml-runtime/src/sys.rs	proc_create	unsafe-block	c4d10173a07f
+fzkml-runtime	crates/fzkml-runtime/src/sys.rs	proc_exit	unsafe-block	820d9a5f6c9f
+fzkml-runtime	crates/fzkml-runtime/src/sys.rs	proc_kill	unsafe-block	45c1304b7f92
+fzkml-runtime	crates/fzkml-runtime/src/sys.rs	proc_status	unsafe-block	75dac75f835f
+fzkml-runtime	crates/fzkml-runtime/src/sys.rs	release	unsafe-block	8568dc805296
+fzkml-runtime	crates/fzkml-runtime/src/sys.rs	thread_configure	unsafe-block	3bf2f97b8ec4
+fzkml-runtime	crates/fzkml-runtime/src/sys.rs	thread_configure	unsafe-fn	658cd9cf4dc3
+fzkml-runtime	crates/fzkml-runtime/src/sys.rs	thread_resume	unsafe-block	bf21aa3675d9
+fzkml-runtime	crates/fzkml-runtime/src/sys.rs	thread_set_priority	unsafe-block	4b2bce87349b
+fzkml-runtime	crates/fzkml-runtime/src/sys.rs	thread_start	unsafe-block	98506c5dc9ac
+fzkml-runtime	crates/fzkml-runtime/src/sys.rs	thread_suspend	unsafe-block	ca95d852fdcc
+fzkml-runtime	crates/fzkml-runtime/src/sys.rs	thread_yield	unsafe-block	16969d3a012d
+fzkml-runtime	crates/fzkml-runtime/src/sys.rs	time_monotonic	unsafe-block	715faa03d663
 fzkml-sync	crates/fzkml-sync/src/interrupts.rs	arch::disable	asm	29c2f8dac96f
 fzkml-sync	crates/fzkml-sync/src/interrupts.rs	arch::disable	unsafe-block	8be129a32f69
 fzkml-sync	crates/fzkml-sync/src/interrupts.rs	arch::enable	asm	9f80e66c06db
@@ -231,6 +301,10 @@ fzkml-sync	crates/fzkml-sync/src/once.rs	<impl OnceCell<T>>::ready_ref	unsafe-bl
 fzkml-sync	crates/fzkml-sync/src/once.rs	<impl OnceCell<T>>::write	unsafe-block	d084c956b0d6
 fzkml-sync	crates/fzkml-sync/src/once.rs	<impl Send for OnceCell<T>>	unsafe-impl	e1897b87cfb6
 fzkml-sync	crates/fzkml-sync/src/once.rs	<impl Sync for OnceCell<T>>	unsafe-impl	57d3521b3b06
+fzkml-test-crash	tests/services/crash/build.rs	(build-script)	build-script	b6f6a10494b7
+fzkml-test-echo	tests/services/echo/build.rs	(build-script)	build-script	d151524bf239
+fzkml-test-hello	tests/services/hello/build.rs	(build-script)	build-script	d151524bf239
+fzkml-test-runtime-init	tests/services/init/build.rs	(build-script)	build-script	d151524bf239
 fzkml-test-stub-boot	tests/stubs/kernel-boot/build.rs	(build-script)	build-script	53118740bdae
 fzkml-test-stub-boot	tests/stubs/kernel-boot/src/main.rs	<impl Firmware>::allocate	unsafe-block	4cafc5d5dfbe
 fzkml-test-stub-boot	tests/stubs/kernel-boot/src/main.rs	<impl Firmware>::allocate	unsafe-block	7262c9c084ed
@@ -274,3 +348,4 @@ fzkml-test-stub-init	tests/stubs/init/src/main.rs	main	unsafe-block	7ea24dc9df19
 fzkml-test-stub-init	tests/stubs/init/src/main.rs	main	unsafe-block	b248645bced4
 fzkml-test-stub-init	tests/stubs/init/src/main.rs	overwrite	unsafe-block	dca30d3cdb83
 fzkml-test-stub-init	tests/stubs/init/src/main.rs	word	unsafe-block	240818ac5ffb
+fzkml-test-witness	tests/services/witness/build.rs	(build-script)	build-script	b6f6a10494b7

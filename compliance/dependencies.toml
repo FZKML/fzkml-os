@@ -38,6 +38,46 @@ role = "guest"
 target = "x86_64-unknown-none"
 
 [[workspace]]
+name = "fzkml-runtime"
+role = "guest"
+target = "x86_64-unknown-none"
+
+[[workspace]]
+name = "fzkml-supervise"
+role = "guest"
+target = "x86_64-unknown-none"
+
+[[workspace]]
+name = "fzkml-init"
+role = "guest"
+target = "x86_64-unknown-none"
+
+[[workspace]]
+name = "fzkml-test-crash"
+role = "guest-test"
+target = "x86_64-unknown-none"
+
+[[workspace]]
+name = "fzkml-test-witness"
+role = "guest-test"
+target = "x86_64-unknown-none"
+
+[[workspace]]
+name = "fzkml-test-echo"
+role = "guest-test"
+target = "x86_64-unknown-none"
+
+[[workspace]]
+name = "fzkml-test-hello"
+role = "guest-test"
+target = "x86_64-unknown-none"
+
+[[workspace]]
+name = "fzkml-test-runtime-init"
+role = "guest-test"
+target = "x86_64-unknown-none"
+
+[[workspace]]
 name = "fzkml-maps"
 role = "guest"
 target = "x86_64-unknown-none"
@@ -241,8 +281,8 @@ admitted = "KOS-104 (#21)"
 [[crate]]
 name = "zerocopy"
 version = "0.8.66"
-used-by = ["fzkml-abi", "fzkml-boot-bios", "fzkml-boot-info", "fzkml-boot-uefi", "fzkml-kernel", "fzkml-test-stub-boot"]
-purpose = "BootInfo v1 layout types read from bytes at any address without unsafe code (ADR 0003). Feature `derive` only; default features off. First crate in the guest class. zerocopy itself contains unsafe code, and its derives generate the trait impls that our crate would otherwise need unsafe code for; that is the trust being admitted. The kernel-boot test stub (KOS-103) uses it, default features off, only to cast its scratch pages to memory-map entries. fzkml-abi (KOS-302) uses it for the IPC buffer and StartInfo layouts of ADR 0008, and the kernel (KOS-308), default features off, to write StartInfo out as bytes."
+used-by = ["fzkml-abi", "fzkml-boot-bios", "fzkml-boot-info", "fzkml-boot-uefi", "fzkml-kernel", "fzkml-runtime", "fzkml-test-stub-boot"]
+purpose = "BootInfo v1 layout types read from bytes at any address without unsafe code (ADR 0003). Feature `derive` only; default features off. First crate in the guest class. zerocopy itself contains unsafe code, and its derives generate the trait impls that our crate would otherwise need unsafe code for; that is the trust being admitted. The kernel-boot test stub (KOS-103) uses it, default features off, only to cast its scratch pages to memory-map entries. fzkml-abi (KOS-302) uses it for the IPC buffer and StartInfo layouts of ADR 0008, and the kernel (KOS-308), default features off, to write StartInfo out as bytes, and fzkml-runtime (KOS-309) to read and write it."
 admitted = "KOS-101 (#18)"
 
 # ---------------------------------------------------------------------------
