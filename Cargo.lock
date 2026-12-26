@@ -219,6 +219,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "fzkml-crashdisk"
+version = "0.1.0"
+
+[[package]]
 name = "fzkml-deps-ledger"
 version = "0.1.0"
 dependencies = [
@@ -279,6 +283,7 @@ dependencies = [
 name = "fzkml-qtest"
 version = "0.1.0"
 dependencies = [
+ "fzkml-crashdisk",
  "fzkml-pci",
  "fzkml-virtio",
  "serde_json",

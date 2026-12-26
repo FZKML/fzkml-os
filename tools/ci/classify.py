@@ -213,6 +213,7 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("crates/*/fuzz/*", ("fuzz",)),
     # Host tools.
     ("tools/qemu/*", ("build", "qemu", "image", "kernel")),
+    ("tools/crashdisk/*", ("build", "qemu")),
     ("tools/qtest/*", ("build", "qemu")),
     ("tools/mkimage/*", ("build", "qemu", "image", "kernel", "repro")),
     ("tools/symbolize/*", ("build", "kernel")),
