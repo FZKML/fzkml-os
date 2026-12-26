@@ -20,7 +20,7 @@ fzkml-boot-bios	boot/bios/src/main.rs	load	unsafe-block	43cbfb4e897b
 fzkml-boot-bios	boot/bios/src/main.rs	load	unsafe-block	4608fa308cfb
 fzkml-boot-bios	boot/bios/src/main.rs	phys	unsafe-block	331250850340
 fzkml-boot-bios	boot/bios/src/main.rs	phys	unsafe-fn	f9c979b851bd
-fzkml-boot-bios	boot/bios/src/main.rs	real_mode	global_asm	43e2c175a385
+fzkml-boot-bios	boot/bios/src/main.rs	real_mode	global_asm	f6d14ce4cb44
 fzkml-boot-bios	boot/bios/src/main.rs	stage2_main	unsafe-attr:no_mangle	1702acfb85a2
 fzkml-boot-bios	boot/bios/src/stage1.rs	boot_sector	global_asm	5e036df080ac
 fzkml-boot-uefi	boot/uefi/src/arch.rs	cli	asm	628295981173

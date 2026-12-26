@@ -4,7 +4,7 @@
 KOS-110. Run by tools/ci/os-kernel.sh on the serial logs of the two in-kernel
 suite boots; tested by tools/ci/test_bootinfo_diff.py.
 
-    python3 -I tools/ci/bootinfo_diff.py [--tolerance-kib N] [--out DIR] UEFI_LOG BIOS_LOG
+    python3 -I tools/ci/bootinfo_diff.py [--tolerance-kib N] [--bios-e820 FIRMWARE_LOG] [--uefi-raw] [--out DIR] UEFI_LOG BIOS_LOG
 
 Each log holds one dump, printed by the kernel test `boot-info.dump`
 (crates/fzkml-boot-info/src/dump.rs). Every difference is either *expected*,
@@ -31,8 +31,21 @@ Two bounds keep "expected" from hiding a wrong map. Both use the tolerance:
 - so does, separately in each direction, the memory one path treats as RAM
   the kernel owns and the other as the firmware's.
 
+The bounds still let a range of the wrong kind through if it is smaller than
+the tolerance. --bios-e820 closes that for the BIOS path: it takes SeaBIOS's
+debug log, which lists the E820 map the firmware built, and compares page by
+page with no tolerance. Every page the kernel owns must be RAM there, every
+whole page of RAM there must be the kernel's, and everything else must have
+the kind ADR 0003 gives its E820 type.
+
+--uefi-raw does the same for the UEFI path. OVMF logs no memory map, but the
+loader's qemu-test build prints the bytes of each descriptor GetMemoryMap
+returned, before it reads them ("uefi-map: " lines in the UEFI log). This tool
+decodes them itself, and every range must have the kind ADR 0003 gives its
+UEFI type, or be the loader's own allocation.
+
 Exit code: 0 when every difference is expected, 1 on a defect, 2 when a log
-has no complete, well-formed dump. With --out, also writes uefi.txt, bios.txt
+has no complete, well-formed dump or firmware map. With --out, also writes uefi.txt, bios.txt
 (the dumps alone) and report.txt.
 """
 
@@ -367,9 +380,146 @@ def render(r: Report) -> str:
     return "\n".join(out) + "\n"
 
 
+PAGE = 4096
+E820_RAM = 1
+
+
+def parse_e820(log: str) -> list[tuple[int, int, int]]:
+    """The E820 map in a SeaBIOS debug log: start, end, type."""
+    lines = log.replace("\r", "").split("\n")
+    heads = [i for i, l in enumerate(lines) if re.fullmatch(r"e820 map has \d+ items:", l)]
+    if len(heads) != 1:
+        raise BadDump(f"{len(heads)} E820 maps in the firmware log, expected 1")
+    count = int(lines[heads[0]].split()[3])
+    out = []
+    for i, line in enumerate(lines[heads[0] + 1 : heads[0] + 1 + count]):
+        m = re.fullmatch(rf"\s*{i}: ([0-9a-f]{{16}}) - ([0-9a-f]{{16}}) = (\d+) .*", line)
+        if not m:
+            raise BadDump(f"bad E820 line {line!r}")
+        out.append((int(m[1], 16), int(m[2], 16), int(m[3])))
+    if len(out) != count:
+        raise BadDump(f"E820 map cut short: {len(out)} of {count} lines")
+    return out
+
+
+def outside(ranges: list[tuple[int, int]], cover: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """The parts of `ranges` that `cover` does not reach."""
+    out = []
+    for start, end in ranges:
+        for a, b in sorted(cover):
+            if b <= start or a >= end:
+                continue
+            if a > start:
+                out.append((start, a))
+            start = max(start, b)
+        if start < end:
+            out.append((start, end))
+    return out
+
+
+# ADR 0003, "Translation rules". Any other type: Reserved.
+E820_KINDS = {E820_RAM: "Usable", 3: "AcpiReclaimable", 4: "AcpiNvs", 5: "BadMemory"}
+# Where ranges overlap after rounding, the first of these wins.
+STRICTEST_FIRST = ("BadMemory", "Reserved", "AcpiNvs", "AcpiReclaimable", "Usable")
+
+
+def translate_e820(e820: list[tuple[int, int, int]]) -> list[tuple[int, int, str]]:
+    """The canonical map ADR 0003 gives for `e820`, before the loader takes
+    memory for itself. Written from the ADR, not from the loader."""
+    ranges = []
+    for start, end, t in e820:
+        kind = E820_KINDS.get(t, "Reserved")
+        if kind == "Usable":
+            start, end = -(-start // PAGE) * PAGE, end // PAGE * PAGE
+        else:
+            start, end = start // PAGE * PAGE, -(-end // PAGE) * PAGE
+        if start < end:
+            ranges.append((start, end, kind))
+    cuts = sorted({p for s, e, _ in ranges for p in (s, e)})
+    out: list[tuple[int, int, str]] = []
+    for start, end in zip(cuts, cuts[1:]):
+        here = {kind for s, e, kind in ranges if s <= start and end <= e}
+        if not here:
+            continue
+        kind = next(k for k in STRICTEST_FIRST if k in here)
+        if out and out[-1][1:] == (start, kind):
+            out[-1] = (out[-1][0], end, kind)
+        else:
+            out.append((start, end, kind))
+    return out
+
+
+def check_e820(bios: Dump, e820: list[tuple[int, int, int]], r: Report) -> None:
+    """Every range must have the kind ADR 0003 gives the firmware's entry.
+    RAM may be any kind the kernel or the loader owns."""
+    want_map = translate_e820(e820)
+    owned = FREE | LOADED
+    for s, e, want, kind in overlay(Dump([], {}, want_map), bios):
+        if kind == want or (want == "Usable" and kind in owned):
+            continue
+        if kind in owned:
+            r.defect(f"BIOS map gives the kernel {s:#x}-{e:#x}, which is not RAM in the firmware's E820 map")
+        elif want == "Usable":
+            r.defect(f"BIOS map keeps {s:#x}-{e:#x} from the kernel, which is RAM in the firmware's E820 map")
+        else:
+            r.defect(f"BIOS map has {s:#x}-{e:#x} as {kind}; the firmware's E820 map means {want}")
+    ram = sum(e - s for s, e, kind in want_map if kind == "Usable")
+    r.notes.append(f"BIOS map checked against the firmware's {len(e820)} E820 entries: {kib(ram)} of RAM")
+
+
+# ADR 0003, "Memory kinds and ownership at handoff". Any other type: Reserved.
+UEFI_KINDS = {
+    1: "LoaderReclaimable", 2: "LoaderReclaimable", 3: "LoaderReclaimable", 4: "LoaderReclaimable",
+    5: "FirmwareRuntime", 6: "FirmwareRuntime", 7: "Usable", 8: "BadMemory",
+    9: "AcpiReclaimable", 10: "AcpiNvs",
+}
+LOADER_DATA = 2
+
+
+def parse_uefi_map(log: str) -> list[tuple[int, int, int]]:
+    """The raw UEFI memory map in a serial log: start, end, type."""
+    lines = [l.rstrip("\r") for l in log.split("\n") if l.startswith("uefi-map: ")]
+    body = [l[len("uefi-map: "):] for l in lines]
+    if not body or body.count("begin") != 1 or body[0] != "begin":
+        raise BadDump("no single raw UEFI memory map in the log")
+    if body[-1] != f"end {len(body) - 2}":
+        raise BadDump("raw UEFI memory map cut short")
+    out = []
+    for line in body[1:-1]:
+        # Type u32, padding, PhysicalStart, VirtualStart, NumberOfPages, Attribute.
+        if not re.fullmatch(r"[0-9a-f]{80,}", line) or len(line) % 2:
+            raise BadDump(f"bad UEFI descriptor {line!r}")
+        raw = bytes.fromhex(line)
+        start, pages = (int.from_bytes(raw[i : i + 8], "little") for i in (8, 24))
+        if pages:
+            out.append((start, start + pages * PAGE, int.from_bytes(raw[:4], "little")))
+    out.sort()
+    for (_, end, _), (start, _, _) in zip(out, out[1:]):
+        if start < end:
+            raise BadDump("raw UEFI memory map overlaps")
+    return out
+
+
+def check_uefi_map(uefi: Dump, raw: list[tuple[int, int, int]], r: Report) -> None:
+    whole = [(s, e) for s, e, _ in raw]
+    for s, e in outside([(s, e) for s, e, _ in uefi.map], whole):
+        r.defect(f"UEFI map reports {s:#x}-{e:#x}, which the firmware's map does not")
+    for s, e in outside(whole, [(s, e) for s, e, _ in uefi.map]):
+        r.defect(f"UEFI map leaves out {s:#x}-{e:#x}, which the firmware's map reports")
+    for start, end, efi in raw:
+        want = UEFI_KINDS.get(efi, "Reserved")
+        for s, e, kind in uefi.map:
+            s, e = max(s, start), min(e, end)
+            if s < e and kind != want and not (kind in LOADED and efi == LOADER_DATA):
+                r.defect(f"UEFI map has {s:#x}-{e:#x} as {kind}; the firmware's type {efi} means {want}")
+    r.notes.append(f"UEFI map checked against the firmware's {len(raw)} raw descriptors")
+
+
 def main(argv: list[str]) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--tolerance-kib", type=int, default=TOLERANCE_KIB)
+    p.add_argument("--bios-e820", type=Path, metavar="FIRMWARE_LOG")
+    p.add_argument("--uefi-raw", action="store_true")
     p.add_argument("--out", type=Path)
     p.add_argument("uefi", type=Path)
     p.add_argument("bios", type=Path)
@@ -382,6 +532,18 @@ def main(argv: list[str]) -> int:
             print(f"bootinfo_diff.py: {path}: {e}", file=sys.stderr)
             return 2
     r = compare(*dumps, a.tolerance_kib)
+    if a.bios_e820:
+        try:
+            check_e820(dumps[1], parse_e820(a.bios_e820.read_text(errors="replace")), r)
+        except (OSError, BadDump) as e:
+            print(f"bootinfo_diff.py: {a.bios_e820}: {e}", file=sys.stderr)
+            return 2
+    if a.uefi_raw:
+        try:
+            check_uefi_map(dumps[0], parse_uefi_map(a.uefi.read_text(errors="replace")), r)
+        except (OSError, BadDump) as e:
+            print(f"bootinfo_diff.py: {a.uefi}: {e}", file=sys.stderr)
+            return 2
     text = render(r)
     print(text, end="")
     if a.out:
