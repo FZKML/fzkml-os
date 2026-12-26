@@ -19,7 +19,7 @@ Host-side tools.
   `unsafe-review-gate.sh` and `unsafe-review-test.sh` (KOS-008), `os-deps.sh`,
   `deps-negative.sh` and `deps-tool-negative.sh` (KOS-009), `os-fuzz.sh`
   and `fuzz-negative.sh` (KOS-102) and `os-image.sh` (KOS-105). All but the
-  review gate run the same way locally. `unsafe-signoff.sh PR [BASE_BRANCH]` is the maintainer's signed
+  review gate run the same way locally. `unsafe-signoff.sh PR [BASE_BRANCH]` (or `main [PATH...]`, for unsafe code already on main) is the maintainer's signed
   sign-off of a PR's unsafe change (`docs/UNSAFE-POLICY.md`). `classify.py`
   picks the lanes a pull request needs from the paths merging it changes;
   `.github/workflows/ci.yml` runs them and reports one `ci-summary` check.
