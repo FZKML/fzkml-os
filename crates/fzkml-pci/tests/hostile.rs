@@ -460,6 +460,12 @@ fn a_function_that_cannot_be_reset_is_reported_and_stays_off() {
     e.ignores_reset = true;
     assert_eq!((e.reset(), e.resets), (Err(Error::Command), 1));
     assert!(!bus_master(&mut e.device, AT));
+    // The same with a command register that is zero before and after, so
+    // that nothing would show it.
+    let mut e = Express::new();
+    e.ignores_reset = true;
+    (e.device.words[1], e.device.writable[1]) = (0x0010_0000, 0);
+    assert_eq!((e.reset(), e.resets), (Err(Error::NoReset), 0));
     // No such feature, and no PCI Express at all.
     let mut e = Express::new();
     e.device.words[EXPRESS + 1] = 0;
