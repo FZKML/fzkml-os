@@ -16,5 +16,8 @@ fzkml-pci = { path = "../../crates/fzkml-pci" }
 fzkml-virtio = { path = "../../crates/fzkml-virtio" }
 serde_json = "=1.0.157"
 
+[dev-dependencies]
+fzkml-crashdisk = { path = "../crashdisk" }
+
 [lints]
 workspace = true

@@ -1,5 +1,5 @@
-//! VirtIO over PCI (KOS-404): the modern transport, the split queue and the
-//! block device, as VirtIO 1.2 describes them.
+//! VirtIO over PCI (KOS-404, KOS-502): the modern transport, the split queue and the
+//! block and network devices, as VirtIO 1.2 describes them.
 //!
 //! The driver reaches its device and its DMA memory only through
 //! [`Platform`], so the same code runs against QEMU's device from a host test
@@ -14,6 +14,8 @@
 
 pub mod block;
 pub mod fuzz;
+pub mod fuzz_net;
+pub mod net;
 pub mod queue;
 pub mod transport;
 
