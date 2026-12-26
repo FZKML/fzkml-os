@@ -37,6 +37,11 @@ Host-side tools.
   golden fixtures in `crates/fzkml-boot-info/tests/vectors/` (KOS-101), by
   hand from ADR 0003's offsets. `elf_corpus.py` does the same for the
   `fzkml-elf` corpus in `crates/fzkml-elf/tests/corpus/` (KOS-102).
+  `pci_snapshot.py` records PCI configuration space and QEMU's own device
+  list for the `fzkml-pci` tests (KOS-403).
+- `qtest/`: host tests that drive QEMU's device models through its qtest
+  socket, with no firmware, kernel or guest code (KOS-403). They run in
+  `os-qemu`; locally, `cargo test -p fzkml-qtest -- --ignored`.
 - `hardware/`: `collect-machine-record.sh` reads a machine's identity and
   devices from a Linux live USB (KOS-003). `cold_boots.py` captures a series
   of cold boots from a serial port and passes it only if every boot reached
