@@ -9,6 +9,8 @@
 # build: builds the release kernel, both loaders and one disk image with
 #   every host path mapped to a fixed name, and writes OUT_DIR/digests.txt
 #   (SHA-256 and name) and OUT_DIR/inputs.txt (what the bytes depend on).
+#   REPRO_KEEP_IMAGE=1 also keeps OUT_DIR/disk.img, for the hardware lab
+#   (docs/hardware/lab-checklist.md).
 # compare: fails unless both files list exactly the expected artifacts and
 #   every digest matches.
 # self-test: compare must reject a changed, missing, extra or malformed line.
@@ -23,6 +25,7 @@ artifacts=(
   fzkml-boot-uefi.efi
   fzkml-bios-stage1
   fzkml-bios-stage2
+  initrd.img
   disk.img
 )
 
@@ -63,8 +66,11 @@ build() {
   cp "$rel/fzkml-kernel" "$rel/fzkml-bios-stage1" "$rel/fzkml-bios-stage2" \
     "$CARGO_TARGET_DIR/x86_64-unknown-uefi/release/fzkml-boot-uefi.efi" "$out/"
   printf 'console=ttyS0' > "$out/cmdline.txt"
+  # The kernel stops without an initramfs. Until the format exists (KOS-308)
+  # it only checks that there is one, so a fixed line stands in.
+  printf 'fzkml placeholder initramfs\n' > "$out/initrd.img"
   (cd "$out" && "$CARGO_TARGET_DIR/debug/fzkml-mkimage" \
-    --loader-efi fzkml-boot-uefi.efi --kernel fzkml-kernel --cmdline cmdline.txt \
+    --loader-efi fzkml-boot-uefi.efi --kernel fzkml-kernel --cmdline cmdline.txt --initrd initrd.img \
     --bios-stage1 fzkml-bios-stage1 --bios-stage2 fzkml-bios-stage2 \
     --out disk.img --manifest manifest.json)
 
@@ -92,7 +98,7 @@ build() {
     echo "checkout: $root"
     echo "cargo home: $cargo_home"
   } > "$out/inputs.txt"
-  rm "$out/disk.img"
+  [[ "${REPRO_KEEP_IMAGE:-0}" == 1 ]] || rm "$out/disk.img"
   cat "$out/inputs.txt" "$out/digests.txt"
 }
 

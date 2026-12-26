@@ -31,16 +31,31 @@ Host-side tools.
   `ci-summary` judges all of them, `os-kernel` included; `os-deps` and
   `os-unsafe` run on every change. `bootinfo_diff.py` compares
   the BootInfo of the two boot paths and fails on a difference ADR 0003 does
-  not expect (KOS-110).
+  not expect (KOS-110). It also checks each path's memory map, with no
+  tolerance, against the map the firmware reported.
 - `fixtures/`: `boot_info_vectors.py` writes and checks the BootInfo v1
   golden fixtures in `crates/fzkml-boot-info/tests/vectors/` (KOS-101), by
   hand from ADR 0003's offsets. `elf_corpus.py` does the same for the
   `fzkml-elf` corpus in `crates/fzkml-elf/tests/corpus/` (KOS-102).
+  `pci_snapshot.py` records PCI configuration space and QEMU's own device
+  list for the `fzkml-pci` tests (KOS-403).
+- `qtest/`: host tests that drive QEMU's device models through its qtest
+  socket, with no firmware, kernel or guest code (KOS-403). They run in
+  `os-qemu`; locally, `cargo test -p fzkml-qtest -- --ignored`.
+- `hardware/`: `collect-machine-record.sh` reads a machine's identity and
+  devices from a Linux live USB (KOS-003). `cold_boots.py` captures a series
+  of cold boots from a serial port and passes it only if every boot reached
+  the end with the right kernel digest (KOS-111, KOS-112;
+  `docs/hardware/lab-checklist.md`). `records.py` writes the machine and
+  session records (`schemas/lab-*-v1.json`) and refuses one that its files do
+  not support.
 - `fixtures/pilot-a1/`: import, verification and hosted baseline for the
   pilot-a1 fixtures (KOS-012); see `fixtures/pilot-a1/README.md`.
   `compare_baseline.py` compares a fresh hosted baseline with the stored one
   by meaning (timing ignored; result, counts, tests, commit and toolchain
   must match).
+- `ci/damage_image.py`: writes the damaged disk images `os-qemu.sh` expects
+  the loaders to refuse (KOS-104, KOS-106).
 - `ci/fuzz-seeded.sh`, `ci/fuzz-corpus.sh` and `ci/inventory-diff.sh`: the
   daily `os-security` run (KOS-710, `docs/FUZZING.md`).
 - `porting/`: `verifier-matrix.sh` regenerates the command outputs behind

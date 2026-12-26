@@ -364,7 +364,11 @@ they share one encoder as well as one validator.
 
 ### Comparing the two paths
 
-*Added in KOS-110, from the first measured dumps.* The kernel test
+*Added in KOS-110, from the first measured dumps. The maintainer approved
+these four rules on 2026-12-23: what counts as free memory, the 8 MiB tolerance,
+that loader placement may differ, and which RSDP fields may differ.*
+
+The kernel test
 `boot-info.dump` prints BootInfo in a canonical text form, and
 `tools/ci/bootinfo_diff.py` compares the dumps of the two paths in `os-kernel`.
 It sorts every difference into a class the table above expects: boot source,

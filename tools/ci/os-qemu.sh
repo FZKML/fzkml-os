@@ -91,7 +91,10 @@ images=(
   "loader-framebuffer|$disk_dir/kernel-qemu-test.elf|fzkml.test=framebuffer|$disk_dir/initrd.img"
   "loader-invalid-elf|$bad_elf||$disk_dir/initrd.img"
   "loader-no-initramfs|$disk_dir/kernel-qemu-test.elf|fzkml.test=banner|"
+  "loader-big-initramfs|$disk_dir/kernel-qemu-test.elf|fzkml.test=banner|$disk_dir/big-initrd.img"
 )
+# With 64 MiB of memory, the UEFI loader cannot allocate this much.
+truncate -s 48M "$disk_dir/big-initrd.img"
 for i in "${images[@]}"; do
   IFS='|' read -r image kernel cmdline initrd <<<"$i"
   printf '%s\n' "$cmdline" > "$disk_dir/$image-cmdline.txt"
@@ -100,23 +103,16 @@ for i in "${images[@]}"; do
     --bios-stage1 "$stage1" --bios-stage2 "$stage2" \
     --out "$disk_dir/$image.img" --manifest "$out/inputs/$image-manifest.json"
 done
-# Damaged copies of the banner image, for the BIOS loader's checks: one
-# kernel byte changed after the boot map was written (its SHA-256 no longer
-# matches), and the boot map's KERNEL.ELF record cleared.
-python3 -I - "$disk_dir/loader-banner.img" "$out/inputs/loader-banner-manifest.json" \
-  "$disk_dir/loader-stale.img" "$disk_dir/loader-no-kernel.img" <<'PY'
-import json, sys
-image, manifest, stale, no_kernel = sys.argv[1:]
-data = bytearray(open(image, "rb").read())
-lba = next(f["first_lba"] for f in json.load(open(manifest))["files"]
-           if f["path"] == "\\FZKML\\KERNEL.ELF")
-s = bytearray(data)
-s[lba * 512 + 4096] ^= 0xFF
-open(stale, "wb").write(s)
-m = bytearray(data)
-m[2048 * 512 + 16:2048 * 512 + 64] = bytes(48)
-open(no_kernel, "wb").write(m)
-PY
+# Damaged copies of the banner image, for the loaders' checks: mkimage does
+# not build images like these. Each is $disk_dir/damaged/<name>.img.
+mkdir "$disk_dir/damaged"
+python3 -I tools/ci/damage_image.py "$disk_dir/loader-banner.img" \
+  "$out/inputs/loader-banner-manifest.json" "$disk_dir/damaged"
+# Memory for the BIOS loader's files, which start at 16 MiB, and 1 to 2 MiB
+# more: too little for the kernel's memory and the page tables. A fixed size
+# would stop holding the files once the kernel outgrows it.
+kernel_bytes="$(stat -c %s "$disk_dir/kernel-qemu-test.elf")"
+files_only_mib=$((16 + (kernel_bytes + 1048575) / 1048576 + 1))
 # The records name the kernel ELF and the loader the image was built from,
 # so the dual-boot check below can compare them.
 kernel_elf="$disk_dir/kernel-qemu-test.elf"
@@ -140,13 +136,29 @@ cases=(
   "ovmf-uefi-loader-invalid-elf|fail|FZKML-LOADER-ERROR invalid-elf|$(ld loader-invalid-elf "$bad_elf")"
   # The firmware's own ESP holds only the loader: no \FZKML\KERNEL.ELF.
   "ovmf-uefi-loader-missing-kernel|fail|FZKML-LOADER-ERROR missing-kernel|--payload kernel --firmware ovmf --efi-app $loader"
+  "ovmf-uefi-loader-cmdline-not-utf8|fail|FZKML-LOADER-ERROR read-error: CMDLINE.TXT is not UTF-8|$(ld damaged/cmdline-not-utf8)"
+  "ovmf-uefi-loader-cmdline-too-long|fail|FZKML-LOADER-ERROR read-error: file larger than the loader accepts|$(ld damaged/cmdline-too-long)"
+  "ovmf-uefi-loader-out-of-memory|fail|FZKML-LOADER-ERROR out-of-memory: AllocatePages|$(ld loader-big-initramfs) --memory-mib 64"
+  "ovmf-uefi-loader-unsupported-cpu|fail|FZKML-LOADER-ERROR unsupported-cpu|$(ld loader-banner) --cpu qemu64,-nx"
+  "ovmf-uefi-loader-no-acpi|fail|FZKML-LOADER-ERROR bootinfo: no ACPI RSDP|$(ld loader-banner) --no-acpi"
   # No INITRD.IMG is not a loader error (KOS-104): the loader must enter the
   # kernel with FLAG_INITRAMFS clear, and the kernel reports it.
   "ovmf-uefi-loader-no-initramfs|fail|FZKML-KERNEL-ERROR no-initramfs|$(ld loader-no-initramfs)"
   "seabios-bios-loader-banner|pass|kernel-sha256 $kernel_sha256|$(bd loader-banner)"
   "seabios-bios-loader-invalid-elf|fail|FZKML-LOADER-ERROR invalid-elf|$(bd loader-invalid-elf "$bad_elf")"
-  "seabios-bios-loader-stale-boot-map|fail|FZKML-LOADER-ERROR stale-boot-map|$(bd loader-stale)"
-  "seabios-bios-loader-missing-kernel|fail|FZKML-LOADER-ERROR missing-kernel|$(bd loader-no-kernel)"
+  "seabios-bios-loader-stale-boot-map|fail|FZKML-LOADER-ERROR stale-boot-map: KERNEL.ELF|$(bd damaged/stale-kernel)"
+  "seabios-bios-loader-stale-initramfs|fail|FZKML-LOADER-ERROR stale-boot-map: INITRD.IMG|$(bd damaged/stale-initrd)"
+  "seabios-bios-loader-missing-kernel|fail|FZKML-LOADER-ERROR missing-kernel|$(bd damaged/no-kernel)"
+  "seabios-bios-loader-unreadable-kernel|fail|FZKML-LOADER-ERROR read-error: INT 13h read failed|$(bd damaged/kernel-past-end)"
+  "seabios-bios-loader-kernel-too-large|fail|FZKML-LOADER-ERROR read-error: file larger than 512 MiB|$(bd damaged/kernel-too-large)"
+  "seabios-bios-loader-cmdline-not-utf8|fail|FZKML-LOADER-ERROR read-error: CMDLINE.TXT is not UTF-8|$(bd damaged/cmdline-not-utf8)"
+  "seabios-bios-loader-cmdline-too-long|fail|FZKML-LOADER-ERROR read-error: CMDLINE.TXT is too long|$(bd damaged/cmdline-too-long)"
+  "seabios-bios-loader-out-of-memory|fail|FZKML-LOADER-ERROR out-of-memory|$(bd loader-banner) --memory-mib $files_only_mib"
+  # No NX, then no long mode either: both stop in stage 2's real-mode code.
+  "seabios-bios-loader-unsupported-cpu-no-nx|fail|FZKML-LOADER-ERROR unsupported-cpu|$(bd loader-banner) --cpu qemu64,-nx"
+  "seabios-bios-loader-unsupported-cpu-32-bit|fail|FZKML-LOADER-ERROR unsupported-cpu|$(bd loader-banner) --cpu qemu32"
+  # Stage 1 has room only for one letter, M for a bad boot map, and halts.
+  "seabios-bios-loader-bad-boot-map|timeout|M|$(bd damaged/bad-map) --timeout-secs 10"
   "seabios-bios-loader-no-initramfs|fail|FZKML-KERNEL-ERROR no-initramfs|$(bd loader-no-initramfs)"
   "seabios-boot-sector-pass|pass|fzkml-test: boot-sector-serial pass|--payload test-stub --firmware seabios --disk $out/inputs/bios-pass.img"
   "seabios-boot-sector-fail|fail||--payload test-stub --firmware seabios --disk $out/inputs/bios-fail.img"
@@ -179,6 +191,20 @@ for c in "${cases[@]}"; do
   fi
   records+=("$out/$name/record.json")
 done
+
+step "driver libraries against QEMU's devices, without a guest (KOS-403, KOS-404)"
+# No firmware, kernel or guest code runs: the host tests reach the device
+# models through QEMU's qtest socket (tools/qtest). A test that did not run
+# is a failure, so the count is checked too.
+qtest_expected=17
+if cargo test -p fzkml-qtest --locked -- --ignored --nocapture > "$out/qtest.log" 2>&1 &&
+  [[ "$(sed -n 's/^test result: ok\. \([0-9]*\) passed.*/\1/p' "$out/qtest.log" | awk '{ n += $1 } END { print n }')" == "$qtest_expected" ]]; then
+  grep -E '^\.*[0-9a-f]{2}:|^test result: ok\. [1-9]' "$out/qtest.log"
+else
+  cat "$out/qtest.log" >&2
+  echo "qtest: expected $qtest_expected passed tests" >&2
+  failed=1
+fi
 
 step "kernel diagnostics (KOS-103)"
 # The outcomes alone do not show why a kernel run ended: the banner run

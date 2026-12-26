@@ -57,7 +57,7 @@ jobs:
   fuzz:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 180
     permissions:
       contents: read
       actions: read # to download the last run's corpus
