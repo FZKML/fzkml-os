@@ -166,7 +166,7 @@ pub enum Error {
     Command,
     /// The function does not answer: it was removed, or never there.
     Gone,
-    /// The function cannot be reset by itself.
+    /// The function cannot be reset by itself, or could not be seen to be.
     NoReset,
     /// The function still has transactions pending, or did not come back
     /// from its reset, in the time allowed.
@@ -655,6 +655,10 @@ pub fn reset(
     }
 
     let command = space.read32(f.at, COMMAND) & 0xFFFF;
+    if command == 0 {
+        // Nothing here would show whether the reset happened.
+        return Err(Error::NoReset);
+    }
     let mut addresses = [0; MAX_BARS];
     let registers = || (0..f.bar_registers).map(|i| 0x10 + u16::from(i) * 4);
     for (a, register) in addresses.iter_mut().zip(registers()) {
