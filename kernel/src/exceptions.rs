@@ -19,7 +19,10 @@
 
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 
-use crate::{cpu, kprintln};
+use crate::{cpu, kprintln, sched};
+
+/// Interrupts enabled.
+const RFLAGS_IF: u64 = 1 << 9;
 
 /// What the stubs leave on the stack, lowest address first.
 #[repr(C)]
@@ -271,6 +274,11 @@ pub(crate) fn name(vector: u64) -> &'static str {
 /// other. One counter while there is one CPU; per-CPU with KOS-211.
 static DEPTH: AtomicU32 = AtomicU32::new(0);
 
+/// Whether an interrupt or exception handler is running.
+pub(crate) fn in_handler() -> bool {
+    DEPTH.load(Relaxed) != 0
+}
+
 /// ADR 0006: no allocation in interrupt context. Every allocator entry
 /// point calls this; it panics in debug builds if a handler is running.
 #[track_caller]
@@ -286,7 +294,14 @@ pub(crate) fn assert_not_in_handler(what: &str) {
 extern "sysv64" fn dispatch(frame: &mut Frame) {
     DEPTH.fetch_add(1, Relaxed);
     handle(frame);
-    DEPTH.fetch_sub(1, Relaxed);
+    let nested = DEPTH.fetch_sub(1, Relaxed) != 1;
+    // The handler is done and the interrupt acknowledged. Switch threads from
+    // here, on the interrupted thread's stack; it returns when it runs again.
+    // Code that runs with interrupts masked is never preempted (it can get
+    // here only by a software interrupt or an exception).
+    if frame.vector >= 32 && !nested && frame.rflags & RFLAGS_IF != 0 {
+        sched::preempt();
+    }
 }
 
 fn handle(frame: &mut Frame) {

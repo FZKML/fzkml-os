@@ -28,6 +28,7 @@ A crate in more than one class is counted once per class.
 | `fzkml-boot-info` | `guest` | `x86_64-unknown-none` |
 | `fzkml-acpi` | `guest` | `x86_64-unknown-none` |
 | `fzkml-paging` | `guest` | `x86_64-unknown-none` |
+| `fzkml-sched` | `guest` | `x86_64-unknown-none` |
 | `fzkml-abi` | `guest` | `x86_64-unknown-none` |
 | `fzkml-allocator` | `guest` | `x86_64-unknown-none` |
 | `fzkml-memory` | `guest` | `x86_64-unknown-none` |

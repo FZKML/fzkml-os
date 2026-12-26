@@ -16,8 +16,7 @@
 //! The reference used for calibration is the HPET when there is one, else
 //! PIT channel 2 in one-shot mode, gated through port 0x61.
 
-// Until the scheduler (KOS-209) uses the timer and interrupts, only the
-// in-kernel tests do.
+// Parts of this are for the in-kernel tests and for drivers to come.
 #![cfg_attr(not(feature = "qemu-test"), allow(dead_code))]
 
 use core::arch::x86_64::{__cpuid, _rdtsc};

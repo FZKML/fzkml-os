@@ -22,7 +22,8 @@
 # 4. The BootInfo the two paths handed over differs only as ADR 0003 expects
 #    (KOS-110): both dumps and the report go to OUT_DIR/bootinfo.
 # 5. The nested-fault backtraces symbolise (KOS-210), and the measured
-#    timer rate is collected into OUT_DIR/timer-rate.txt (KOS-206).
+#    timer rate is collected into OUT_DIR/timer-rate.txt (KOS-206), and the
+#    threads' progress into OUT_DIR/sched-progress.txt (KOS-209).
 #
 # Evidence records and serial logs go to OUT_DIR. The script fails if any
 # case differs from its expectation or a record fails validation.
@@ -51,6 +52,7 @@ MIRIFLAGS="-Zmiri-disable-isolation" cargo "+$nightly" miri test --locked \
 # natively in step 1.
 cargo "+$nightly" miri test --locked -p fzkml-memory --test examples
 cargo "+$nightly" miri test --locked -p fzkml-allocator --test heap -- --skip random_operations
+cargo "+$nightly" miri test --locked -p fzkml-sched --test policy -- --skip random_operations
 cargo "+$nightly" miri test --locked -p fzkml-paging --test model -- --skip random_operations
 MIRIFLAGS="-Zmiri-disable-isolation" cargo "+$nightly" miri test --locked -p fzkml-acpi --lib --test tables -- --skip fuzz_target
 
@@ -83,6 +85,9 @@ images=(
   "heap-overrun|fzkml.ktest=heap.overrun-faults"
   "heap-oom|fzkml.ktest=heap.box-out-of-memory-panics"
   "heap-irq|fzkml.ktest=heap.alloc-in-handler-panics"
+  "sched-spawn-irq|fzkml.ktest=sched.spawn-in-handler-panics"
+  "sched-block-irq|fzkml.ktest=sched.block-in-handler-panics"
+  "sched-overflow|fzkml.ktest=sched.thread-stack-overflow"
   "selftest-fail|fzkml.ktest=selftest.fail"
 )
 for i in "${images[@]}"; do
@@ -115,6 +120,9 @@ for fw in ovmf seabios; do
     "$fw-ktest-heap-overrun|pass|fzkml-test: ktest.heap.overrun-faults pass|heap-overrun"
     "$fw-ktest-heap-oom|pass|panicked as expected: memory allocation of|heap-oom"
     "$fw-ktest-heap-irq|pass|panicked as expected: heap allocation in interrupt context (ADR 0006)|heap-irq"
+    "$fw-ktest-sched-spawn-irq|pass|panicked as expected: thread creation in interrupt context (ADR 0006)|sched-spawn-irq"
+    "$fw-ktest-sched-block-irq|pass|panicked as expected: blocking in interrupt context (ADR 0006)|sched-block-irq"
+    "$fw-ktest-sched-overflow|pass|fzkml-test: ktest.sched.thread-stack-overflow pass|sched-overflow"
     "$fw-ktest-selftest-fail|fail|fzkml-test: ktest.selftest.fail fail|selftest-fail"
   )
 done
@@ -233,6 +241,21 @@ for fw in ovmf seabios; do
   grep -E '^(acpi|apic|clock|fzkml-timer): |^ktest: (pit says|[0-9]+ reads)' "$log" | sed "s/^/$fw: /" >> "$rates"
 done
 cat "$rates"
+
+step "per-thread progress (KOS-209)"
+# The evidence for KOS-209: what each thread counted and how often it ran and
+# was preempted, on each boot path. The tests enforce the limits.
+progress="$out/sched-progress.txt"
+: > "$progress"
+for fw in ovmf seabios; do
+  log="$out/$fw-ktest-suite/serial.log"
+  if [[ "$(grep -c '^fzkml-sched: thread ' "$log")" != 4 ]]; then
+    echo "$fw: the suite log lacks the four threads' progress" >&2
+    failed=1
+  fi
+  grep '^fzkml-sched: ' "$log" | sed "s/^/$fw: /" >> "$progress" || true
+done
+cat "$progress"
 
 {
   echo "## os-kernel"

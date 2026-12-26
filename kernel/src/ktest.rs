@@ -25,13 +25,14 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use core::alloc::Layout;
 use core::ptr::NonNull;
-use core::sync::atomic::{AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering, Ordering::Relaxed};
 
 use fzkml_boot_info::{BootInfo, MemoryKind, PAGE_SIZE};
 use fzkml_sync::{IrqSpinLock, LocksHeld, SpinLock, assert_no_locks_held, check_no_locks_held};
 
 use crate::{
-    EXIT_FAIL, EXIT_PASS, apic, arch, clock, devmap, frames, heap, irq, kprintln, serial, stack, vm,
+    EXIT_FAIL, EXIT_PASS, apic, arch, clock, devmap, frames, heap, irq, kprintln, sched, serial,
+    stack, vm,
 };
 
 /// What a test must do to pass.
@@ -250,6 +251,84 @@ pub(crate) static TESTS: &[Test] = &[
         expect: Expect::Panic,
         suite: false,
         run: lock_held_across_switch,
+    },
+    Test {
+        name: "sched.equal-threads-progress",
+        expect: Expect::Pass,
+        suite: true,
+        run: sched_equal_threads_progress,
+    },
+    Test {
+        name: "sched.priority-preempts",
+        expect: Expect::Pass,
+        suite: true,
+        run: sched_priority_preempts,
+    },
+    Test {
+        name: "sched.set-priority",
+        expect: Expect::Pass,
+        suite: true,
+        run: sched_set_priority,
+    },
+    Test {
+        name: "sched.sleep-wakes-in-time",
+        expect: Expect::Pass,
+        suite: true,
+        run: sched_sleep_wakes_in_time,
+    },
+    Test {
+        name: "sched.park-and-wake",
+        expect: Expect::Pass,
+        suite: true,
+        run: sched_park_and_wake,
+    },
+    Test {
+        name: "sched.registers-survive-preemption",
+        expect: Expect::Pass,
+        suite: true,
+        run: sched_registers_survive,
+    },
+    Test {
+        name: "sched.switch-keeps-registers",
+        expect: Expect::Pass,
+        suite: true,
+        run: sched_switch_keeps_registers,
+    },
+    Test {
+        name: "sched.lock-defers-preemption",
+        expect: Expect::Pass,
+        suite: true,
+        run: sched_lock_defers_preemption,
+    },
+    Test {
+        name: "sched.irq-lock-release-switches",
+        expect: Expect::Pass,
+        suite: true,
+        run: sched_irq_lock_release_switches,
+    },
+    Test {
+        name: "sched.cleanup",
+        expect: Expect::Pass,
+        suite: true,
+        run: sched_cleanup,
+    },
+    Test {
+        name: "sched.spawn-in-handler-panics",
+        expect: Expect::Panic,
+        suite: false,
+        run: sched_spawn_in_handler,
+    },
+    Test {
+        name: "sched.block-in-handler-panics",
+        expect: Expect::Panic,
+        suite: false,
+        run: sched_block_in_handler,
+    },
+    Test {
+        name: "sched.thread-stack-overflow",
+        expect: Expect::Fault(8),
+        suite: false,
+        run: sched_thread_stack_overflow,
     },
     Test {
         name: "selftest.should-panic",
@@ -622,14 +701,14 @@ fn held_locks_counted(_: &BootInfo<'_>) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// Holding a spinlock where the scheduler would switch context panics. There
-/// is no scheduler yet, so this calls the check it will make immediately
-/// before each switch (KOS-209).
+/// A thread that gives up the CPU while it holds a spinlock panics at the
+/// switch (KOS-209). There is a thread to switch to, so this is a real one.
 fn lock_held_across_switch(_: &BootInfo<'_>) -> Result<(), &'static str> {
     let lock = SpinLock::new(());
+    spawn("peer", sched::BOOT_PRIORITY, |_| {}, 0)?;
     let _guard = lock.lock();
-    assert_no_locks_held();
-    Ok(())
+    sched::yield_now();
+    Err("switched with a lock held")
 }
 
 fn selftest_should_panic(_: &BootInfo<'_>) -> Result<(), &'static str> {
@@ -1164,22 +1243,594 @@ fn heap_box_out_of_memory(_: &BootInfo<'_>) -> Result<(), &'static str> {
     Err("an allocation above the cap succeeded")
 }
 
-/// The vector [`heap_alloc_in_handler`] raises; no device uses it.
+/// The vector [`raise_handler`] raises; no device uses it.
 pub(crate) const HANDLER_VECTOR: u8 = 0xE0;
+
+/// What [`in_handler`] does: 0 allocates, 1 creates a thread, 2 sleeps.
+static IN_HANDLER: AtomicUsize = AtomicUsize::new(0);
 
 /// Called by the interrupt dispatcher for [`HANDLER_VECTOR`].
 pub(crate) fn in_handler() {
-    kprintln!("ktest: allocating in an interrupt handler");
-    drop(Box::new(1u64));
+    match IN_HANDLER.load(Ordering::Relaxed) {
+        0 => {
+            kprintln!("ktest: allocating in an interrupt handler");
+            drop(Box::new(1u64));
+        }
+        1 => {
+            kprintln!("ktest: creating a thread in an interrupt handler");
+            let _ = sched::spawn("handler", 1, |_| {}, 0);
+        }
+        _ => {
+            kprintln!("ktest: sleeping in an interrupt handler");
+            sched::sleep_ns(1);
+        }
+    }
+}
+
+/// Run [`in_handler`] in an interrupt handler.
+#[allow(unsafe_code)]
+fn raise_handler(what: usize) {
+    IN_HANDLER.store(what, Ordering::Relaxed);
+    // SAFETY: the IDT has a gate for every vector; this one runs
+    // `in_handler` and returns with all registers restored.
+    unsafe { core::arch::asm!("int {v}", v = const HANDLER_VECTOR) };
 }
 
 /// Allocating in an interrupt handler panics in debug builds (ADR 0006),
 /// although the same allocation is fine outside it.
-#[allow(unsafe_code)]
 fn heap_alloc_in_handler(_: &BootInfo<'_>) -> Result<(), &'static str> {
     drop(Box::new(1u64));
-    // SAFETY: the IDT has a gate for every vector; this one runs
-    // `in_handler` and returns with all registers restored.
-    unsafe { core::arch::asm!("int {v}", v = const HANDLER_VECTOR) };
+    raise_handler(0);
     Err("the allocation in the handler did not panic")
+}
+
+// --- KOS-209: the scheduler ------------------------------------------------
+
+const MS: u64 = 1_000_000;
+const TICK_NS: u64 = 1_000_000_000 / sched::TICK_HZ;
+
+fn spawn(
+    name: &'static str,
+    priority: u8,
+    entry: fn(u64),
+    arg: u64,
+) -> Result<fzkml_sched::ThreadId, &'static str> {
+    sched::spawn(name, priority, entry, arg).map_err(|_| "no thread")
+}
+
+/// Run `f` with the timer and preemption on. The other tests run with
+/// interrupts masked, so they are again when this returns, and every thread
+/// that ended is reclaimed.
+fn scheduled(f: impl FnOnce() -> Result<(), &'static str>) -> Result<(), &'static str> {
+    sched::start()?;
+    let result = f();
+    sched::stop();
+    sched::reclaim();
+    result
+}
+
+static STOP: AtomicBool = AtomicBool::new(false);
+static COUNTS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+
+/// Count until told to stop. Never yields, so others run only if this is
+/// preempted.
+fn count_until_stopped(i: u64) {
+    while !STOP.load(Relaxed) {
+        COUNTS[i as usize].fetch_add(1, Relaxed);
+    }
+}
+
+fn counts() -> [u64; 4] {
+    [0, 1, 2, 3].map(|i: usize| COUNTS[i].load(Relaxed))
+}
+
+fn reset_counts() {
+    STOP.store(false, Relaxed);
+    for c in &COUNTS {
+        c.store(0, Relaxed);
+    }
+}
+
+/// KOS-209's first acceptance case: threads that never give up the CPU all
+/// make progress, and get equal shares of it.
+fn sched_equal_threads_progress(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    reset_counts();
+    scheduled(|| {
+        let mut threads = Vec::new();
+        for i in 0..4 {
+            threads.push(spawn("counter", 100, count_until_stopped, i)?);
+        }
+        sched::sleep_ns(400 * MS);
+        STOP.store(true, Relaxed);
+        let (mut least, mut most) = (u64::MAX, 0);
+        for (i, t) in threads.into_iter().enumerate() {
+            let c = sched::join(t)
+                .map_err(|_| "join refused")?
+                .ok_or("the thread was reclaimed before it was joined")?;
+            kprintln!(
+                "fzkml-sched: thread {t} counted to {}; {} runs, {} ticks, {} preemptions, {} ns",
+                COUNTS[i].load(Relaxed),
+                c.runs,
+                c.ticks,
+                c.preemptions,
+                c.run_ns
+            );
+            check(COUNTS[i].load(Relaxed) > 0, "a thread made no progress")?;
+            check(c.preemptions >= 2, "a thread was not preempted")?;
+            least = least.min(c.ticks);
+            most = most.max(c.ticks);
+        }
+        // Turns are counted in ticks, so the shares differ by one turn at
+        // most, and a tick at each end.
+        check(
+            most - least <= u64::from(fzkml_sched::SLICE_TICKS) + 2,
+            "the shares are not equal",
+        )
+    })
+}
+
+static LOW_AT_WAKE: AtomicU64 = AtomicU64::new(0);
+static LOW_AT_END: AtomicU64 = AtomicU64::new(0);
+
+/// A thread of higher priority takes the CPU from one that never yields as
+/// soon as it wakes, and the other gets nothing until it blocks again.
+fn sched_priority_preempts(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    reset_counts();
+    scheduled(|| {
+        let low = spawn("low", 100, count_until_stopped, 0)?;
+        let high = spawn(
+            "high",
+            110,
+            |_| {
+                sched::sleep_ns(30 * MS);
+                LOW_AT_WAKE.store(COUNTS[0].load(Relaxed), Relaxed);
+                // Several slices long.
+                let end = clock::now_ns() + 50 * MS;
+                while clock::now_ns() < end {
+                    core::hint::spin_loop();
+                }
+                LOW_AT_END.store(COUNTS[0].load(Relaxed), Relaxed);
+            },
+            0,
+        )?;
+        sched::join(high).map_err(|_| "join refused")?;
+        STOP.store(true, Relaxed);
+        let c = sched::join(low)
+            .map_err(|_| "join refused")?
+            .ok_or("the low thread was reclaimed before it was joined")?;
+        let (wake, end) = (LOW_AT_WAKE.load(Relaxed), LOW_AT_END.load(Relaxed));
+        kprintln!(
+            "fzkml-sched: low counted to {wake} when high woke, {end} after 50 ms of high; preempted {} times",
+            c.preemptions
+        );
+        check(wake > 0, "the low thread did not run first")?;
+        check(c.preemptions >= 1, "the low thread was not preempted")?;
+        check(wake == end, "the low thread ran while the high one could")
+    })
+}
+
+/// Raising a waiting thread above the caller runs it at once; lowering it
+/// again gives the caller the CPU back.
+fn sched_set_priority(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    reset_counts();
+    scheduled(|| {
+        let t = spawn("counter", 100, count_until_stopped, 0)?;
+        check(counts()[0] == 0, "a lower priority ran first")?;
+        let boot = sched::current();
+        // Equal to the caller, it runs when the caller yields, and is
+        // preempted in favour of the caller at the end of its slice.
+        sched::set_priority(t, sched::BOOT_PRIORITY).map_err(|_| "refused")?;
+        sched::yield_now();
+        let c = sched::counters(t).map_err(|_| "no counters")?;
+        check(counts()[0] > 0 && c.runs == 1, "it did not run on a yield")?;
+        sched::set_priority(t, 100).map_err(|_| "refused")?;
+        let before = counts()[0];
+        sched::yield_now();
+        check(counts()[0] == before, "a lower priority ran on a yield")?;
+        // Lowering the caller below it runs it at once, until its end.
+        STOP.store(true, Relaxed);
+        sched::set_priority(boot, 99).map_err(|_| "refused")?;
+        let ended = sched::join(t);
+        sched::set_priority(boot, sched::BOOT_PRIORITY).map_err(|_| "refused")?;
+        check(ended.is_ok(), "join refused")
+    })
+}
+
+/// A sleep never ends early, and ends within the tolerance while another
+/// thread keeps the CPU busy. The sleeper is due at the first tick after its
+/// deadline; the rest of the tolerance is for the emulator's host, which can
+/// delay the timer.
+fn sched_sleep_wakes_in_time(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    const TOLERANCE_NS: u64 = 20 * MS;
+    reset_counts();
+    scheduled(|| {
+        let busy = spawn("busy", 100, count_until_stopped, 0)?;
+        let mut late = [0; 11];
+        for (i, l) in late.iter_mut().enumerate() {
+            let ns = (1 + 3 * i as u64) * MS;
+            let start = clock::now_ns();
+            sched::sleep_ns(ns);
+            let slept = clock::now_ns() - start;
+            check(slept >= ns, "a sleep ended early")?;
+            *l = slept - ns;
+        }
+        STOP.store(true, Relaxed);
+        sched::join(busy).map_err(|_| "join refused")?;
+        late.sort_unstable();
+        let (median, worst) = (late[5], late[10]);
+        kprintln!(
+            "fzkml-sched: 11 sleeps of 1 to 31 ms: median {median} ns late, worst {worst} ns, tick {TICK_NS} ns, tolerance {TOLERANCE_NS} ns"
+        );
+        check(worst <= TOLERANCE_NS, "a sleeper woke too late")?;
+        check(median <= 2 * TICK_NS, "sleepers wake later than a tick")
+    })
+}
+
+static TURNS: AtomicU64 = AtomicU64::new(0);
+const ROUNDS: u64 = 1000;
+
+/// Two threads hand the CPU back and forth, and no wake is lost; a wake that
+/// comes before the park counts, and a park without one times out.
+fn sched_park_and_wake(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    use sched::Unparked;
+    TURNS.store(0, Relaxed);
+    scheduled(|| {
+        static MAIN: SpinLock<Option<fzkml_sched::ThreadId>> = SpinLock::new(None);
+        *MAIN.lock() = Some(sched::current());
+        let peer = spawn(
+            "peer",
+            sched::BOOT_PRIORITY,
+            |_| {
+                let main = *MAIN.lock();
+                for _ in 0..ROUNDS {
+                    sched::park(None);
+                    TURNS.fetch_add(1, Relaxed);
+                    let _ = main.map(sched::wake);
+                }
+            },
+            0,
+        )?;
+        for i in 0..ROUNDS {
+            check(TURNS.load(Relaxed) == i, "the threads are out of step")?;
+            sched::wake(peer).map_err(|_| "wake refused")?;
+            check(sched::park(None) == Unparked::Woken, "park timed out")?;
+        }
+        sched::join(peer).map_err(|_| "join refused")?;
+        check(TURNS.load(Relaxed) == ROUNDS, "turns were lost")?;
+
+        sched::wake(sched::current()).map_err(|_| "wake refused")?;
+        check(
+            sched::park(None) == Unparked::Woken,
+            "an early wake was lost",
+        )?;
+        let deadline = clock::now_ns() + 5 * MS;
+        check(
+            sched::park(Some(deadline)) == Unparked::TimedOut,
+            "a park without a wake did not time out",
+        )?;
+        check(clock::now_ns() >= deadline, "a park timed out early")
+    })
+}
+
+static BAD_REGISTERS: AtomicU64 = AtomicU64::new(0);
+
+/// Fill every general register the compiler lets go of with values that
+/// depend on `seed`, spin, and check them, until told to stop.
+#[allow(unsafe_code)]
+fn check_registers(seed: u64) {
+    while !STOP.load(Relaxed) {
+        let bad: u64;
+        // SAFETY: the block changes only registers that are declared, or
+        // saved and restored on this thread's own stack.
+        unsafe {
+            core::arch::asm!(
+                "push rbx",
+                "push rbp",
+                "mov rbx, rax",
+                "mov rbp, rax",
+                "not rbp",
+                "lea rdx, [rax + 1]",
+                "lea rsi, [rax + 2]",
+                "lea rdi, [rax + 3]",
+                "lea r8, [rax + 4]",
+                "lea r9, [rax + 5]",
+                "lea r10, [rax + 6]",
+                "lea r11, [rax + 7]",
+                "lea r12, [rax + 8]",
+                "lea r13, [rax + 9]",
+                "lea r14, [rax + 10]",
+                "lea r15, [rax + 11]",
+                "mov ecx, 200000",
+                "2:",
+                "dec rcx",
+                "jnz 2b",
+                // Each difference is zero if both registers kept their value.
+                "not rbp",
+                "xor rbp, rbx",
+                "xor rbx, rax",
+                "or rbx, rbp",
+                "or rcx, rbx",
+                ".irp pair, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11",
+                "lea rbx, [rax + \\pair]",
+                ".if \\pair == 1", "xor rbx, rdx", ".endif",
+                ".if \\pair == 2", "xor rbx, rsi", ".endif",
+                ".if \\pair == 3", "xor rbx, rdi", ".endif",
+                ".if \\pair == 4", "xor rbx, r8", ".endif",
+                ".if \\pair == 5", "xor rbx, r9", ".endif",
+                ".if \\pair == 6", "xor rbx, r10", ".endif",
+                ".if \\pair == 7", "xor rbx, r11", ".endif",
+                ".if \\pair == 8", "xor rbx, r12", ".endif",
+                ".if \\pair == 9", "xor rbx, r13", ".endif",
+                ".if \\pair == 10", "xor rbx, r14", ".endif",
+                ".if \\pair == 11", "xor rbx, r15", ".endif",
+                "or rcx, rbx",
+                ".endr",
+                "pop rbp",
+                "pop rbx",
+                inout("rax") seed => _,
+                out("rcx") bad,
+                out("rdx") _, out("rsi") _, out("rdi") _,
+                out("r8") _, out("r9") _, out("r10") _, out("r11") _,
+                out("r12") _, out("r13") _, out("r14") _, out("r15") _,
+            );
+        }
+        BAD_REGISTERS.fetch_or(bad, Relaxed);
+        COUNTS[(seed & 1) as usize].fetch_add(1, Relaxed);
+    }
+}
+
+/// Preemption at any instruction leaves every general register as it was.
+fn sched_registers_survive(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    reset_counts();
+    scheduled(|| {
+        let a = spawn("regs-a", 100, check_registers, 0x1111_2222_3333_4440)?;
+        let b = spawn("regs-b", 100, check_registers, 0xEEEE_DDDD_CCCC_BBB1)?;
+        sched::sleep_ns(200 * MS);
+        STOP.store(true, Relaxed);
+        let mut preemptions = 0;
+        for t in [a, b] {
+            let c = sched::join(t).map_err(|_| "join refused")?;
+            preemptions += c.map_or(0, |c| c.preemptions);
+        }
+        kprintln!(
+            "fzkml-sched: {} register checks, {preemptions} preemptions",
+            counts()[0] + counts()[1]
+        );
+        check(preemptions >= 4, "the threads were not preempted")?;
+        check(BAD_REGISTERS.load(Relaxed) == 0, "a register changed")
+    })
+}
+
+/// Stack pointers of [`sched_switch_keeps_registers`] and its peer.
+static SWITCHED: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+/// Overwrites every callee-saved register and switches back.
+#[allow(unsafe_code)]
+#[unsafe(naked)]
+extern "sysv64" fn overwrite_and_switch_back() -> ! {
+    core::arch::naked_asm!(
+        "mov rax, -1",
+        "mov rbx, rax",
+        "mov rbp, rax",
+        "mov r12, rax",
+        "mov r13, rax",
+        "mov r14, rax",
+        "mov r15, rax",
+        "lea rdi, [rip + {stacks} + 8]",
+        "mov rsi, [rip + {stacks}]",
+        "sub rsp, 8",
+        "call {switch}",
+        "ud2",
+        stacks = sym SWITCHED,
+        switch = sym sched::switch_stacks,
+    )
+}
+
+/// The switch itself keeps the callee-saved registers. Called from assembly, because a preempted
+/// thread gets its registers back from its interrupt frame, and compiled code
+/// around the switch may save some of them too, which would hide a mistake.
+#[allow(unsafe_code)]
+fn sched_switch_keeps_registers(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    let st = stack::alloc(1)?;
+    SWITCHED[1].store(sched::prepare(&st, overwrite_and_switch_back), Relaxed);
+    let bad: u64;
+    // SAFETY: interrupts are masked in this test. The peer's stack was just
+    // prepared, and it switches back to the one saved here, once. 32 bytes
+    // are pushed and popped again, so the call is aligned. The registers
+    // changed are declared, or saved here.
+    unsafe {
+        core::arch::asm!(
+            "push rbx",
+            "push rbp",
+            "push r12",
+            "sub rsp, 8",
+            "mov rbx, r12",
+            "lea rbp, [r12 + 1]",
+            "lea r13, [r12 + 2]",
+            "lea r14, [r12 + 3]",
+            "lea r15, [r12 + 4]",
+            "call {switch}",
+            "add rsp, 8",
+            "pop rcx",
+            "xor r12, rcx",
+            "xor rbx, rcx",
+            "sub rbp, 1",
+            "xor rbp, rcx",
+            "sub r13, 2",
+            "xor r13, rcx",
+            "sub r14, 3",
+            "xor r14, rcx",
+            "sub r15, 4",
+            "xor r15, rcx",
+            "mov rax, r12",
+            "or rax, rbx",
+            "or rax, rbp",
+            "or rax, r13",
+            "or rax, r14",
+            "or rax, r15",
+            "pop rbp",
+            "pop rbx",
+            switch = sym sched::switch_stacks,
+            clobber_abi("sysv64"),
+            in("rdi") SWITCHED[0].as_ptr(),
+            in("rsi") SWITCHED[1].load(Relaxed),
+            inout("r12") 0x1111_2222_3333_4440u64 => _,
+            out("r13") _, out("r14") _, out("r15") _,
+            lateout("rax") bad,
+        );
+    }
+    stack::free(st);
+    check(bad == 0, "a callee-saved register changed")
+}
+
+/// A thread that holds a spinlock is not preempted, even by a higher
+/// priority, and is as soon as a tick finds the lock released.
+fn sched_lock_defers_preemption(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    reset_counts();
+    scheduled(|| {
+        let high = spawn(
+            "high",
+            sched::BOOT_PRIORITY + 1,
+            |_| {
+                sched::sleep_ns(5 * MS);
+                COUNTS[0].store(1, Relaxed);
+            },
+            0,
+        )?;
+        let spin = |ns| {
+            let end = clock::now_ns() + ns;
+            while clock::now_ns() < end {
+                core::hint::spin_loop();
+            }
+        };
+        let lock = SpinLock::new(());
+        let guard = lock.lock();
+        spin(30 * MS);
+        let while_held = COUNTS[0].load(Relaxed);
+        drop(guard);
+        spin(20 * MS);
+        let after = COUNTS[0].load(Relaxed);
+        sched::join(high).map_err(|_| "join refused")?;
+        check(while_held == 0, "preempted while holding a lock")?;
+        check(after == 1, "not preempted after the lock was released")
+    })
+}
+
+/// An interrupt that arrived while an [`IrqSpinLock`] was held runs as soon as
+/// the lock is released, and must be able to switch there and then: the lock
+/// no longer counts as held.
+fn sched_irq_lock_release_switches(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    const ROUNDS: u64 = 20;
+    reset_counts();
+    scheduled(|| {
+        let high = spawn(
+            "high",
+            sched::BOOT_PRIORITY + 1,
+            |_| {
+                for _ in 0..ROUNDS {
+                    sched::sleep_ns(MS);
+                    COUNTS[0].fetch_add(1, Relaxed);
+                }
+            },
+            0,
+        )?;
+        let lock = IrqSpinLock::new(());
+        let mut owed = 0;
+        for _ in 0..ROUNDS {
+            let guard = lock.lock();
+            let end = clock::now_ns() + 3 * MS;
+            while clock::now_ns() < end {
+                core::hint::spin_loop();
+            }
+            drop(guard);
+            owed += u64::from(sched::owes_switch());
+        }
+        sched::join(high).map_err(|_| "join refused")?;
+        kprintln!("fzkml-sched: {owed} of {ROUNDS} releases of an IRQ lock left a switch owed");
+        check(
+            owed == 0,
+            "an interrupt at the release of the lock did not switch",
+        )
+    })
+}
+
+/// Threads leave nothing behind: more of them than the table and the stack
+/// area hold, then as many at once as fit, and the frame allocator's
+/// counters and the heap's are what they were.
+fn sched_cleanup(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    let (frames, heap, threads) = (frames::stats(), heap::stats(), sched::threads());
+    TURNS.store(0, Relaxed);
+    let turn = |_| {
+        TURNS.fetch_add(1, Relaxed);
+    };
+    scheduled(|| {
+        for i in 0..1000 {
+            let t = spawn("short", 100, turn, 0)?;
+            // Half are joined, and half reclaimed by the next `spawn` or
+            // the idle thread.
+            if i % 2 == 0 {
+                sched::join(t).map_err(|_| "join refused")?;
+            }
+        }
+        // They have a lower priority, so none runs until the table is full.
+        let mut fit = 0;
+        let refused = loop {
+            match sched::spawn("many", 100, turn, 0) {
+                Ok(_) => fit += 1,
+                Err(e) => break e,
+            }
+        };
+        kprintln!("fzkml-sched: {fit} more threads fit, then {refused:?}");
+        check(
+            refused == sched::SpawnError::TooManyThreads,
+            "refused for another reason than the table",
+        )?;
+        check(fit > 100, "too few threads fit")?;
+        // Until every one of them has run and is reclaimed.
+        let end = clock::now_ns() + 5000 * MS;
+        while sched::threads() > threads && clock::now_ns() < end {
+            sched::sleep_ns(5 * MS);
+        }
+        check(
+            TURNS.load(Relaxed) == 1000 + fit,
+            "a thread did not run exactly once",
+        )
+    })?;
+    kprintln!(
+        "fzkml-sched: {} threads ran; free frames {} -> {}, threads {threads} -> {}",
+        TURNS.load(Relaxed),
+        frames.free_frames,
+        frames::stats().free_frames,
+        sched::threads()
+    );
+    check(sched::threads() == threads, "threads left in the table")?;
+    check(frames::stats() == frames, "frames leaked")?;
+    check(heap::stats() == heap, "the scheduler used the heap")
+}
+
+/// Creating a thread allocates, so a handler must not (ADR 0006).
+fn sched_spawn_in_handler(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    raise_handler(1);
+    Err("creating a thread in the handler did not panic")
+}
+
+/// A handler has no thread of its own to put to sleep.
+fn sched_block_in_handler(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    raise_handler(2);
+    Err("sleeping in the handler did not panic")
+}
+
+/// A thread that overflows its stack hits the guard page.
+fn sched_thread_stack_overflow(_: &BootInfo<'_>) -> Result<(), &'static str> {
+    sched::start()?;
+    let t = spawn(
+        "overflow",
+        100,
+        |_| {
+            recurse(0);
+        },
+        0,
+    )?;
+    sched::join(t).map_err(|_| "join refused")?;
+    Err("the thread survived")
 }
