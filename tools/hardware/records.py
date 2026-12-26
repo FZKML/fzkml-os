@@ -187,11 +187,12 @@ def machine_from(folder: pathlib.Path, machine_id: str, revision: int) -> dict:
     logical = re.search(r"^\| Logical CPUs present \| (\d+) \|", summary, re.M)
     if not when or not mode:
         sys.exit(f"{folder}/summary.md: not written by collect-machine-record.sh")
+    listed = raw("lsblk.json")
     cache = dict(re.findall(r"^(\S+): (write (?:back|through))$", raw("write-cache.txt"), re.M))
     try:
         disks = [{"name": d["name"], "transport": d.get("tran"), "model": (d.get("model") or "").strip() or None,
                   "revision": (d.get("rev") or "").strip() or None, "write_cache": cache.get(d["name"])}
-                 for d in json.loads(raw("lsblk.json") or '{"blockdevices": []}')["blockdevices"] if d["type"] == "disk"]
+                 for d in json.loads(listed)["blockdevices"] if d["type"] == "disk"] if listed else None
     except (ValueError, KeyError, TypeError) as e:
         sys.exit(f"{folder}/raw/lsblk.json: cannot be read ({type(e).__name__})")
     memory = re.search(r"^MemTotal:\s*(\d+) kB", raw("meminfo.txt"), re.M)
