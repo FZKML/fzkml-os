@@ -1,0 +1,22 @@
+[package]
+name = "fzkml-test-crash"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Test service for init (KOS-310): crash"
+
+[[bin]]
+name = "fzkml-test-crash"
+path = "src/main.rs"
+# Freestanding binary: never built as a host test or bench harness.
+test = false
+bench = false
+
+[dependencies]
+fzkml-runtime = { path = "../../../crates/fzkml-runtime" }
+
+[lints]
+workspace = true

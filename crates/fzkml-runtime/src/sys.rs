@@ -129,6 +129,20 @@ pub unsafe fn cap_delete(slot: Slot) -> Result<(), Error> {
     unsafe { syscall(Syscall::CapDelete, args([slot.into()])) }.map(|_| ())
 }
 
+/// Delete an endpoint, notification or log capability and all derived from it.
+/// Any other fails with `WrongType`. No memory depends on these, so this is
+/// safe, unlike [`cap_delete`].
+#[allow(unsafe_code)]
+pub fn release(slot: Slot) -> Result<(), Error> {
+    match cap_identify(slot)?.kind {
+        // SAFETY: nothing is unmapped and no thread stops for good.
+        ObjectType::Endpoint | ObjectType::Notification | ObjectType::KernelLog => unsafe {
+            cap_delete(slot)
+        },
+        _ => Err(Error::WrongType),
+    }
+}
+
 /// Delete all that is derived from a capability, but not the capability.
 ///
 /// # Safety

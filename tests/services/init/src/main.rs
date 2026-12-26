@@ -143,6 +143,7 @@ fn spawn(
                 kind: ObjectType::KernelLog,
                 rights: Right::Write.bit(),
                 role: 0,
+                badge: 0,
             },
             Grant {
                 from: SERVICE,
@@ -150,6 +151,7 @@ fn spawn(
                 kind: ObjectType::Endpoint,
                 rights: right.bit(),
                 role: 0,
+                badge: 0,
             },
         ],
         args,

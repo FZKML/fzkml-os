@@ -41,6 +41,7 @@ fzkml-boot-uefi	boot/uefi/src/main.rs	exit_boot_services	unsafe-block	abb137b2bc
 fzkml-boot-uefi	boot/uefi/src/main.rs	read_config_tables	unsafe-block	1a905daf51e2
 fzkml-boot-uefi	boot/uefi/src/main.rs	read_config_tables	unsafe-block	ec190a880fa7
 fzkml-boot-uefi	boot/uefi/src/main.rs	read_framebuffer	unsafe-block	836cffd03ac7
+fzkml-init	services/init/build.rs	(build-script)	build-script	50739a03e1e0
 fzkml-kernel	kernel/build.rs	(build-script)	build-script	62a9ca3f26c7
 fzkml-kernel	kernel/src/apic.rs	mmio_read	unsafe-block	652a62e7423b
 fzkml-kernel	kernel/src/apic.rs	mmio_write	unsafe-block	e4c369e1c5a2
@@ -274,6 +275,7 @@ fzkml-runtime	crates/fzkml-runtime/src/sys.rs	proc_create	unsafe-block	c4d10173a
 fzkml-runtime	crates/fzkml-runtime/src/sys.rs	proc_exit	unsafe-block	820d9a5f6c9f
 fzkml-runtime	crates/fzkml-runtime/src/sys.rs	proc_kill	unsafe-block	45c1304b7f92
 fzkml-runtime	crates/fzkml-runtime/src/sys.rs	proc_status	unsafe-block	75dac75f835f
+fzkml-runtime	crates/fzkml-runtime/src/sys.rs	release	unsafe-block	8568dc805296
 fzkml-runtime	crates/fzkml-runtime/src/sys.rs	thread_configure	unsafe-block	3bf2f97b8ec4
 fzkml-runtime	crates/fzkml-runtime/src/sys.rs	thread_configure	unsafe-fn	658cd9cf4dc3
 fzkml-runtime	crates/fzkml-runtime/src/sys.rs	thread_resume	unsafe-block	bf21aa3675d9
@@ -299,6 +301,7 @@ fzkml-sync	crates/fzkml-sync/src/once.rs	<impl OnceCell<T>>::ready_ref	unsafe-bl
 fzkml-sync	crates/fzkml-sync/src/once.rs	<impl OnceCell<T>>::write	unsafe-block	d084c956b0d6
 fzkml-sync	crates/fzkml-sync/src/once.rs	<impl Send for OnceCell<T>>	unsafe-impl	e1897b87cfb6
 fzkml-sync	crates/fzkml-sync/src/once.rs	<impl Sync for OnceCell<T>>	unsafe-impl	57d3521b3b06
+fzkml-test-crash	tests/services/crash/build.rs	(build-script)	build-script	b6f6a10494b7
 fzkml-test-echo	tests/services/echo/build.rs	(build-script)	build-script	d151524bf239
 fzkml-test-hello	tests/services/hello/build.rs	(build-script)	build-script	d151524bf239
 fzkml-test-runtime-init	tests/services/init/build.rs	(build-script)	build-script	d151524bf239
@@ -345,3 +348,4 @@ fzkml-test-stub-init	tests/stubs/init/src/main.rs	main	unsafe-block	7ea24dc9df19
 fzkml-test-stub-init	tests/stubs/init/src/main.rs	main	unsafe-block	b248645bced4
 fzkml-test-stub-init	tests/stubs/init/src/main.rs	overwrite	unsafe-block	dca30d3cdb83
 fzkml-test-stub-init	tests/stubs/init/src/main.rs	word	unsafe-block	240818ac5ffb
+fzkml-test-witness	tests/services/witness/build.rs	(build-script)	build-script	b6f6a10494b7

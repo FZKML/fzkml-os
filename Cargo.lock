@@ -250,6 +250,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "fzkml-init"
+version = "0.0.0"
+dependencies = [
+ "fzkml-cpio",
+ "fzkml-runtime",
+ "fzkml-supervise",
+]
+
+[[package]]
 name = "fzkml-ipc"
 version = "0.0.0"
 dependencies = [
@@ -333,6 +342,13 @@ name = "fzkml-sched"
 version = "0.0.0"
 
 [[package]]
+name = "fzkml-supervise"
+version = "0.0.0"
+dependencies = [
+ "fzkml-abi",
+]
+
+[[package]]
 name = "fzkml-symbolize"
 version = "0.1.0"
 dependencies = [
@@ -352,6 +368,13 @@ name = "fzkml-syscall"
 version = "0.0.0"
 dependencies = [
  "fzkml-abi",
+]
+
+[[package]]
+name = "fzkml-test-crash"
+version = "0.0.0"
+dependencies = [
+ "fzkml-runtime",
 ]
 
 [[package]]
@@ -395,6 +418,13 @@ version = "0.0.0"
 dependencies = [
  "fzkml-abi",
  "fzkml-cpio",
+]
+
+[[package]]
+name = "fzkml-test-witness"
+version = "0.0.0"
+dependencies = [
+ "fzkml-runtime",
 ]
 
 [[package]]
