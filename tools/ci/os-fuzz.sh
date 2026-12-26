@@ -24,6 +24,7 @@ targets=(
   "crates/fzkml-elf parse tests/corpus 65536"
   "crates/fzkml-acpi tables tests/corpus 65536"
   "crates/fzkml-pci config tests/corpus 4096"
+  "crates/fzkml-virtio block tests/corpus 256"
 )
 if [[ -n "$only" ]]; then
   for t in "${targets[@]}"; do

@@ -209,6 +209,7 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("crates/fzkml-elf/*", ("fuzz",)),
     ("crates/fzkml-acpi/*", ("fuzz",)),
     ("crates/fzkml-pci/*", ("fuzz",)),
+    ("crates/fzkml-virtio/*", ("fuzz",)),
     ("crates/*/fuzz/*", ("fuzz",)),
     # Host tools.
     ("tools/qemu/*", ("build", "qemu", "image", "kernel")),

@@ -23,6 +23,7 @@ cases=(
   "fzkml-elf parse tests/corpus/valid-*.elf SegmentsOverlap"
   "fzkml-acpi tables tests/corpus/*.bin local-APIC-alignment"
   "fzkml-pci config tests/corpus/*.bin MSI-X-table-bounds"
+  "fzkml-virtio block tests/corpus/honest.bin block-device-given-up"
 )
 
 nightly="$(cargo run -q -p fzkml-deps-ledger --locked -- tool-version rust-nightly)"
@@ -50,6 +51,9 @@ edits = [
     ("fzkml-pci/src/lib.rs",
      "if end > bar.size {",
      "if false {"),
+    ("fzkml-virtio/src/block.rs",
+     "        self.gone = true;\n",
+     ""),
 ]
 for path, old, new in edits:
     text = open(f"{root}/{path}").read()
