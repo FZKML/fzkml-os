@@ -1,9 +1,9 @@
 //! Drive QEMU's device models from a host test, without a guest (KOS-403).
 //!
 //! QEMU's qtest socket reads and writes the machine's ports and physical
-//! memory as a CPU would. The CPU itself stays stopped and no firmware or
-//! kernel runs, so driver libraries meet QEMU's real devices long before
-//! there is a kernel that can run them.
+//! memory as a CPU would. The machine's own CPU only halts: its firmware is
+//! three instructions, and there is no kernel. So driver libraries meet
+//! QEMU's real devices long before there is a kernel that can run them.
 //!
 //! **What a result means:** the library and QEMU's device agree. It says
 //! nothing about the FZKML kernel, process isolation, interrupts or hardware.
@@ -76,7 +76,7 @@ impl Lines {
     }
 }
 
-/// A Q35 machine whose CPU never runs. QEMU ends when this is dropped.
+/// A Q35 machine whose CPU only halts. QEMU ends when this is dropped.
 ///
 /// Every method panics if QEMU stops answering: this is for tests.
 #[derive(Debug)]
@@ -103,12 +103,16 @@ impl Machine {
         };
         let (qtest, qtest_path) = socket("qtest")?;
         let (qmp, qmp_path) = socket("qmp")?;
+        let firmware = dir.join("halt.bin");
+        std::fs::write(&firmware, halting_firmware())?;
         let mut qemu = Command::new("qemu-system-x86_64")
-            .args(["-machine", "q35", "-accel", "tcg", "-S", "-m"])
+            .args(["-machine", "q35", "-accel", "tcg", "-m"])
             .arg(format!("{}M", MEMORY >> 20))
             .args(["-display", "none", "-nodefaults", "-no-user-config"])
             .args(["-qtest", &qtest_path, "-qtest-log", "/dev/null"])
             .args(["-qmp", &qmp_path])
+            .arg("-bios")
+            .arg(&firmware)
             .args(args)
             .stdin(Stdio::null())
             .spawn()?;
@@ -315,6 +319,15 @@ pub struct Listed {
     /// Base class and subclass.
     pub class: u32,
     pub bars: Vec<Bar>,
+}
+
+/// Firmware whose reset vector is `cli; hlt; jmp` back to the `hlt`. The
+/// machine has to run, not be paused, or QEMU's network card does nothing.
+fn halting_firmware() -> Vec<u8> {
+    let mut image = vec![0xF4; 64 << 10];
+    let reset = image.len() - 16;
+    image[reset..reset + 4].copy_from_slice(&[0xFA, 0xF4, 0xEB, 0xFD]);
+    image
 }
 
 fn suffix(bytes: u32) -> char {

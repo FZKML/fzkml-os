@@ -24,4 +24,11 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "net"
+path = "fuzz_targets/net.rs"
+test = false
+doc = false
+bench = false
+
 [workspace]
