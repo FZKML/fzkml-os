@@ -18,6 +18,8 @@ public repository after 60 days without activity.
 | BootInfo | `crates/fzkml-boot-info/fuzz`, `validate` | Fuzzed |
 | ELF | `crates/fzkml-elf/fuzz`, `parse` | Fuzzed |
 | ACPI tables | `crates/fzkml-acpi/fuzz`, `tables` | Fuzzed |
+| PCI configuration space | `crates/fzkml-pci/fuzz`, `config` | Fuzzed |
+| VirtIO block device answers | `crates/fzkml-virtio/fuzz`, `block` | Fuzzed |
 | Initramfs | — | No parser yet (KOS-308) |
 | IPC messages | — | No parser yet (KOS-306) |
 | Network framing | — | No parser yet (KOS-504, KOS-505) |

@@ -10,8 +10,8 @@
 //! - IDT: the 32 exception vectors and the 224 interrupt vectors, to the
 //!   stubs in `exceptions.rs`.
 //! - Protection: NX and CR0.WP are required (the loader sets them, ADR
-//!   0003); SMEP and SMAP are enabled when CPUID reports them. What is
-//!   active is recorded in [`features`] and printed at boot.
+//!   0003); SMEP, SMAP and UMIP are enabled when CPUID reports them (ADR
+//!   0006). What is active is recorded in [`features`] and printed at boot.
 //!
 //! The tables are arrays of atomics: the kernel fills them in with ordinary
 //! stores, and the CPU reads them once `lgdt`, `ltr` and `lidt` point at
@@ -58,12 +58,14 @@ pub(crate) struct Features {
     pub(crate) wp: bool,
     pub(crate) smep: bool,
     pub(crate) smap: bool,
+    pub(crate) umip: bool,
 }
 
 static NX: AtomicBool = AtomicBool::new(false);
 static WP: AtomicBool = AtomicBool::new(false);
 static SMEP: AtomicBool = AtomicBool::new(false);
 static SMAP: AtomicBool = AtomicBool::new(false);
+static UMIP: AtomicBool = AtomicBool::new(false);
 
 /// What [`init`] found and enabled.
 pub(crate) fn features() -> Features {
@@ -72,7 +74,28 @@ pub(crate) fn features() -> Features {
         wp: WP.load(Relaxed),
         smep: SMEP.load(Relaxed),
         smap: SMAP.load(Relaxed),
+        umip: UMIP.load(Relaxed),
     }
+}
+
+/// CR4 bits of the optional protection features.
+const CR4_UMIP: u64 = 1 << 11;
+const CR4_SMEP: u64 = 1 << 20;
+const CR4_SMAP: u64 = 1 << 21;
+
+/// The optional protection features CPUID reports, as CR4 bits.
+pub(crate) fn supported_cr4() -> u64 {
+    if __cpuid_count(0, 0).eax < 7 {
+        return 0;
+    }
+    let leaf7 = __cpuid_count(7, 0);
+    let bit = |register: u32, bit: u32, cr4: u64| if register & (1 << bit) != 0 { cr4 } else { 0 };
+    bit(leaf7.ebx, 7, CR4_SMEP) | bit(leaf7.ebx, 20, CR4_SMAP) | bit(leaf7.ecx, 2, CR4_UMIP)
+}
+
+/// The optional protection features set in CR4 now, as CR4 bits.
+pub(crate) fn enabled_cr4() -> u64 {
+    read_cr4() & (CR4_SMEP | CR4_SMAP | CR4_UMIP)
 }
 
 /// IST stacks moved to guarded kernel stacks (KOS-205): start and end of
@@ -261,32 +284,24 @@ fn read_efer() -> u64 {
 
 #[allow(unsafe_code)]
 fn write_cr4(v: u64) {
-    // SAFETY: the callers only set SMEP and SMAP, and only when CPUID
-    // reports them. The kernel has no user mappings yet, so neither can
-    // fault kernel code; KOS-303 adds STAC/CLAC around user accesses.
+    // SAFETY: the callers only set SMEP, SMAP and UMIP, and only when CPUID
+    // reports them. The kernel has no user mappings yet, so SMEP and SMAP
+    // cannot fault kernel code; KOS-303 adds STAC/CLAC around user accesses.
+    // UMIP restricts only code outside ring 0.
     unsafe { asm!("mov cr4, {}", in(reg) v, options(nostack, preserves_flags)) };
 }
 
 fn setup_protection() {
     const CR0_WP: u64 = 1 << 16;
     const EFER_NXE: u64 = 1 << 11;
-    const CR4_SMEP: u64 = 1 << 20;
-    const CR4_SMAP: u64 = 1 << 21;
     NX.store(read_efer() & EFER_NXE != 0, Relaxed);
     WP.store(read_cr0() & CR0_WP != 0, Relaxed);
-    let leaf7 = __cpuid_count(0, 0).eax >= 7;
-    let ebx = if leaf7 { __cpuid_count(7, 0).ebx } else { 0 };
-    let mut cr4 = read_cr4();
-    if ebx & (1 << 7) != 0 {
-        cr4 |= CR4_SMEP;
+    let supported = supported_cr4();
+    if supported != 0 {
+        write_cr4(read_cr4() | supported);
     }
-    if ebx & (1 << 20) != 0 {
-        cr4 |= CR4_SMAP;
-    }
-    if cr4 != read_cr4() {
-        write_cr4(cr4);
-    }
-    let cr4 = read_cr4();
+    let cr4 = enabled_cr4();
     SMEP.store(cr4 & CR4_SMEP != 0, Relaxed);
     SMAP.store(cr4 & CR4_SMAP != 0, Relaxed);
+    UMIP.store(cr4 & CR4_UMIP != 0, Relaxed);
 }

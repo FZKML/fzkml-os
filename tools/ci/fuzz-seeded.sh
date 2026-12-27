@@ -22,6 +22,8 @@ cases=(
   "fzkml-boot-info validate tests/vectors/valid-*.bin MemoryMapOverlap"
   "fzkml-elf parse tests/corpus/valid-*.elf SegmentsOverlap"
   "fzkml-acpi tables tests/corpus/*.bin local-APIC-alignment"
+  "fzkml-pci config tests/corpus/*.bin MSI-X-table-bounds"
+  "fzkml-virtio block tests/corpus/honest.bin block-device-given-up"
 )
 
 nightly="$(cargo run -q -p fzkml-deps-ledger --locked -- tool-version rust-nightly)"
@@ -45,6 +47,12 @@ edits = [
      "if prev.is_some_and(|_| false) {"),
     ("fzkml-acpi/src/lib.rs",
      'return Err(bad("local APIC address is not page aligned"));',
+     ""),
+    ("fzkml-pci/src/lib.rs",
+     "if end > bar.size {",
+     "if false {"),
+    ("fzkml-virtio/src/block.rs",
+     "        self.gone = true;\n",
      ""),
 ]
 for path, old, new in edits:
