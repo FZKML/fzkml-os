@@ -264,6 +264,9 @@ fn load() -> Result<core::convert::Infallible, Failure> {
     BOOT_SERVICES_GONE.store(true, core::sync::atomic::Ordering::Relaxed);
     arch::cli();
 
+    #[cfg(feature = "qemu-test")]
+    print_raw_map(&raw_map[..raw_len], desc_size);
+
     // Step 6: the memory map, page tables and BootInfo.
     let mut n = 0;
     for d in raw_map[..raw_len].chunks_exact(desc_size) {
@@ -489,6 +492,25 @@ fn firmware_vendor(buf: &mut [u8; 256]) -> &str {
         len += c.encode_utf8(&mut buf[len..]).len();
     }
     core::str::from_utf8(&buf[..len]).unwrap_or("")
+}
+
+/// Print the firmware's memory map as it returned it, one descriptor of hex
+/// bytes per line. `tools/ci/bootinfo_diff.py` decodes the bytes itself and
+/// checks BootInfo's map against them (KOS-110).
+#[cfg(feature = "qemu-test")]
+fn print_raw_map(raw: &[u8], desc_size: usize) {
+    use core::fmt::Write;
+    let _ = writeln!(arch::Serial, "uefi-map: begin");
+    let mut n = 0;
+    for d in raw.chunks_exact(desc_size) {
+        let _ = write!(arch::Serial, "uefi-map: ");
+        for b in d {
+            let _ = write!(arch::Serial, "{b:02x}");
+        }
+        let _ = writeln!(arch::Serial);
+        n += 1;
+    }
+    let _ = writeln!(arch::Serial, "uefi-map: end {n}");
 }
 
 /// GetMemoryMap then ExitBootServices, through the raw boot-services
