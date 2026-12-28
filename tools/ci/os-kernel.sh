@@ -15,9 +15,13 @@
 #    one disk image with both loaders, booted under OVMF and SeaBIOS.
 #    Tests that must panic or fault run in boots of their own, and one
 #    boot runs a test that fails on purpose: it must fail and name the
-#    test.
+#    test. The suite also runs on a CPU model with SMEP, SMAP and UMIP,
+#    which QEMU's default model lacks (KOS-204, ADR 0006).
+#    The failing test is booted once more as if it should pass: the harness
+#    must then exit 1, which is what turns this script and the workflow red.
 # 4. The BootInfo the two paths handed over differs only as ADR 0003 expects
-#    (KOS-110): both dumps and the report go to OUT_DIR/bootinfo.
+#    (KOS-110): both dumps and the report go to OUT_DIR/bootinfo. The same
+#    check runs with little memory and with memory above 4 GiB.
 # 5. The nested-fault backtraces symbolise (KOS-210), and the measured
 #    timer rate is collected into OUT_DIR/timer-rate.txt (KOS-206).
 #
@@ -81,6 +85,7 @@ images=(
   "heap-oom|fzkml.ktest=heap.box-out-of-memory-panics"
   "heap-irq|fzkml.ktest=heap.alloc-in-handler-panics"
   "selftest-fail|fzkml.ktest=selftest.fail"
+  "bootinfo|fzkml.ktest=boot-info.dump"
 )
 for i in "${images[@]}"; do
   IFS='|' read -r image cmdline <<<"$i"
@@ -92,11 +97,15 @@ for i in "${images[@]}"; do
     --out "$work/$image.img" --manifest "$out/inputs/$image-manifest.json"
 done
 
-# name | expected outcome | line the serial log must contain | image
+# QEMU's default model plus the three optional protection features.
+protected_cpu="qemu64,+smep,+smap,+umip"
+# name | expected outcome | line the serial log must contain | image | CPU
+# model (empty: QEMU's default)
 cases=()
 for fw in ovmf seabios; do
   cases+=(
     "$fw-ktest-suite|pass| passed, 0 failed|suite"
+    "$fw-ktest-protection|pass|cpu: nx on wp on smep on smap on umip on|suite|$protected_cpu"
     "$fw-ktest-should-panic|pass|fzkml-test: ktest.selftest.should-panic pass|should-panic"
     "$fw-ktest-double-fault|pass|fzkml-test: ktest.cpu.stack-overflow-double-fault pass|double-fault"
     "$fw-ktest-read-only|pass|fzkml-test: ktest.cpu.write-read-only-faults pass|read-only"
@@ -115,14 +124,14 @@ done
 failed=0
 records=()
 for c in "${cases[@]}"; do
-  IFS='|' read -r name expect diagnostic image <<<"$c"
+  IFS='|' read -r name expect diagnostic image cpu <<<"$c"
   fw="${name%%-*}"
   l="$loader"
   [[ "$fw" == seabios ]] && l="$stage2"
   step "run $name (expect $expect)"
   if ! "$harness" run --name "$name" --expect "$expect" --out "$out/$name" \
       --payload kernel --firmware "$fw" --disk "$work/$image.img" \
-      --artifact "kernel=$kernel" --artifact "loader=$l"; then
+      --artifact "kernel=$kernel" --artifact "loader=$l" ${cpu:+--cpu "$cpu"}; then
     failed=1
   fi
   if ! grep -qF -- "$diagnostic" "$out/$name/serial.log"; then
@@ -135,6 +144,24 @@ for c in "${cases[@]}"; do
   fi
   records+=("$out/$name/record.json")
 done
+
+step "a failing test turns the run red (KOS-202)"
+# The case above expects selftest.fail to fail. Expecting it to pass, as an
+# ordinary test is, must make the harness exit 1 and name the test.
+red="$out/red"
+status=0
+"$harness" run --name red-selftest-fail --expect pass --out "$red" --payload kernel \
+  --firmware seabios --disk "$work/selftest-fail.img" \
+  --artifact "kernel=$kernel" --artifact "loader=$stage2" || status=$?
+if [[ "$status" != 1 ]]; then
+  echo "red-selftest-fail: harness exited $status, not 1, for a failing test" >&2
+  failed=1
+elif ! grep -qF -- "fzkml-test: ktest.selftest.fail fail" "$red/serial.log"; then
+  echo "red-selftest-fail: the log does not name the failing test" >&2
+  failed=1
+else
+  echo "a failing test makes the harness exit 1 and is named in the log"
+fi
 
 step "validate records"
 "$harness" validate "${records[@]}" || failed=1
@@ -187,10 +214,34 @@ cat "$out/dual-boot.log"
 step "BootInfo on both paths (KOS-110)"
 # The suite's boot-info.dump test printed what each loader handed over. Every
 # difference must be one ADR 0003 expects, and free memory must agree within
-# the tolerance. OUT_DIR/bootinfo keeps both dumps and the report. Emulator
-# evidence only.
+# the tolerance. Each map must also match, page by page, what its firmware
+# reported: SeaBIOS's E820 log, and the raw UEFI map the loader prints.
+# OUT_DIR/bootinfo keeps both dumps and the report. Emulator evidence only.
 python3 -I tools/ci/bootinfo_diff.py --out "$out/bootinfo" \
+  --bios-e820 "$out/seabios-ktest-suite/firmware.log" --uefi-raw \
   "$out/ovmf-ktest-suite/serial.log" "$out/seabios-ktest-suite/serial.log" || failed=1
+
+step "BootInfo with 64 MiB and 5 GiB of memory (KOS-110)"
+# The suite boots have 256 MiB. 64 MiB leaves the loaders little room, and
+# 5 GiB puts RAM above 4 GiB, where the firmware reports a second range.
+# Reports go to OUT_DIR/bootinfo-<MiB>. Emulator evidence only.
+for mib in 64 5120; do
+  memory_records=()
+  for fw in ovmf seabios; do
+    l="$loader"
+    [[ "$fw" == seabios ]] && l="$stage2"
+    name="$fw-bootinfo-$mib"
+    "$harness" run --name "$name" --expect pass --out "$out/$name" \
+      --payload kernel --firmware "$fw" --disk "$work/bootinfo.img" --memory-mib "$mib" \
+      --artifact "kernel=$kernel" --artifact "loader=$l" || failed=1
+    memory_records+=("$out/$name/record.json")
+  done
+  "$harness" validate "${memory_records[@]}" || failed=1
+  records+=("${memory_records[@]}")
+  python3 -I tools/ci/bootinfo_diff.py --out "$out/bootinfo-$mib" \
+    --bios-e820 "$out/seabios-bootinfo-$mib/firmware.log" --uefi-raw \
+    "$out/ovmf-bootinfo-$mib/serial.log" "$out/seabios-bootinfo-$mib/serial.log" || failed=1
+done
 
 step "measured timer rate (KOS-206)"
 # The evidence for KOS-206: the rate the timer test measured on each boot
