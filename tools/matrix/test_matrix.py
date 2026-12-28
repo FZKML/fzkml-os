@@ -55,7 +55,7 @@ EVIDENCE = ROOT / "evidence"
 HARDWARE = ROOT / "docs" / "hardware"
 OUTCOMES = {"pass", "fail", "timeout", "error"}
 # The versions schemas/evidence-v1.json accepts; the harness writes the last.
-SCHEMA_VERSIONS = ("1.0.0", "1.1.0")
+SCHEMA_VERSIONS = ("1.0.0", "1.1.0", "1.2.0")
 
 
 class Violation(Exception):
