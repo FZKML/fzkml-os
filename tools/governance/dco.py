@@ -11,6 +11,10 @@ whose tree equals the automatic merge of its parents, which is what GitHub's
 "Update branch" produces on a conflict-free branch. A merge with a conflict
 resolution is not exempt.
 
+An AI agent cannot certify the DCO (CONTRIBUTING.md): its `Co-authored-by`
+line needs no sign-off, and a commit it authored is reported as certified by
+the maintainer's merge, not as signed, even with a trailer in its own name.
+
 Without --enforce the result is reported and the exit code is 0: CONTRIBUTING
 explains why enforcement waits for a maintainer decision. With --enforce a
 missing sign-off exits 1. Exit 2 is a usage or git error.
@@ -22,6 +26,9 @@ import subprocess
 import sys
 
 IDENTITY = re.compile(r"^(?P<name>.*?)\s*<(?P<email>[^<>\s]+)>\s*$")
+
+# The address the project's AI agents commit with.
+AGENTS = {"noreply@anthropic.com"}
 
 
 class GitError(Exception):
@@ -71,9 +78,10 @@ def check(base, head):
         parents, author, subject = info[0].split(), info[1], info[2] if len(info) > 2 else ""
         found = trailers(commit)
         signed = {email(v) for k, v in found if k == "signed-off-by"} - {None}
+        by_agent = email(author) in AGENTS
         required = [author] + [v for k, v in found if k == "co-authored-by"]
-        missing = [identity for identity in required if email(identity) not in signed]
-        note = ""
+        missing = [identity for identity in required if email(identity) not in signed | AGENTS]
+        note = "agent-made: certified by the maintainer's merge" if by_agent else ""
         if missing and not signed and clean_automatic_merge(commit, parents):
             missing, note = [], "clean automatic merge (exempt)"
         rows.append((commit, subject, missing, note))
@@ -97,6 +105,9 @@ def main(argv):
     for commit, subject, missing, note in rows:
         status = ", ".join(f"`{m}`" for m in missing) if missing else (note or "none")
         print(f"| `{commit[:12]}` | {subject.replace('|', '/')} | {status} |")
+    agent_made = sum(1 for row in rows if row[3].startswith("agent-made"))
+    if agent_made:
+        print(f"\n{agent_made} commit(s) made by an AI agent: whoever merges certifies them (CONTRIBUTING.md).")
     mode = "enforced" if enforce else "report only (not enforced)"
     print(f"\nDCO: {len(rows)} commit(s), {len(failing)} missing a sign-off; {mode}.")
     return 1 if enforce and failing else 0
