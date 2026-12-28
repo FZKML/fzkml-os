@@ -351,8 +351,8 @@ traffic.
 | `ep_send` | Waits for a receiver, delivers the message, returns. No reply is expected |
 | `ep_call` | Waits for a receiver, delivers the message with the `CALL` flag, then waits for the reply. The reply overwrites the caller's IPC buffer. The receiving thread now holds a **pending reply** for this caller |
 | `ep_recv` | Waits for a sender and receives its message. Fails with `InvalidState` if the thread already holds a pending reply, so a server cannot silently drop a client (A4) |
-| `ep_reply` | Delivers the reply to the thread holding the pending reply's caller, and clears it. Never blocks. Fails with `NoReplyPending` if there is none, or if the caller has been destroyed or has timed out |
-| `ep_reply_recv` | `ep_reply` if a reply is pending, then `ep_recv`, as one call. A reply that cannot be delivered is dropped, and the receive goes ahead. It fails only for reasons `ep_recv` would |
+| `ep_reply` | Delivers the reply to the thread holding the pending reply's caller, and clears it. Never blocks. Fails with `NoReplyPending` if there is none, or if the caller has been destroyed or has timed out. If the reply itself is at fault, for example with `TransferRefused`, the reply stays pending, and the server can reply again without capabilities |
+| `ep_reply_recv` | `ep_reply` if a reply is pending, then `ep_recv`, as one call. A reply that cannot be delivered is dropped, and the receive goes ahead. It fails only for reasons `ep_recv` would. The caller of a dropped reply does not wait on: its `ep_call` fails with `TransferRefused` if it offered too few slots, and otherwise with `ObjectDestroyed` |
 
 - **Queues** are first in, first out, per endpoint, for senders and for
   receivers (A5).
@@ -367,6 +367,11 @@ traffic.
   waiting calls return `ObjectDestroyed` (KOS-306's acceptance test). If
   the capability a waiting thread used is revoked, its call returns
   `Revoked` (ADR 0007).
+- **After a service restarts,** its clients can go on with the endpoint
+  capability they have if `init` owns the endpoint and gives the service a
+  capability with `RECEIVE`. A client whose call returned `ObjectDestroyed`
+  calls again: if the endpoint is gone too, that call fails with
+  `EmptySlot`.
 - **Scheduling.** A call may switch directly to the receiver (KOS-306).
   Within that, the scheduling policy is ADR 0002's.
 - **To sleep,** a thread waits with a timeout on a notification that
@@ -410,6 +415,27 @@ and its partner keeps waiting.
 - **A sender cannot set `KERNEL`.** `flags` is written only by the kernel,
   so a supervisor can tell a kernel report from a message a child forged.
 - **Registers.** v0 passes no message words in registers (A3).
+
+### Sharing memory with a client
+
+**A service must not read or write memory that a less trusted process
+owns.** When the owner deletes the region or ends, the region is unmapped
+everywhere (ADR 0007), so any client could make the service fault, and a
+fault stops the whole process (A6). The owner could also change the bytes
+while the service checks them.
+
+For a message that does not fit into the IPC buffer, the service owns the
+memory:
+
+1. The service creates the region and sends the client a copy with `READ`
+   and `WRITE` in a reply. For that, the capability the service receives
+   through needs `GRANT`.
+2. The client maps the region, writes to it and calls the service.
+3. The service revokes what is derived from its own capability
+   (`cap_revoke`), which unmaps the region from the client, and only then
+   reads it.
+
+The service pays for the region, so it needs a limit for each client.
 
 ### Notifications
 
@@ -552,8 +578,16 @@ capability is revoked, reports are dropped.
 
 | Word | Meaning |
 |---|---|
-| 0 | Exit cause: `1` = `proc_exit`; `2` = killed; `3` = its `Process` object was destroyed |
+| 0 | Exit cause, as below |
 | 1 | The status passed to `proc_exit`; 0 otherwise |
+
+**Exit causes:**
+
+| Code | Name | When |
+|---|---|---|
+| 1 | `Exited` | It called `proc_exit` |
+| 2 | `Killed` | `proc_kill` |
+| 3 | `Destroyed` | Its `Process` object was destroyed |
 
 The same cause and status are returned by `proc_status` as r1 and r2.
 
@@ -562,7 +596,9 @@ The same cause and status are returned by `proc_status` as r1 and r2.
 `init` has no supervisor and cannot be killed (ADR 0007). If any thread of
 `init` faults, or `init` exits, the kernel writes
 `INIT-EXIT <cause> <vector or status> <rip>` to the kernel log and to COM1,
-and halts. In the QEMU harness's test configuration it then writes a
+and halts. The cause is a word, `exception`, `exit` or `killed`, because the
+numbers of the FAULT and EXIT causes overlap. `<rip>` is 0 except for an
+exception. In the QEMU harness's test configuration it then writes a
 failure code to the `isa-debug-exit` port (ADR 0005), as for a BootInfo
 rejection (ADR 0003).
 
@@ -631,7 +667,8 @@ validates it on entry.
 | `0x38` | 4 | `args_off` | `u32` | Offset of the argument bytes |
 | `0x3C` | 4 | `args_len` | `u32` | Their length, ≤ 4096 |
 
-**Capability entry (32 bytes)**, one for every non-empty slot at start:
+**Capability entry (32 bytes)**, one for every non-empty slot at start, in
+ascending order of the slots:
 
 | Offset | Size | Field | Type | Meaning |
 |---|---|---|---|---|
@@ -804,6 +841,8 @@ decides otherwise, except A1, which has none on purpose.
 | A12 | Support window for an older ABI version after v1 | The kernel supports exactly one version until G6 | Maintainer | — | First change after G3 |
 | A13 | User link address and null guard | Set in ADR 0006; `fzkml-runtime` links at the lowest address ADR 0006 allows for images | Session B, ADR 0006 | — | KOS-309 |
 | A14 | Kernel log size and record size | 64 KiB ring, 256-byte records | Session B | Log loss in G2 runs | KOS-309 |
+| A15 | Waiting for a message and a notification at once | Not in v0: a service with both, such as a driver with clients, uses two threads | Session B, with Sessions C and D | A driver for which two threads are too many | v1 freeze |
+| A16 | Telling a process its quota and what is left of it | Not in v0: it learns the limit from `QuotaExceeded`. `proc_status` has r3 free for it | Session B, with Session C | A supervisor that has to log usage | v1 freeze |
 
 ## Consequences
 

@@ -22,7 +22,10 @@ targets="fzkml-boot-info validate
 fzkml-elf parse
 fzkml-acpi tables
 fzkml-syscall dispatch
-fzkml-cpio cpio"
+fzkml-cpio cpio
+fzkml-pci config
+fzkml-virtio block
+fzkml-virtio net"
 
 count() { find "$1" -type f | wc -l; }
 

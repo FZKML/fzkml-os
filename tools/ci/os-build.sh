@@ -80,7 +80,7 @@ cargo clippy -p fzkml-boot-bios --target x86_64-unknown-none --features qemu-tes
 
 # Libraries the kernel and loaders link (KOS-101 onward): lint and build
 # them for the bare-metal target too. They produce no artifact.
-guest_libs=(fzkml-abi fzkml-acpi fzkml-allocator fzkml-boot-info fzkml-cap fzkml-cpio fzkml-elf fzkml-entropy fzkml-ipc fzkml-klog fzkml-maps fzkml-memory fzkml-paging fzkml-runtime fzkml-sched fzkml-supervise fzkml-syscall fzkml-verifyd)
+guest_libs=(fzkml-abi fzkml-acpi fzkml-allocator fzkml-boot-info fzkml-cap fzkml-cpio fzkml-elf fzkml-entropy fzkml-ipc fzkml-klog fzkml-maps fzkml-memory fzkml-paging fzkml-pci fzkml-runtime fzkml-sched fzkml-supervise fzkml-syscall fzkml-verifyd fzkml-virtio)
 for lib in "${guest_libs[@]}"; do
   step "cargo clippy ($lib on x86_64-unknown-none)"
   cargo clippy -p "$lib" --target x86_64-unknown-none --locked -- -D warnings
@@ -100,10 +100,11 @@ cargo clippy -p fzkml-init -p fzkml-test-crash -p fzkml-test-echo -p fzkml-test-
   -p fzkml-test-verify-late -p fzkml-test-verify-stub -p fzkml-test-witness \
   --target x86_64-unknown-none --locked -- -D warnings
 
-step "acceptance checker tests (freestanding, boot milestones, dual boot, BootInfo)"
+step "acceptance checker tests (freestanding, boot milestones, dual boot, BootInfo, damaged images)"
 python3 -I tools/ci/test_acceptance.py
 python3 -I tools/ci/test_dual_boot.py
 python3 -I tools/ci/test_bootinfo_diff.py
+python3 -I tools/ci/test_damage_image.py
 
 step "cargo test (host crates)"
 cargo test --workspace --locked
