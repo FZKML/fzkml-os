@@ -1,0 +1,402 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/FZKML/fzkml-os/schemas/lab-session-v1.json",
+  "title": "FZKML OS lab session record, version 1",
+  "description": "One series of cold boots on one machine at one firmware revision, with every boot in it. A series with failures is a valid record that does not qualify. Written and checked by tools/hardware/records.py against the logs beside it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "record",
+    "version",
+    "purpose",
+    "machine",
+    "firmware_path",
+    "source_revision",
+    "ci_run",
+    "digests",
+    "medium",
+    "off_seconds",
+    "connections",
+    "operator",
+    "setup_photo",
+    "statement",
+    "deviations",
+    "planned_boots",
+    "boots",
+    "passed",
+    "verifier"
+  ],
+  "properties": {
+    "record": {
+      "const": "session"
+    },
+    "version": {
+      "const": 1
+    },
+    "purpose": {
+      "description": "cold-boots: KOS-111 and KOS-112, ten boots. verifier: KOS-317, three or more.",
+      "enum": [
+        "cold-boots",
+        "verifier"
+      ]
+    },
+    "machine": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "machine_id",
+        "revision",
+        "firmware_version",
+        "record_sha256"
+      ],
+      "properties": {
+        "machine_id": {
+          "description": "From docs/hardware/README.md.",
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "firmware_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "record_sha256": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "firmware_path": {
+      "enum": [
+        "uefi",
+        "legacy-bios"
+      ]
+    },
+    "source_revision": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "ci_run": {
+      "description": "The os-repro run on main whose digests these are.",
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^https://github\\.com/FZKML/fzkml-os/actions/runs/[0-9]+$"
+    },
+    "digests": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "sha256"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sha256": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        }
+      },
+      "minItems": 1,
+      "description": "digests.txt of that run."
+    },
+    "medium": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "device",
+        "readback_before",
+        "readback_after"
+      ],
+      "properties": {
+        "device": {
+          "description": "Stable name, without its serial number.",
+          "type": "string",
+          "minLength": 1
+        },
+        "readback_before": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "readback_after": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "off_seconds": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "connections": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "board_receives_serial",
+        "ethernet",
+        "bmc_network",
+        "build_host",
+        "other"
+      ],
+      "properties": {
+        "board_receives_serial": {
+          "description": "The board's RX is connected.",
+          "type": "boolean"
+        },
+        "ethernet": {
+          "type": "boolean"
+        },
+        "bmc_network": {
+          "type": "boolean"
+        },
+        "build_host": {
+          "description": "The build machine is connected to the board or to the capture host in any way.",
+          "type": "boolean"
+        },
+        "other": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "operator": {
+      "description": "A person's public handle.",
+      "type": "string",
+      "minLength": 1
+    },
+    "setup_photo": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sha256": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "statement": {
+      "description": "What the operator saw and did, in their own words.",
+      "type": "string",
+      "minLength": 1
+    },
+    "deviations": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "Every departure from the procedure. Empty means none."
+    },
+    "planned_boots": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "boots": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "log",
+          "started_utc",
+          "off_ms",
+          "duration_ms",
+          "timed_out",
+          "problems"
+        ],
+        "properties": {
+          "log": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "path",
+              "sha256"
+            ],
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1
+              },
+              "sha256": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            }
+          },
+          "started_utc": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+          },
+          "off_ms": {
+            "description": "From when the operator had cut the power until they were about to restore it.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "duration_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "timed_out": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "problems": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    },
+    "passed": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "verifier": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "required": [
+        "reference",
+        "reference_run",
+        "boots"
+      ],
+      "properties": {
+        "reference": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "path",
+            "sha256"
+          ],
+          "properties": {
+            "path": {
+              "type": "string",
+              "minLength": 1
+            },
+            "sha256": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "description": "The eight result lines of the hosted run and of the QEMU run for the same inputs (KOS-316)."
+        },
+        "reference_run": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^https://github\\.com/FZKML/fzkml-os/actions/runs/[0-9]+$"
+        },
+        "boots": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "matching_lines",
+              "first_verdict_ms",
+              "measurements"
+            ],
+            "properties": {
+              "matching_lines": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "first_verdict_ms": {
+                "description": "From just before the power returned to the first result line: an upper bound on the cold-start time.",
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "measurements": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "name",
+                    "value",
+                    "line"
+                  ],
+                  "properties": {
+                    "name": {
+                      "enum": [
+                        "peak_ram_bytes",
+                        "peak_stack_bytes",
+                        "elapsed_ms"
+                      ]
+                    },
+                    "value": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "line": {
+                      "description": "The whole line of the log that gives the value.",
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                },
+                "description": "elapsed_ms once per verification."
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

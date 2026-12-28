@@ -86,6 +86,8 @@ class Rules(unittest.TestCase):
             ("tools/ci/test_dual_boot.py", {"build"}),
             ("tools/ci/bootinfo_diff.py", {"build", "kernel"}),
             ("tools/ci/test_bootinfo_diff.py", {"build"}),
+            ("tools/ci/damage_image.py", {"build", "qemu"}),
+            ("tools/ci/test_damage_image.py", {"build"}),
             ("tools/ci/ci-diag.sh", {"build", "qemu", "image", "kernel"}),
             ("tools/ci/install-qemu.sh", {"qemu", "kernel"}),
         ]:
