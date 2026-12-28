@@ -15,8 +15,8 @@ exists. None has been appointed ([ADR 0001](0001-scope-and-independence.md), U1)
 Related records: claims, [ADR 0001](0001-scope-and-independence.md); the trusted
 computing base, [ADR 0002](0002-microkernel-and-tcb.md); the disk and the loaders,
 [ADR 0004](0004-boot-strategy.md); capabilities, [ADR 0007](0007-capabilities.md);
-drivers and DMA, [ADR 0009](0009-drivers-and-hal.md); storage, ADR 0010 (proposed,
-[PR 177](https://github.com/FZKML/fzkml-os/pull/177)); the format and the checks of signed
+drivers and DMA, [ADR 0009](0009-drivers-and-hal.md); storage,
+[ADR 0010](0010-durable-storage.md) (proposed); the format and the checks of signed
 images, the proposal `docs/proposals/verified-boot.md`
 ([PR 214](https://github.com/FZKML/fzkml-os/pull/214)). This ADR has the policy, and that
 proposal the bytes. Where they differ, it is said here.
@@ -66,8 +66,8 @@ Today none of the first three exists here.
 There is no second key in between, and no key exists yet. Here it is called the
 **release key**.
 
-**Proposed:** it signs a **manifest** that has the image's version and the length and
-SHA-256 of the kernel, the initramfs and the command line, which can change what the
+**Proposed:** it signs a **manifest** that has the image's version, the floor it
+asks for ("Downgrades"), and the length and SHA-256 of the kernel, the initramfs and the command line, which can change what the
 kernel does. The loaders have the public key built in. They check the signature over the
 manifest's bytes first, then the digests, and only then parse any of the files. Without a
 manifest, or with a file that is not in it, nothing boots.
@@ -133,11 +133,20 @@ that the version before stays a way back.
 A loader also has a floor built in, and the higher of the two holds. If the stored one
 cannot be read from either copy, nothing boots.
 
-**This differs from the proposal in PR 214,** whose manifest has one number, the security
-version, to which the floor is raised. Here an image has a version and, apart from it, the
-floor it asks for. "What survives" needs both: a release that writes a new format raises
-the floor to the release before it, which can read that format, and not to itself. With
-one number, confirming it would take away the way back. R7 asks which it is to be.
+**Decided by the maintainer on 2026-12-25 and confirmed on 2026-12-28 (R7): a manifest
+has two numbers, a version and a floor.** With one number, a release that writes a new
+format of the data would take away the way back to the release before it, which can read
+that format. The rules that follow from two:
+
+- **Both are signed.** A manifest with version 0, or with a floor of 0 or above its own
+  version, is refused as malformed. Otherwise a confirmed image could lock itself out.
+- **The loader compares the image's version with the floor in force:** the built-in or
+  the stored one, whichever is higher. It takes nothing from the floor the image asks
+  for. Only the confirmed system raises the stored floor to that.
+- **The version goes up with every release,** not only for security fixes. Otherwise
+  "the release before" has no name.
+- **A build fails if the loader's built-in floor is above the version of the image** that
+  is shipped with it.
 
 Raising it at confirmation and not before matters: if the new image does not work, the
 old one must still be allowed.
@@ -234,7 +243,7 @@ machine keeps its secrets.
 | R4 | Who holds the release key and the next one? | Two people, or one person and two places. U1 of ADR 0001 applies: with one maintainer it is one person | Maintainer | First signed release |
 | R5 | How many attempts does an image get? | Three | Session C | KOS-703 |
 | R6 | Is a post-quantum signature needed beside Ed25519? | Not now. The manifest names its scheme, so another can be added with a new loader | Maintainer | First signed release |
-| R7 | Does a manifest have one number against downgrades, or a version and a floor? | A version and a floor, for the reason under "Downgrades". The format of PR 214 has room in its reserved bytes | Maintainer | KOS-702 |
+| R7 | Does a manifest have one number against downgrades, or a version and a floor? | **Decided:** a version and a floor ("Downgrades") | Maintainer | — |
 
 ## Consequences
 
