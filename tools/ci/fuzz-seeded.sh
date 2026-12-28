@@ -24,6 +24,9 @@ cases=(
   "fzkml-acpi tables tests/corpus/*.bin local-APIC-alignment"
   "fzkml-syscall dispatch tests/corpus/*.bin 32-bit-arguments"
   "fzkml-cpio cpio tests/corpus/*.cpio absolute-paths"
+  "fzkml-pci config tests/corpus/*.bin MSI-X-table-bounds"
+  "fzkml-virtio block tests/corpus/honest.bin block-device-given-up"
+  "fzkml-virtio net tests/corpus-net/both-ways.bin network-device-given-up"
   "fzkml-graph model tests/corpus/*.fzmodel value-range"
   "fzkml-package package tests/corpus/*.fzpkg system-endpoint-rights"
   "fzkml-link link tests/corpus/*.bin first-failure-is-the-end"
@@ -57,6 +60,15 @@ edits = [
     ("fzkml-cpio/src/lib.rs",
      '!matches!(part, "" | "." | "..")',
      '!matches!(part, "." | "..")'),
+    ("fzkml-pci/src/lib.rs",
+     "if end > bar.size {",
+     "if false {"),
+    ("fzkml-virtio/src/block.rs",
+     "        self.gone = true;\n",
+     ""),
+    ("fzkml-virtio/src/net.rs",
+     "        self.gone = true;\n",
+     ""),
     ("fzkml-package/src/lib.rs",
      "grant.rights != Right::Send.bit() || grant.badge != 0",
      "grant.badge != 0"),
@@ -93,7 +105,7 @@ run_case() { # run_case CRATE TARGET SEEDS CHECK; writes OUT/TARGET.row
   fuzz -max_total_time="$budget" >> "$log" 2>&1 || status=$?
   took=$((SECONDS - took))
   [[ "$status" -ne 0 ]] || { fail "not found in ${budget}s"; return 1; }
-  grep -q "panicked at .*src/fuzz.rs" "$log" || { fail "stopped for another reason"; return 1; }
+  grep -q "panicked at .*src/fuzz\(_net\)\?.rs" "$log" || { fail "stopped for another reason"; return 1; }
   found="$(find "$out/$name-artifacts" -name 'crash-*' -size +0 | head -1)"
   [[ -n "$found" ]] || { fail "found, but no input kept"; return 1; }
   echo "| \`$name\` | $check | found in ${took}s |" > "$out/$name.row"
