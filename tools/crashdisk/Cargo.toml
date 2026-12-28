@@ -1,0 +1,17 @@
+[package]
+name = "fzkml-crashdisk"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "A disk that shows what a power cut could leave behind (KOS-410)"
+
+[lib]
+doctest = false
+
+# No dependencies: std only.
+
+[lints]
+workspace = true
