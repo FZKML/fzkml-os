@@ -77,6 +77,35 @@ Signed-off-by: Bob Example <bob@example.invalid>"
 wrong="$(g rev-parse HEAD)"
 check other-signer "$coauthor..$wrong" enforce 1 "1 missing a sign-off; enforced"
 
+# An AI agent's co-author line needs no sign-off, but the author still does.
+commit e.txt e "with an agent
+
+Co-authored-by: Claude <noreply@anthropic.com>
+Signed-off-by: Alice Example <alice@example.invalid>"
+assisted="$(g rev-parse HEAD)"
+check agent-co-author "$wrong..$assisted" enforce 0 "0 missing a sign-off; enforced"
+commit f.txt f "with an agent, unsigned
+
+Co-authored-by: Claude <noreply@anthropic.com>"
+check agent-co-author-unsigned "$assisted..$(g rev-parse HEAD)" enforce 1 '`Alice Example <alice@example.invalid>` |'
+# A commit the agent authored is never shown as signed, even by itself; any
+# other co-author still has to sign.
+agent_base="$(g rev-parse HEAD)"
+g config user.name "Claude"
+g config user.email "noreply@anthropic.com"
+commit h.txt h "by an agent
+
+Signed-off-by: Claude <noreply@anthropic.com>"
+by_agent="$(g rev-parse HEAD)"
+check agent-author "$agent_base..$by_agent" report 0 "agent-made: certified by the maintainer's merge"
+check agent-author "$agent_base..$by_agent" report 0 "1 commit(s) made by an AI agent: whoever merges certifies them"
+commit i.txt i "by an agent, with a person
+
+Co-authored-by: Bob Example <bob@example.invalid>"
+check agent-author-with-person "$by_agent..$(g rev-parse HEAD)" enforce 1 '`Bob Example <bob@example.invalid>` |'
+g config user.name "Alice Example"
+g config user.email "alice@example.invalid"
+
 # Clean automatic merge, unsigned: exempt. Conflict-resolved merge: not.
 g checkout -q -b side "$signed"
 commit side.txt side "side

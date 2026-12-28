@@ -185,6 +185,8 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("tools/ci/os-repro.sh", ("repro",)),
     ("tools/ci/governance-negative.sh", ()),
     ("tools/ci/dco-negative.sh", ()),
+    # The G2 runs (KOS-312): by hand, once the code they boot is on main.
+    ("tools/ci/g2.sh", ()),
     ("tools/ci/os-deps.sh", ("deps",)),
     ("tools/ci/deps-negative.sh", ("deps",)),
     ("tools/ci/deps-tool-negative.sh", ("deps",)),
@@ -217,9 +219,13 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("crates/fzkml-boot-info/*", ("fuzz",)),
     ("crates/fzkml-elf/*", ("fuzz",)),
     ("crates/fzkml-acpi/*", ("fuzz",)),
+    ("crates/fzkml-pci/*", ("fuzz",)),
+    ("crates/fzkml-virtio/*", ("fuzz",)),
     ("crates/*/fuzz/*", ("fuzz",)),
     # Host tools.
     ("tools/qemu/*", ("build", "qemu", "image", "kernel")),
+    ("tools/crashdisk/*", ("build", "qemu")),
+    ("tools/qtest/*", ("build", "qemu")),
     ("tools/mkimage/*", ("build", "qemu", "image", "kernel", "repro")),
     ("tools/symbolize/*", ("build", "kernel")),
     ("tools/unsafe-audit/*", ("build", "unsafe")),

@@ -108,6 +108,11 @@ done
 mkdir "$disk_dir/damaged"
 python3 -I tools/ci/damage_image.py "$disk_dir/loader-banner.img" \
   "$out/inputs/loader-banner-manifest.json" "$disk_dir/damaged"
+# Memory for the BIOS loader's files, which start at 16 MiB, and 1 to 2 MiB
+# more: too little for the kernel's memory and the page tables. A fixed size
+# would stop holding the files once the kernel outgrows it.
+kernel_bytes="$(stat -c %s "$disk_dir/kernel-qemu-test.elf")"
+files_only_mib=$((16 + (kernel_bytes + 1048575) / 1048576 + 1))
 # The records name the kernel ELF and the loader the image was built from,
 # so the dual-boot check below can compare them.
 kernel_elf="$disk_dir/kernel-qemu-test.elf"
@@ -148,7 +153,7 @@ cases=(
   "seabios-bios-loader-kernel-too-large|fail|FZKML-LOADER-ERROR read-error: file larger than 512 MiB|$(bd damaged/kernel-too-large)"
   "seabios-bios-loader-cmdline-not-utf8|fail|FZKML-LOADER-ERROR read-error: CMDLINE.TXT is not UTF-8|$(bd damaged/cmdline-not-utf8)"
   "seabios-bios-loader-cmdline-too-long|fail|FZKML-LOADER-ERROR read-error: CMDLINE.TXT is too long|$(bd damaged/cmdline-too-long)"
-  "seabios-bios-loader-out-of-memory|fail|FZKML-LOADER-ERROR out-of-memory|$(bd loader-banner) --memory-mib 20"
+  "seabios-bios-loader-out-of-memory|fail|FZKML-LOADER-ERROR out-of-memory|$(bd loader-banner) --memory-mib $files_only_mib"
   # No NX, then no long mode either: both stop in stage 2's real-mode code.
   "seabios-bios-loader-unsupported-cpu-no-nx|fail|FZKML-LOADER-ERROR unsupported-cpu|$(bd loader-banner) --cpu qemu64,-nx"
   "seabios-bios-loader-unsupported-cpu-32-bit|fail|FZKML-LOADER-ERROR unsupported-cpu|$(bd loader-banner) --cpu qemu32"
@@ -186,6 +191,20 @@ for c in "${cases[@]}"; do
   fi
   records+=("$out/$name/record.json")
 done
+
+step "driver libraries against QEMU's devices, without a guest (KOS-403, KOS-404, KOS-410, KOS-502)"
+# The machine's CPU only halts; no kernel runs. The host tests reach the device
+# models through QEMU's qtest socket (tools/qtest). A test that did not run
+# is a failure, so the count is checked too.
+qtest_expected=28
+if cargo test -p fzkml-qtest --locked -- --ignored --nocapture > "$out/qtest.log" 2>&1 &&
+  [[ "$(sed -n 's/^test result: ok\. \([0-9]*\) passed.*/\1/p' "$out/qtest.log" | awk '{ n += $1 } END { print n }')" == "$qtest_expected" ]]; then
+  grep -E '^\.*[0-9a-f]{2}:|^test result: ok\. [1-9]' "$out/qtest.log"
+else
+  cat "$out/qtest.log" >&2
+  echo "qtest: expected $qtest_expected passed tests" >&2
+  failed=1
+fi
 
 step "kernel diagnostics (KOS-103)"
 # The outcomes alone do not show why a kernel run ended: the banner run
