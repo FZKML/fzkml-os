@@ -1,0 +1,76 @@
+FZKML/fzkml a4ca940b43bb65b9372339efb7be9790526d8235, fzkml-verifier, x86_64-unknown-none: 53 packages
+package version | here | licence
+ahash 0.8.13 | 0.8.16 | MIT OR Apache-2.0
+allocator-api2 0.2.21 | 0.2.22 | MIT OR Apache-2.0
+ark-bn254 0.5.0 | - | MIT OR Apache-2.0
+ark-crypto-primitives 0.5.1 | - | MIT/Apache-2.0
+ark-ec 0.5.0 | - | MIT OR Apache-2.0
+ark-ed-on-bn254 0.5.0 | - | MIT OR Apache-2.0
+ark-ff 0.5.0 | - | MIT OR Apache-2.0
+ark-groth16 0.5.0 | - | MIT/Apache-2.0
+ark-poly 0.5.0 | - | MIT OR Apache-2.0
+ark-relations 0.5.1 | - | MIT/Apache-2.0
+ark-serialize 0.5.0 | - | MIT OR Apache-2.0
+ark-snark 0.5.1 | - | MIT/Apache-2.0
+ark-std 0.5.0 | - | MIT/Apache-2.0
+arrayvec 0.7.8 | - | MIT OR Apache-2.0
+blake2 0.10.6 | - | MIT OR Apache-2.0
+block-buffer 0.10.4 | 0.10.4 | MIT OR Apache-2.0
+byteorder 1.5.0 | - | Unlicense OR MIT
+cfg-if 1.0.5 | 1.0.5 | MIT OR Apache-2.0
+cpufeatures 0.2.17 | 0.2.17 | MIT OR Apache-2.0
+crypto-common 0.1.7 | 0.1.7 | MIT OR Apache-2.0
+curve25519-dalek 4.1.3 | - | BSD-3-Clause
+digest 0.10.7 | 0.10.7 | MIT OR Apache-2.0
+ed25519 2.2.3 | - | Apache-2.0 OR MIT
+ed25519-dalek 2.2.0 | - | BSD-3-Clause
+either 1.19.0 | - | MIT OR Apache-2.0
+generic-array 0.14.7 | 0.14.7 | MIT
+hashbrown 0.15.5 | 0.17.2 | MIT OR Apache-2.0
+itertools 0.13.0 | - | MIT OR Apache-2.0
+itoa 1.0.19 | 1.0.19 | MIT OR Apache-2.0
+keccak 0.1.6 | - | Apache-2.0 OR MIT
+memchr 2.8.3 | 2.8.4 | Unlicense OR MIT
+merlin 3.0.0 | - | MIT
+num-bigint 0.4.8 | 0.4.8 | MIT OR Apache-2.0
+num-integer 0.1.47 | 0.1.47 | MIT OR Apache-2.0
+num-traits 0.2.19 | 0.2.19 | MIT OR Apache-2.0
+once_cell 1.21.4 | 1.21.4 | MIT OR Apache-2.0
+pin-project-lite 0.2.18 | 0.2.19 | Apache-2.0 OR MIT
+ppv-lite86 0.2.21 | - | MIT OR Apache-2.0
+rand 0.8.5 | - | MIT OR Apache-2.0
+rand_chacha 0.3.1 | - | MIT OR Apache-2.0
+rand_core 0.6.4 | - | MIT OR Apache-2.0
+ryu 1.0.23 | - | Apache-2.0 OR BSL-1.0
+serde 1.0.229 | 1.0.228 | MIT OR Apache-2.0
+serde_core 1.0.229 | 1.0.228 | MIT OR Apache-2.0
+serde_json 1.0.145 | 1.0.157 | MIT OR Apache-2.0
+sha2 0.10.8 | 0.10.9 | MIT OR Apache-2.0
+signature 2.2.0 | - | Apache-2.0 OR MIT
+subtle 2.6.1 | - | BSD-3-Clause
+tracing 0.1.44 | 0.1.44 | MIT
+tracing-core 0.1.36 | 0.1.36 | MIT
+typenum 1.20.1 | 1.20.1 | MIT OR Apache-2.0
+zerocopy 0.8.64 | 0.8.66 | BSD-2-Clause OR Apache-2.0 OR MIT
+zeroize 1.9.2 | - | Apache-2.0 OR MIT
+
+exact pins that conflict: 3
+  serde: upstream 1.0.229, here 1.0.228
+  serde_json: upstream 1.0.145, here 1.0.157
+  sha2: upstream 0.10.8, here 0.10.9
+
+other versions that differ; one lockfile takes ours: 6
+  ahash: upstream 0.8.13, here 0.8.16
+  allocator-api2: upstream 0.2.21, here 0.2.22
+  memchr: upstream 2.8.3, here 2.8.4
+  pin-project-lite: upstream 0.2.18, here 0.2.19
+  serde_core: upstream 1.0.229, here 1.0.228
+  zerocopy: upstream 0.8.64, here 0.8.66
+
+both versions would be needed, which deny.toml refuses: 1
+  hashbrown: upstream 0.15.5, here 0.17.2
+
+licences not allowed: 3
+  curve25519-dalek 4.1.3: BSD-3-Clause
+  ed25519-dalek 2.2.0: BSD-3-Clause
+  subtle 2.6.1: BSD-3-Clause

@@ -9,6 +9,7 @@
 //!                [--cpu MODEL] [--rng none|virtio]
 //!                [--pins FILE] [--allow-unpinned] [--qemu PROGRAM]
 //!                [--display none|std-vga] [--screenshot-on SERIAL-LINE]
+//!                [--no-acpi]
 //! fzkml-qemu validate RECORD...
 //! fzkml-qemu stub-bios --out FILE [--exit-value N] [--hang]
 //! fzkml-qemu apt-packages [--pins FILE]
@@ -17,6 +18,9 @@
 //!
 //! `run` exits 0 when the observed outcome equals `--expect` (default
 //! `pass`), 1 when it does not, and 2 on usage or I/O errors.
+//!
+//! `--cpu MODEL` is passed to QEMU's `-cpu` (default: the machine's default
+//! model). The record shows it in `command`.
 //!
 //! `--display std-vga` adds a standard VGA device (default: no display
 //! device). `--screenshot-on LINE` takes one screenshot through QMP as soon
@@ -28,6 +32,9 @@
 //! its command line. `--rng virtio` adds a device from which OVMF gets
 //! `EFI_RNG_PROTOCOL`, and the loader a seed. The state of the kernel's entropy, from its last
 //! `fzkml-entropy: STATE SOURCES` line, is in the record too (schema 1.2.0).
+//!
+//! `--no-acpi` starts a machine without ACPI tables, for the loaders' error
+//! path. The record shows it in `command`.
 
 mod bootsector;
 mod record;
@@ -289,9 +296,10 @@ fn cmd_print_pins() -> Result<()> {
 }
 
 fn cmd_run(args: &[String]) -> Result<u8> {
-    let f = Flags::parse(args, &["allow-unpinned"])?;
+    let f = Flags::parse(args, &["allow-unpinned", "no-acpi"])?;
     f.reject_unknown(&[
         "name",
+        "no-acpi",
         "firmware",
         "efi-app",
         "disk",
@@ -303,8 +311,8 @@ fn cmd_run(args: &[String]) -> Result<u8> {
         "timeout-secs",
         "memory-mib",
         "cpus",
-        "accel",
         "cpu",
+        "accel",
         "rng",
         "pins",
         "allow-unpinned",
@@ -369,7 +377,11 @@ fn cmd_run(args: &[String]) -> Result<u8> {
     let mut qemu_args: Vec<String> = vec![
         "-nodefaults".into(),
         "-machine".into(),
-        "q35".into(),
+        if f.switch("no-acpi") {
+            "q35,acpi=off".into()
+        } else {
+            "q35".into()
+        },
         "-accel".into(),
         accel.clone(),
         "-m".into(),

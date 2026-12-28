@@ -27,6 +27,8 @@ A crate in more than one class is counted once per class.
 |---|---|---|
 | `fzkml-boot-info` | `guest` | `x86_64-unknown-none` |
 | `fzkml-acpi` | `guest` | `x86_64-unknown-none` |
+| `fzkml-pci` | `guest` | `x86_64-unknown-none` |
+| `fzkml-virtio` | `guest` | `x86_64-unknown-none` |
 | `fzkml-paging` | `guest` | `x86_64-unknown-none` |
 | `fzkml-cap` | `guest` | `x86_64-unknown-none` |
 | `fzkml-ipc` | `guest` | `x86_64-unknown-none` |
@@ -47,6 +49,8 @@ A crate in more than one class is counted once per class.
 | `fzkml-test-stub-init` | `guest-test` | `x86_64-unknown-none` |
 | `fzkml-test-stub-boot` | `guest-test` | `x86_64-unknown-uefi` |
 | `fzkml-qemu` | `host-tool` | `x86_64-unknown-linux-gnu` |
+| `fzkml-crashdisk` | `host-tool` | `x86_64-unknown-linux-gnu` |
+| `fzkml-qtest` | `host-tool` | `x86_64-unknown-linux-gnu` |
 | `fzkml-mkimage` | `host-tool` | `x86_64-unknown-linux-gnu` |
 | `fzkml-symbolize` | `host-tool` | `x86_64-unknown-linux-gnu` |
 | `fzkml-unsafe-audit` | `host-tool` | `x86_64-unknown-linux-gnu` |
@@ -65,7 +69,7 @@ that added its ledger entry.
 | `quote` | 1.0.47 | `fzkml-unsafe-audit` | Turn syntax back into tokens to digest unsafe sites. | KOS-008 (#9) |
 | `serde` | 1.0.228 | `fzkml-qemu` | Derive serialisation for evidence records. | KOS-011 (#12) |
 | `rustc-demangle` | 0.1.28 | `fzkml-symbolize` | Demangle the kernel's v0 symbol names when symbolising a panic backtrace (KOS-210). Host tool only; no dependencies of its own. | KOS-210 (#41) |
-| `serde_json` | 1.0.157 | `fzkml-deps-ledger`, `fzkml-mkimage`, `fzkml-qemu`, `fzkml-unsafe-audit` | Read `cargo metadata` and pins.json; write evidence records. | KOS-011 (#12); raised from 1.0.145 in KOS-009 (#10) for RUSTSEC-2026-0649 and RUSTSEC-2026-0650 |
+| `serde_json` | 1.0.157 | `fzkml-deps-ledger`, `fzkml-mkimage`, `fzkml-qemu`, `fzkml-qtest`, `fzkml-unsafe-audit` | Read `cargo metadata` and pins.json; write evidence records; talk to QEMU's monitor. | KOS-011 (#12); raised from 1.0.145 in KOS-009 (#10) for RUSTSEC-2026-0649 and RUSTSEC-2026-0650 |
 | `sha2` | 0.10.9 | `fzkml-boot-bios`, `fzkml-boot-uefi`, `fzkml-entropy`, `fzkml-kernel`, `fzkml-mkimage`, `fzkml-qemu`, `fzkml-unsafe-audit` | SHA-256 of boot images and firmware; digests of unsafe sites; the image manifest and boot map. In the loaders (guest class, ADR 0004): the `kernel-sha256` line, and in the BIOS loader the boot-map check (`stale-boot-map`), with default features off and `force-soft`, because the soft-float UEFI target cannot use its SIMD backends. The kernel uses it the same way for the digest of the initramfs, `initramfs: sha256`, and fzkml-entropy for the HMAC_DRBG behind `entropy_get`. | KOS-011 (#12); guest use KOS-104 (#21), KOS-106 (#23), KOS-308 (#51) and KOS-311 (#54) |
 | `spin` | 0.12.3 | `fzkml-sync` | Spin mutex behind fzkml-sync's plain SpinLock. default-features = false, only `spin_mutex`: no lock_api, no std. The first third-party crate in the guest class. | KOS-208 (#39) |
 | `syn` | 2.0.119 | `fzkml-unsafe-audit` | Parse workspace Rust source to inventory unsafe sites. | KOS-008 (#9) |
