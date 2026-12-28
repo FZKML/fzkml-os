@@ -1,0 +1,158 @@
+[2J[01;01H[=3h[2J[01;01H[2J[01;01H[=3h[2J[01;01HBdsDxe: loading Boot0001 "UEFI QEMU HARDDISK QM00001 " from PciRoot(0x0)/Pci(0x1F,0x2)/Sata(0x0,0xFFFF,0x0)
+BdsDxe: starting Boot0001 "UEFI QEMU HARDDISK QM00001 " from PciRoot(0x0)/Pci(0x1F,0x2)/Sata(0x0,0xFFFF,0x0)
+
+fzkml-boot-uefi 0.0.0
+kernel-sha256 6153c25f6d4a3bf8761e71add4ea605c05f6d1d5601fe0668d230d4c0896fb93
+loader: kernel 0xdc7d000+0x72000 entry 0xffffffff80000000, 38 map entries; entering kernel
+
+FZKML kernel 0.0.0 (source 7abffc7c6550)
+framebuffer: none; serial only
+bootinfo: v1 from uefi, 1304 bytes
+loader: fzkml-boot-uefi 0.0.0
+firmware: Ubuntu distribution of EDK II rev 0x10000
+memory: 38 map entries, 205844 KiB usable
+kernel: phys 0xdc7d000 virt 0xffffffff80000000 size 0x72000
+cpu: nx on wp on smep off smap off umip off
+fzkml-diag: build-id 4666ac3b6139860fada62deec38dc7eb77bca385 source 7abffc7c6550
+cmdline: "fzkml.test=ktest"
+frames: span 0x0-0x10000000, bitmap 28 KiB at 0xfe70000, 9 regions, 0 KiB above 64 TiB ignored
+frames total=51294 (200 MiB) free=51294 (200 MiB) largest=4096 KiB
+initramfs: phys 0xe75a000 size 0x15
+vm: kernel tables at 0xe75b000: 143 table pages, physmap 251 MiB, 0 x 1 GiB + 122 x 2 MiB + 2125 x 4 KiB pages; pat wb/wc/uc
+vm: running on guarded stack 0xffffe40000070000-0xffffe40000080000; ist stacks guarded
+acpi: rsdp revision 2 at 0xf77e014, xsdt at 0xf77d0e8 with 5 tables
+acpi: madt at 0xf778000: 1 processors, local apic 0xfee00000, 8259 pair present
+acpi: io-apic 0 at 0xfec00000, gsi base 0
+acpi: irq 0 -> gsi 2 ActiveHigh Edge
+acpi: irq 5 -> gsi 5 ActiveHigh Level
+acpi: irq 9 -> gsi 9 ActiveHigh Level
+acpi: irq 10 -> gsi 10 ActiveHigh Level
+acpi: irq 11 -> gsi 11 ActiveHigh Level
+acpi: hpet 0 at 0xfed00000
+apic: xapic id 0 version 0x14; 1 io-apic(s), 24 pins masked; 8259s masked
+clock: source hpet, calibrated against hpet over 50 ms
+clock: hpet 100000000 Hz, tsc 2311169581 Hz (invariant no), lapic timer 62880813 Hz at divide 16
+devmap: 3 pages mapped
+ktest: run boot-info.map-sorted
+fzkml-test: ktest.boot-info.map-sorted pass
+ktest: run boot-info.reservations-in-map
+fzkml-test: ktest.boot-info.reservations-in-map pass
+ktest: run boot-info.cmdline-selects-ktest
+fzkml-test: ktest.boot-info.cmdline-selects-ktest pass
+ktest: run boot-info.dump
+bootinfo-dump: begin 1
+bootinfo-dump: version 1
+bootinfo-dump: header_size 320
+bootinfo-dump: total_size 1304
+bootinfo-dump: flags 0x00000005
+bootinfo-dump: boot_source 1
+bootinfo-dump: bootinfo_phys 0x000000000dff7000
+bootinfo-dump: physmap_virt_base 0xffff800000000000
+bootinfo-dump: page_table_root_phys 0x000000000d87e000
+bootinfo-dump: memory_map_count 38
+bootinfo-dump: memory_map_entry_size 24
+bootinfo-dump: kernel_phys_start 0x000000000dc7d000
+bootinfo-dump: kernel_virt_start 0xffffffff80000000
+bootinfo-dump: kernel_size 0x0000000000072000
+bootinfo-dump: kernel_entry_virt 0xffffffff80000000
+bootinfo-dump: stack_phys 0x000000000e007000
+bootinfo-dump: stack_size 0x0000000000010000
+bootinfo-dump: initramfs_phys 0x000000000e75a000
+bootinfo-dump: initramfs_size 0x0000000000000015
+bootinfo-dump: rsdp_phys 0x000000000f77e014
+bootinfo-dump: rsdp 525344205054522086424f434853200274d0770f24000000e8d0770f000000009e000000
+bootinfo-dump: rsdp_len 36
+bootinfo-dump: smbios_phys 0x000000000f586000
+bootinfo-dump: fb_phys 0x0000000000000000
+bootinfo-dump: fb_size 0x0000000000000000
+bootinfo-dump: fb_width 0
+bootinfo-dump: fb_height 0
+bootinfo-dump: fb_stride 0
+bootinfo-dump: fb_format 0
+bootinfo-dump: firmware_vendor "Ubuntu distribution of EDK II"
+bootinfo-dump: firmware_revision 0x00010000
+bootinfo-dump: uefi_revision 0x00020046
+bootinfo-dump: loader_name "fzkml-boot-uefi 0.0.0"
+bootinfo-dump: cmdline "fzkml.test=ktest"
+bootinfo-dump: entropy_flags 0x00000000
+bootinfo-dump: entropy_seed_len 0
+bootinfo-dump: map 0x0000000000000000 0x00000000000a0000 Usable
+bootinfo-dump: map 0x0000000000100000 0x0000000000700000 Usable
+bootinfo-dump: map 0x0000000000800000 0x0000000000008000 AcpiNvs
+bootinfo-dump: map 0x0000000000808000 0x0000000000003000 Usable
+bootinfo-dump: map 0x000000000080b000 0x0000000000001000 AcpiNvs
+bootinfo-dump: map 0x000000000080c000 0x0000000000004000 Usable
+bootinfo-dump: map 0x0000000000810000 0x00000000000f0000 AcpiNvs
+bootinfo-dump: map 0x0000000000900000 0x0000000000e80000 LoaderReclaimable
+bootinfo-dump: map 0x0000000001780000 0x000000000a3f5000 Usable
+bootinfo-dump: map 0x000000000bb75000 0x0000000000020000 LoaderReclaimable
+bootinfo-dump: map 0x000000000bb95000 0x0000000001ce8000 Usable
+bootinfo-dump: map 0x000000000d87d000 0x0000000000400000 BootStructures
+bootinfo-dump: map 0x000000000dc7d000 0x0000000000072000 KernelImage
+bootinfo-dump: map 0x000000000dcef000 0x00000000002e3000 LoaderReclaimable
+bootinfo-dump: map 0x000000000dfd2000 0x0000000000003000 Usable
+bootinfo-dump: map 0x000000000dfd5000 0x0000000000022000 LoaderReclaimable
+bootinfo-dump: map 0x000000000dff7000 0x0000000000010000 BootInfo
+bootinfo-dump: map 0x000000000e007000 0x0000000000010000 BootStack
+bootinfo-dump: map 0x000000000e017000 0x000000000073c000 LoaderReclaimable
+bootinfo-dump: map 0x000000000e753000 0x0000000000006000 Usable
+bootinfo-dump: map 0x000000000e759000 0x0000000000001000 LoaderReclaimable
+bootinfo-dump: map 0x000000000e75a000 0x0000000000001000 Initramfs
+bootinfo-dump: map 0x000000000e75b000 0x0000000000001000 Usable
+bootinfo-dump: map 0x000000000e75c000 0x00000000004b2000 LoaderReclaimable
+bootinfo-dump: map 0x000000000ec0e000 0x00000000000c1000 FirmwareRuntime
+bootinfo-dump: map 0x000000000eccf000 0x000000000081e000 LoaderReclaimable
+bootinfo-dump: map 0x000000000f4ed000 0x0000000000200000 FirmwareRuntime
+bootinfo-dump: map 0x000000000f6ed000 0x0000000000080000 Reserved
+bootinfo-dump: map 0x000000000f76d000 0x0000000000012000 AcpiReclaimable
+bootinfo-dump: map 0x000000000f77f000 0x0000000000080000 AcpiNvs
+bootinfo-dump: map 0x000000000f7ff000 0x0000000000601000 LoaderReclaimable
+bootinfo-dump: map 0x000000000fe00000 0x0000000000077000 Usable
+bootinfo-dump: map 0x000000000fe77000 0x000000000007d000 LoaderReclaimable
+bootinfo-dump: map 0x000000000fef4000 0x0000000000084000 FirmwareRuntime
+bootinfo-dump: map 0x000000000ff78000 0x0000000000088000 AcpiNvs
+bootinfo-dump: map 0x00000000e0000000 0x0000000010000000 Reserved
+bootinfo-dump: map 0x00000000ffc00000 0x0000000000400000 Reserved
+bootinfo-dump: map 0x000000fd00000000 0x0000000300000000 Reserved
+bootinfo-dump: end 73
+fzkml-test: ktest.boot-info.dump pass
+ktest: run arch.pit-wait
+fzkml-test: ktest.arch.pit-wait pass
+ktest: run cpu.breakpoint-returns
+cpu: breakpoint at 0xffffffff80028466
+fzkml-test: ktest.cpu.breakpoint-returns pass
+ktest: run cpu.protection-features
+ktest: cr4 protection bits: cpuid 0x0, enabled 0x0
+fzkml-test: ktest.cpu.protection-features pass
+ktest: run vm.map-unmap-round-trip
+ktest: round trip at 0xffffe00000070000 via frame 0xbbb0000; free frames 51119 -> 51119
+fzkml-test: ktest.vm.map-unmap-round-trip pass
+ktest: run vm.wx-walk
+ktest: 2278 leaves; 0 writable+executable; 0 executable outside text
+fzkml-test: ktest.vm.wx-walk pass
+ktest: run devmap.reuses-pages
+fzkml-test: ktest.devmap.reuses-pages pass
+ktest: run apic.serial-irq
+ktest: com1 irq 4 -> gsi 4 -> vector 0x34: 1 interrupt(s)
+fzkml-test: ktest.apic.serial-irq pass
+ktest: run clock.calibrated
+ktest: pit says 49999916 ns, clock says 50402420 ns
+fzkml-test: ktest.clock.calibrated pass
+ktest: run clock.monotonic
+ktest: 1000000 reads over 3978656110 ns; 0 backwards, source 0 backwards
+fzkml-test: ktest.clock.monotonic pass
+ktest: run clock.hpet-wrap
+fzkml-test: ktest.clock.hpet-wrap pass
+ktest: run timer.tick-rate
+fzkml-timer: requested 100 Hz (initial count 628808 at 62880813 Hz), 100 ticks in 1007564590 ns, measured 99.24 Hz, tolerance 10 %
+fzkml-test: ktest.timer.tick-rate pass
+ktest: run frames.exhaustion
+ktest: frames before: frames total=51294 (200 MiB) free=51119 (199 MiB) largest=4096 KiB
+ktest: frames exhausted after 51117: frames total=51294 (200 MiB) free=0 (0 MiB) largest=0 KiB
+ktest: frames after: frames total=51294 (200 MiB) free=51119 (199 MiB) largest=4096 KiB
+fzkml-test: ktest.frames.exhaustion pass
+ktest: run frames.below-4g
+fzkml-test: ktest.frames.below-4g pass
+ktest: run frames.bad-free-refused
+fzkml-test: ktest.frames.bad-free-refused pass
+ktest: 18 passed, 0 failed

@@ -38,6 +38,12 @@ the runtime boots without a host OS (freestanding image, one kernel digest on
 both boot paths, ordered serial milestones), which evidence is host, emulator
 or physical, and the plan for the lab.
 
+## Lab checklist
+
+[`lab-checklist.md`](lab-checklist.md) is the step-by-step procedure for the
+bench, the firmware settings, the image and the two series of ten cold boots
+(KOS-111, KOS-112).
+
 ## Selection criteria
 
 **Must** criteria rule a board out. **Should** criteria decide between boards
@@ -137,7 +143,8 @@ These apply to every physical record (ADR 0005), in addition to ADR 0001 D1:
    MAC addresses, because this repository is public. Check the raw files before
    committing them anyway.
 4. Copy the summary values into `reference-x86_64.md`. Commit the raw outputs
-   under `docs/hardware/raw/ref-x86_64-01/<firmware revision>/`.
+   and the record made from them under
+   `evidence/lab/ref-x86_64-01/r<revision>/machine/` ([lab checklist](lab-checklist.md), section 3).
 5. Fill in by hand what no OS can read:
    - whether CSM is available;
    - settings changed from default;

@@ -30,7 +30,7 @@ kernel-sha256 {SHA}
 loader: kernel 0x12d6000+0x6f000 entry 0xffffffff80000000, 21 map entries; entering kernel
 
 FZKML kernel 0.0.0 (source b4a980060ab8)
-cpu: nx on wp on smep off smap off
+cpu: nx on wp on smep off smap off umip off
 frames: span 0x0-0x10000000, bitmap 28 KiB at 0xffd8000, 2 regions
 vm: kernel tables at 0xffd7000: 140 table pages
 vm: running on guarded stack 0xffffe40000070000-0xffffe40000080000; ist stacks guarded
