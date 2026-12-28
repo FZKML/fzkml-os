@@ -184,9 +184,11 @@ cases=(
   "seabios-bios-hook-a20-off|pass|bootinfo-dump: end|$(bd hooked/a20-off)"
   "seabios-bios-hook-e820-kinds|pass|bootinfo-dump: end|$(bd hooked/e820-kinds)"
   "seabios-bios-hook-e820-ram-is-entry-128|pass|bootinfo-dump: end|$(bd hooked/e820-ram-is-entry-128)"
-  "seabios-bios-hook-e820-ram-is-entry-129|fail|out-of-memory: the files do not fit in usable memory|$(bd hooked/e820-ram-is-entry-129)"
-  "seabios-bios-hook-e820-endless|pass|bootinfo-dump: end|$(bd hooked/e820-endless)"
-  "seabios-bios-hook-e820-endless-empty|fail|out-of-memory: no E820 memory map|$(bd hooked/e820-endless-empty)"
+  "seabios-bios-hook-e820-ram-is-entry-129|fail|out-of-memory: more than 128 E820 entries|$(bd hooked/e820-ram-is-entry-129)"
+  "seabios-bios-hook-e820-reserved-is-entry-129|fail|out-of-memory: more than 128 E820 entries|$(bd hooked/e820-reserved-is-entry-129)"
+  "seabios-bios-hook-e820-empty|fail|out-of-memory: no E820 memory map|$(bd hooked/e820-empty)"
+  "seabios-bios-hook-e820-endless|fail|out-of-memory: the E820 memory map has no end|$(bd hooked/e820-endless)"
+  "seabios-bios-hook-e820-endless-empty|fail|out-of-memory: the E820 memory map has no end|$(bd hooked/e820-endless-empty)"
   "seabios-bios-hook-e820-hole-in-files|fail|out-of-memory: the files do not fit in usable memory|$(bd hooked/e820-hole-in-files)"
   "seabios-bios-hook-e820-hole-after-files|fail|out-of-memory: the usable range at 16 MiB is too small|$(bd hooked/e820-hole-after-files)"
   "seabios-bios-hook-e820-ram-above-files|fail|out-of-memory: the files do not fit in usable memory|$(bd hooked/e820-ram-above-files)"
@@ -234,7 +236,7 @@ done
 step "BIOS memory map against the hook's E820 maps (KOS-106, KOS-110)"
 # Every range the kernel was given must have the kind ADR 0003 gives the
 # entry the hook answered with. SeaBIOS itself only reports types 1 and 2.
-for name in a20-off e820-kinds e820-ram-is-entry-128 e820-endless; do
+for name in a20-off e820-kinds e820-ram-is-entry-128; do
   python3 -I tools/ci/bios_hook.py check "$name" \
     "$out/seabios-bios-hook-$name/serial.log" || failed=1
 done

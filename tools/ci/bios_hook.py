@@ -192,10 +192,17 @@ CASES = {
          *LOW, (12 * M, 13 * M, 12), (1 * M, 8 * M + 0x800, RAM), (13 * M + 0x10, 13 * M + 0x20, NVS),
          (100 * M + 0x800, 101 * M + 0x800, ACPI), *HIGH],
         skip=((16 * M, 32 * M, RESERVED),)),
-    # The loader keeps 128 entries: RAM is the last of 128, then of 129.
-    "e820-ram-is-entry-128": Case([*FILLER[:122], *LOW, *HIGH, (1 * M, TOP, RAM)]),
+    # The loader has room for 128 entries and must not ignore a 129th: here
+    # RAM, or a reserved page inside the kernel file. An entry marked "ignore"
+    # does not count.
+    "e820-ram-is-entry-128": Case([*FILLER[:122], *LOW, *HIGH, (1 * M, TOP, RAM)],
+                                  skip=((0, 4 * K, RESERVED),)),
     "e820-ram-is-entry-129": Case([*FILLER, *LOW, *HIGH, (1 * M, TOP, RAM)]),
-    # A list that never ends, and one that never has a usable entry.
+    "e820-reserved-is-entry-129": Case(
+        [*FILLER[:122], *LOW, *HIGH, (1 * M, TOP, RAM), (16 * M + 64 * K, 16 * M + 68 * K, RESERVED)]),
+    # Nothing but entries marked "ignore". Then lists that never end: one
+    # with memory in it, one without.
+    "e820-empty": Case([], skip=((0, 4 * K, RESERVED),) * 2),
     "e820-endless": Case(ram(), skip=((0, 4 * K, RESERVED),), endless=True),
     "e820-endless-empty": Case([], skip=((0, 4 * K, RESERVED),) * 2, endless=True),
     # One reserved page inside the kernel file, then inside the memory the

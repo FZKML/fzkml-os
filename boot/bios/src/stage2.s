@@ -61,8 +61,7 @@ stage2_entry:
     call    check_cpu
     movw    $(err_cpu - B), %si
     jc      fail
-    call    e820
-    movw    $(err_e820 - B), %si
+    call    e820                        # sets SI on failure
     jc      fail
     call    unreal
     # The bounce buffer, the page tables and the handoff block. Stage 1 has
@@ -324,9 +323,11 @@ unreal:
     sti
     ret
 
-# E820 into the handoff block; CF on failure. ES:DI walks the entries. At
-# most E820_CALLS calls, so a firmware list without an end cannot hang the
-# loader: it goes on with the entries it has.
+# E820 into the handoff block; CF and a message in SI on failure. ES:DI
+# walks the entries. The loader must see the whole list: an entry it dropped
+# could reserve memory that another one calls usable. So one entry more than
+# fit is an error; the handoff page has room for the firmware to write it.
+# So is a list that has not ended after E820_CALLS calls.
 e820:
     pushw   %es
     movw    $HANDOFF_SEG, %ax
@@ -352,24 +353,29 @@ e820:
     testl   $1, %es:20(%di)             # "ignore this entry"
     jz      2f
 5:
+    movw    $(err_many - B), %si
+    cmpw    $E820_MAX, %bp
+    jae     8f
     incw    %bp
     addw    $24, %di
 2:
     testl   %ebx, %ebx
     jz      6f
+    movw    $(err_endless - B), %si
     decw    (e820_left - B)
-    jz      6f
-    cmpw    $E820_MAX, %bp
-    jb      1b
-    jmp     6f
+    jnz     1b
+    jmp     8f
 3:
     testw   %bp, %bp                    # CF after the last entry ends the list
     jnz     6f
 4:
+    movw    $(err_e820 - B), %si
+8:
     popw    %es
     stc
     ret
 6:
+    movw    $(err_e820 - B), %si        # for an empty list
     movw    %bp, %es:4
     movw    $0, %es:6
     movl    $0x324B5A46, %es:0          # "FZK2", the handoff magic
@@ -579,6 +585,8 @@ msg_crlf:    .asciz "\r\n"
 err_a20:     .asciz "a20: cannot enable the A20 line"
 err_cpu:     .asciz "unsupported-cpu: long mode, NX and PAE are required"
 err_e820:    .asciz "out-of-memory: no E820 memory map"
+err_many:    .asciz "out-of-memory: more than 128 E820 entries"
+err_endless: .asciz "out-of-memory: the E820 memory map has no end"
 err_low:     .asciz "out-of-memory: 0x70000-0x86fff is not usable memory"
 err_room:    .asciz "out-of-memory: the files do not fit in usable memory at 16 MiB"
 err_missing: .asciz "missing-kernel: the boot map has no KERNEL.ELF"

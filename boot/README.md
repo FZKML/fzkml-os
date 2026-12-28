@@ -41,9 +41,9 @@ is not a loader error: the kernel reports it.
   and the overlaps, and leave out an entry marked "ignore";
 - refuse to copy a file, or to allocate, where any entry that is not usable
   overlaps, and refuse when 0x70000-0x86fff, which it uses itself, is not usable;
-- stop asking after 1024 calls when the list has no end;
-- keep the first 128 entries, and stop with `out-of-memory` when RAM comes
-  later.
+- refuse a list it cannot read to its end: more than 128 entries, or no end
+  after 1024 calls. An entry left out could reserve memory that another entry
+  calls usable.
 
 A file that crosses two adjacent usable entries is refused, although it would
 fit.

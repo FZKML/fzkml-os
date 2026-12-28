@@ -59,12 +59,16 @@ class Write(unittest.TestCase):
     def test_skipped_entries_are_marked(self):
         rows = entries(bh.hooked(image(), bh.CASES["e820-kinds"]))
         self.assertEqual([r[3] for r in rows], [1] * (len(rows) - 1) + [0])
+        self.assertEqual({r[3] for r in entries(bh.hooked(image(), bh.CASES["e820-empty"]))}, {0})
 
     def test_the_limit_cases_are_at_the_limit(self):
         for count in (128, 129):
             rows = bh.CASES[f"e820-ram-is-entry-{count}"].e820
             self.assertEqual(len(rows), count)
             self.assertEqual(rows[-1], (1 << 20, bh.TOP, bh.RAM))
+        *kept, last = bh.CASES["e820-reserved-is-entry-129"].e820
+        self.assertEqual(kept, bh.CASES["e820-ram-is-entry-128"].e820)
+        self.assertEqual(last, (0x1010000, 0x1011000, bh.RESERVED))
 
     def test_bad_input_is_refused(self):
         case, good = bh.CASES["e820-kinds"], image()
