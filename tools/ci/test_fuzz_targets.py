@@ -59,6 +59,19 @@ class Lists(unittest.TestCase):
                                      r"^\| .* \| `crates/(\S+)/fuzz`, `(\S+)` \| Fuzzed \|$"), on_disk())
 
 
+class Time(unittest.TestCase):
+    """A new target makes the scheduled runs longer; the job must allow it."""
+
+    def test_every_target_fits_in_the_scheduled_job(self):
+        for workflow in ("os-fuzz", "os-security"):
+            text = (ROOT / f".github/workflows/{workflow}.yml").read_text()
+            job = text[text.index("\n  fuzz:"):]
+            limit = int(re.search(r"timeout-minutes: (\d+)", job).group(1))
+            seconds = int(re.search(r"SECONDS_PER_TARGET:.*?'(900)'", job).group(1))
+            # 45 minutes for the tools, building and minimising.
+            self.assertGreaterEqual(limit, len(on_disk()) * seconds / 60 + 45, workflow)
+
+
 @unittest.skipUnless(shutil.which("jq"), "needs jq")
 class Restore(unittest.TestCase):
     def setUp(self):
