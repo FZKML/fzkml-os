@@ -238,11 +238,13 @@ version = "0.0.0"
 name = "fzkml-kernel"
 version = "0.0.0"
 dependencies = [
+ "fzkml-abi",
  "fzkml-acpi",
  "fzkml-allocator",
  "fzkml-boot-info",
  "fzkml-memory",
  "fzkml-paging",
+ "fzkml-sched",
  "fzkml-sync",
 ]
 
@@ -288,6 +290,10 @@ dependencies = [
  "fzkml-virtio",
  "serde_json",
 ]
+
+[[package]]
+name = "fzkml-sched"
+version = "0.0.0"
 
 [[package]]
 name = "fzkml-symbolize"
