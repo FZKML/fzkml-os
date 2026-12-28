@@ -54,6 +54,8 @@ OUT = ROOT / "docs" / "hardware" / "test-matrix.md"
 EVIDENCE = ROOT / "evidence"
 HARDWARE = ROOT / "docs" / "hardware"
 OUTCOMES = {"pass", "fail", "timeout", "error"}
+# The versions schemas/evidence-v1.json accepts; the harness writes the last.
+SCHEMA_VERSIONS = ("1.0.0", "1.1.0")
 
 
 class Violation(Exception):
@@ -133,8 +135,8 @@ def load_records(evidence):
 
 
 def verify_record(record, path, kind):
-    if record.get("schema_version") != "1.0.0":
-        return "schema_version is not 1.0.0"
+    if record.get("schema_version") not in SCHEMA_VERSIONS:
+        return f"schema_version is not one of {', '.join(SCHEMA_VERSIONS)}"
     if record.get("record_kind") != kind:
         return f"record_kind {record.get('record_kind')!r} is stored under evidence/{kind}/"
     for key in ("name", "created_utc", "payload", "outcome", "expected_outcome", "serial", "tests", "panic", "firmware", "machine"):
