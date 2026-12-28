@@ -17,6 +17,8 @@ Shared libraries. Most are `no_std`; each says whether it needs `alloc`.
 | [`fzkml-cap`](fzkml-cap) | KOS-305 | yes | no | no |
 | [`fzkml-ipc`](fzkml-ipc) | KOS-306 | yes | no | no |
 | [`fzkml-maps`](fzkml-maps) | KOS-307 | yes | no | no |
+| [`fzkml-pci`](fzkml-pci) | KOS-403 | yes | no | no |
+| [`fzkml-virtio`](fzkml-virtio) | KOS-404, KOS-502 | yes | no | no |
 
 Planned: `fzkml-runtime` (KOS-309), `fzkml-hal` (KOS-401).
 
