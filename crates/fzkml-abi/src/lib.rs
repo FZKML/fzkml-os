@@ -660,6 +660,40 @@ pub enum ExitCause {
     Destroyed = 3,
 }
 
+impl ExitCause {
+    /// Every value, in ascending order.
+    pub const ALL: &[Self] = &[Self::Exited, Self::Killed, Self::Destroyed];
+
+    /// The value with this number, if there is one.
+    #[must_use]
+    pub const fn from_code(code: u64) -> Option<Self> {
+        let mut i = 0;
+        while i < Self::ALL.len() {
+            if Self::ALL[i].code() == code {
+                return Some(Self::ALL[i]);
+            }
+            i += 1;
+        }
+        None
+    }
+
+    /// Its number in the ABI.
+    #[must_use]
+    pub const fn code(self) -> u64 {
+        self as u64
+    }
+
+    /// Its name in the ADR.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Exited => "Exited",
+            Self::Killed => "Killed",
+            Self::Destroyed => "Destroyed",
+        }
+    }
+}
+
 /// Entropy states (ADR 0008, "Entropy").
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u64)]
