@@ -69,6 +69,11 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 kernel="$work/kernel.elf"
 cp target/x86_64-unknown-none/debug/fzkml-kernel "$kernel"
+# The UEFI loader reads the whole file into one block. With debug data the
+# kernel can be larger than the largest block OVMF leaves free of 64 MiB, so
+# the BootInfo boots at other memory sizes use a copy without it.
+small_kernel="$work/kernel-nodebug.elf"
+objcopy --strip-debug "$kernel" "$small_kernel"
 loader=target/x86_64-unknown-uefi/debug/fzkml-boot-uefi.efi
 stage2=target/x86_64-unknown-none/debug/fzkml-bios-stage2
 printf 'fzkml test initramfs\n' > "$work/initrd.img"
@@ -95,7 +100,9 @@ images=(
 for i in "${images[@]}"; do
   IFS='|' read -r image cmdline <<<"$i"
   printf '%s\n' "$cmdline" > "$work/$image-cmdline.txt"
-  target/debug/fzkml-mkimage --loader-efi "$loader" --kernel "$kernel" \
+  k="$kernel"
+  if [[ "$image" == bootinfo ]]; then k="$small_kernel"; fi
+  target/debug/fzkml-mkimage --loader-efi "$loader" --kernel "$k" \
     --initrd "$work/initrd.img" --cmdline "$work/$image-cmdline.txt" \
     --bios-stage1 target/x86_64-unknown-none/debug/fzkml-bios-stage1 \
     --bios-stage2 "$stage2" \
@@ -241,7 +248,7 @@ for mib in 64 5120; do
     name="$fw-bootinfo-$mib"
     "$harness" run --name "$name" --expect pass --out "$out/$name" \
       --payload kernel --firmware "$fw" --disk "$work/bootinfo.img" --memory-mib "$mib" \
-      --artifact "kernel=$kernel" --artifact "loader=$l" || failed=1
+      --artifact "kernel=$small_kernel" --artifact "loader=$l" || failed=1
     memory_records+=("$out/$name/record.json")
   done
   "$harness" validate "${memory_records[@]}" || failed=1
