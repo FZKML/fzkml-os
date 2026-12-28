@@ -47,7 +47,7 @@ Not required for G1; kept so that their cells exist when the features do.
 
 None yet: no kernel evidence record exists under `evidence/`.
 
-Records read: 0 (0 test-stub, not counted).
+Records read: 7 (0 test-stub, not counted).
 
 ## Performance measurement plan
 
