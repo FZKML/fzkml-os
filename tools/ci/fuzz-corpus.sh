@@ -23,6 +23,9 @@ fzkml-elf parse
 fzkml-acpi tables
 fzkml-syscall dispatch
 fzkml-cpio cpio
+fzkml-pci config
+fzkml-virtio block
+fzkml-virtio net
 fzkml-graph model
 fzkml-package package
 fzkml-link link"
