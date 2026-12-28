@@ -8,7 +8,10 @@ For the maintainer. It covers issues
 [#36](https://github.com/FZKML/fzkml-os/issues/36),
 [#38](https://github.com/FZKML/fzkml-os/issues/38) and
 [#39](https://github.com/FZKML/fzkml-os/issues/39) at `main` commit `44a322f`.
-At `de24964` the inventory is still the same.
+Up to `8c42309`, one entry has changed and the number is the same:
+[#180](https://github.com/FZKML/fzkml-os/pull/180) changed the assembly of the
+BIOS loader, `real_mode` in `boot/bios/src/main.rs` (its text is `stage2.s`).
+It was merged without a sign-off.
 
 **Status: nothing here is signed or approved.** An AI session (S02) prepared
 it. That session's reading is not the review the issues ask for. The issues
@@ -59,7 +62,7 @@ counts as two.
 | #39 | `crates/fzkml-sync` | 17 | the bounds on `Send` and `Sync`; acquire and release order; the lock is free before interrupts are on again |
 | [#37](https://github.com/FZKML/fzkml-os/issues/37), closed without this review | `kernel/src/apic.rs`, `clock.rs`, `irq.rs` | 15 | register addresses come from firmware tables (finding 8); only this module's registers are written |
 | #38 | `kernel/src/heap.rs` | 8 | only words of free objects are read or written, under the heap's lock; the books are mapped once; `free` trusts its caller |
-| Not in this package's issues | `diag.rs`, `platform.rs`, `ktest.rs`, `boot/`, `tests/stubs/` | 93 | covered by the same command, one path at a time |
+| Not in this package's issues | `diag.rs`, `platform.rs`, `ktest.rs`, `boot/`, `tests/stubs/` | 93 | covered by the same command, one path at a time. For `boot/bios`, look at #180 too: the check that files fit in usable memory before they are copied, in `stage2.s` |
 
 S02 read the files of these eight issues, and of the last row `diag.rs` and
 `platform.rs`. In `diag.rs`, a backtrace follows frame pointers only while they
