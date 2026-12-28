@@ -66,11 +66,12 @@ Today none of the first three exists here.
 There is no second key in between, and no key exists yet. Here it is called the
 **release key**.
 
-**Proposed:** it signs a **manifest** that has the image's version, the floor it
-asks for ("Downgrades"), and the length and SHA-256 of the kernel, the initramfs and the command line, which can change what the
-kernel does. The loaders have the public key built in. They check the signature over the
-manifest's bytes first, then the digests, and only then parse any of the files. Without a
-manifest, or with a file that is not in it, nothing boots.
+**Proposed:** it signs a **manifest** that has the image's version, the floor it asks
+for ("Downgrades"), and the length and SHA-256 of the kernel, the initramfs and the
+command line, which can change what the kernel does. The loaders have the public key
+built in. They check the signature over the manifest's bytes first, then the digests,
+and only then parse any of the files. Without a manifest, or with a file that is not in
+it, nothing boots.
 
 - **Two public keys** are built in: the one in use, and a next one whose private half
   is kept somewhere else and has signed nothing. If the first is lost or stolen, a
