@@ -20,6 +20,9 @@ public repository after 60 days without activity.
 | ACPI tables | `crates/fzkml-acpi/fuzz`, `tables` | Fuzzed |
 | System calls: the registers | `crates/fzkml-syscall/fuzz`, `dispatch` | Fuzzed |
 | Initramfs | `crates/fzkml-cpio/fuzz`, `cpio` | Fuzzed |
+| PCI configuration space | `crates/fzkml-pci/fuzz`, `config` | Fuzzed |
+| VirtIO block device answers | `crates/fzkml-virtio/fuzz`, `block` | Fuzzed |
+| VirtIO network device answers | `crates/fzkml-virtio/fuzz`, `net` | Fuzzed |
 | IPC messages | — | Not fuzzed: fields at fixed places, and two counts the kernel holds to their limits (KOS-306) |
 | Network framing | — | No parser yet (KOS-504, KOS-505) |
 | Model format, and its plan and run | `crates/fzkml-graph/fuzz`, `model` | Fuzzed |

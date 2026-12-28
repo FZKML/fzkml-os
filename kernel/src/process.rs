@@ -16,7 +16,7 @@
 
 use alloc::sync::Arc;
 
-use fzkml_abi::{Error, FAULT_WORDS, ProcessState};
+use fzkml_abi::{Error, ExitCause, FAULT_WORDS, ProcessState};
 use fzkml_cap::ObjId;
 use fzkml_ipc::ReportId;
 use fzkml_sched::ThreadId;
@@ -355,9 +355,9 @@ impl Process {
     pub(crate) fn status(&self) -> (ProcessState, u64, u64) {
         let s = self.state.lock();
         let (cause, status) = match s.exit {
-            Some(End::Exited(status)) => (1, status),
-            Some(End::Killed) => (2, 0),
-            Some(End::Destroyed) => (3, 0),
+            Some(End::Exited(status)) => (ExitCause::Exited.code(), status),
+            Some(End::Killed) => (ExitCause::Killed.code(), 0),
+            Some(End::Destroyed) => (ExitCause::Destroyed.code(), 0),
             Some(End::Fault(_)) | None => (0, 0),
         };
         (s.state, cause, status)
