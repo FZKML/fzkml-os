@@ -227,6 +227,8 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("crates/fzkml-boot-info/*", ("fuzz",)),
     ("crates/fzkml-elf/*", ("fuzz",)),
     ("crates/fzkml-acpi/*", ("fuzz",)),
+    ("crates/fzkml-syscall/*", ("fuzz",)),
+    ("crates/fzkml-abi/*", ("fuzz",)),
     ("crates/fzkml-pci/*", ("fuzz",)),
     ("crates/fzkml-virtio/*", ("fuzz",)),
     ("crates/*/fuzz/*", ("fuzz",)),

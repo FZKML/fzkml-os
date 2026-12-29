@@ -22,6 +22,7 @@ cases=(
   "fzkml-boot-info validate tests/vectors/valid-*.bin MemoryMapOverlap"
   "fzkml-elf parse tests/corpus/valid-*.elf SegmentsOverlap"
   "fzkml-acpi tables tests/corpus/*.bin local-APIC-alignment"
+  "fzkml-syscall dispatch tests/corpus/*.bin 32-bit-arguments"
   "fzkml-pci config tests/corpus/*.bin MSI-X-table-bounds"
   "fzkml-virtio block tests/corpus/honest.bin block-device-given-up"
   "fzkml-virtio net tests/corpus-net/both-ways.bin network-device-given-up"
@@ -49,6 +50,9 @@ edits = [
     ("fzkml-acpi/src/lib.rs",
      'return Err(bad("local APIC address is not page aligned"));',
      ""),
+    ("fzkml-syscall/src/lib.rs",
+     "if bits < 64 && a >> bits != 0 {",
+     "if i >= call.arg_count() && a != 0 {"),
     ("fzkml-pci/src/lib.rs",
      "if end > bar.size {",
      "if false {"),

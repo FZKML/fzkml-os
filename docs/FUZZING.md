@@ -18,6 +18,7 @@ public repository after 60 days without activity.
 | BootInfo | `crates/fzkml-boot-info/fuzz`, `validate` | Fuzzed |
 | ELF | `crates/fzkml-elf/fuzz`, `parse` | Fuzzed |
 | ACPI tables | `crates/fzkml-acpi/fuzz`, `tables` | Fuzzed |
+| System calls: the registers | `crates/fzkml-syscall/fuzz`, `dispatch` | Fuzzed |
 | PCI configuration space | `crates/fzkml-pci/fuzz`, `config` | Fuzzed |
 | VirtIO block device answers | `crates/fzkml-virtio/fuzz`, `block` | Fuzzed |
 | VirtIO network device answers | `crates/fzkml-virtio/fuzz`, `net` | Fuzzed |
