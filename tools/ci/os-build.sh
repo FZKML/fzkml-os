@@ -96,11 +96,12 @@ cargo clippy -p fzkml-init -p fzkml-test-crash -p fzkml-test-echo -p fzkml-test-
   -p fzkml-test-runtime-init -p fzkml-test-witness \
   --target x86_64-unknown-none --locked -- -D warnings
 
-step "acceptance checker tests (freestanding, boot milestones, dual boot, BootInfo, damaged images)"
+step "acceptance checker tests (freestanding, boot milestones, dual boot, BootInfo, damaged images, BIOS hook)"
 python3 -I tools/ci/test_acceptance.py
 python3 -I tools/ci/test_dual_boot.py
 python3 -I tools/ci/test_bootinfo_diff.py
 python3 -I tools/ci/test_damage_image.py
+python3 -I tools/ci/test_bios_hook.py
 
 step "cargo test (host crates)"
 cargo test --workspace --locked
