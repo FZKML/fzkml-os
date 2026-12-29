@@ -4,7 +4,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use fzkml_abi::{Error, ObjectType, Right};
-use fzkml_cap::{Capability, Caps, KERNEL, NewProcess, ObjId, PAGE, Refine, cost, table_cost};
+use fzkml_cap::{
+    Capability, Caps, KERNEL, NewProcess, ObjId, PAGE, Refine, Watcher, cost, table_cost,
+};
 
 type Space = Caps<u32>;
 type Place = (ObjId, u32);
@@ -256,7 +258,7 @@ fn delete_and_revoke_failures() {
         (u32::MAX, Error::InvalidSlot),
     ] {
         fails(&mut c, e, |c| c.delete(p, slot, &mut nothing_ends));
-        fails(&mut c, e, |c| c.revoke(p, slot));
+        fails(&mut c, e, |c| c.revoke(p, slot, &mut |_, _| {}));
         fails(&mut c, e, |c| c.identify(p, slot));
         fails(&mut c, e, |c| {
             c.lookup(p, slot, ObjectType::Endpoint, Right::Send)
@@ -286,10 +288,10 @@ fn a_child_holds_what_it_was_given_until_revoked() {
     c.move_to(q, 6, 0, 7).unwrap();
     assert_eq!(c.identify(q, 7).unwrap().0.badge, 42);
     // The child revokes its own first, which leaves what it was given.
-    c.revoke(q, 5).unwrap();
+    c.revoke(q, 5, &mut |_, _| {}).unwrap();
     assert_eq!(c.identify(q, 7), Err(Error::EmptySlot));
     assert!(c.identify(q, 5).is_ok());
-    c.revoke(p, 2).unwrap();
+    c.revoke(p, 2, &mut |_, _| {}).unwrap();
     assert_eq!(c.identify(q, 5), Err(Error::EmptySlot));
     assert!(c.identify(p, 2).unwrap().1);
     c.assert_invariants();
@@ -388,7 +390,7 @@ fn long_chains_are_deleted() {
         c.copy(p, i - 1, 0, i, SEND | COPY, Refine::Nothing)
             .unwrap();
     }
-    c.revoke(p, 2).unwrap();
+    c.revoke(p, 2, &mut |_, _| {}).unwrap();
     c.assert_invariants();
     assert_eq!(view(&c).keys().filter(|k| k.0 == p).count(), 2);
 }
@@ -537,7 +539,7 @@ fn random_operations() {
                 }
                 2..=4 if step % 4 != 0 => Err(Error::Cancelled), // rarely enough to grow
                 2 => {
-                    let r = c.revoke(me, a);
+                    let r = c.revoke(me, a, &mut |_, _| {});
                     if r.is_ok() {
                         let gone = descendants(&before, (me, a));
                         let mut want = before.clone();
@@ -626,5 +628,53 @@ fn random_operations() {
     println!("succeeded, per operation: {done:?}; at most {most} processes");
     if cases >= 100 {
         assert!(done.iter().all(|n| *n > 100), "too few successes: {done:?}");
+    }
+}
+
+/// What a watcher was told, in order: `Err(serial)` for a capability.
+#[derive(Default)]
+struct Told(Vec<Result<u32, u64>>);
+
+impl Watcher<u32> for Told {
+    fn deleted(&mut self, serial: u64, _: bool) {
+        self.0.push(Err(serial));
+    }
+    fn ended(&mut self, _: ObjectType, payload: u32) {
+        self.0.push(Ok(payload));
+    }
+}
+
+/// Whichever way a region ends, every watched capability to it is reported
+/// first. Of an endpoint, only the end is.
+#[test]
+fn a_region_ends_after_what_was_mapped_through_it() {
+    let read = Right::Read.bit();
+    for way in 0..3 {
+        let (mut c, init) = start(1 << 20);
+        let p = child(&mut c, init, 3, 1 << 16);
+        c.create(init, 1, ObjectType::MemoryRegion, 5, 2, 7)
+            .unwrap();
+        c.copy(init, 5, 0, 6, read, Refine::Nothing).unwrap();
+        c.copy(init, 5, 3, 1, read, Refine::Nothing).unwrap();
+        c.copy(init, 2, 3, 2, SEND, Refine::Nothing).unwrap();
+        let serials = [
+            c.watch(init, 5).unwrap(),
+            c.watch(init, 6).unwrap(),
+            c.watch(p, 1).unwrap(),
+        ];
+        let endpoint = c.watch(p, 2).unwrap();
+        let mut told = Told::default();
+        match way {
+            0 => c.delete(init, 5, &mut told).unwrap(),
+            1 => assert!(c.exit(init, &mut told)),
+            _ => c.delete(KERNEL, 1, &mut told).unwrap(),
+        }
+        c.assert_invariants();
+        let end = told.0.iter().position(|t| *t == Ok(7)).unwrap();
+        for s in serials {
+            let at = told.0.iter().position(|t| *t == Err(s));
+            assert!(at.is_some_and(|at| at < end), "{way}: {:?}", told.0);
+        }
+        assert!(!told.0.contains(&Err(endpoint)), "{way}: {:?}", told.0);
     }
 }

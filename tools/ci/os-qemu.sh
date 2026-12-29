@@ -112,7 +112,8 @@ python3 -I tools/ci/damage_image.py "$disk_dir/loader-banner.img" \
 # The same image behind a boot sector that gives the BIOS loader firmware
 # answers SeaBIOS never gives. Each is $disk_dir/hooked/<name>.img.
 mkdir "$disk_dir/hooked"
-python3 -I tools/ci/bios_hook.py write "$disk_dir/loader-bootinfo.img" "$disk_dir/hooked"
+python3 -I tools/ci/bios_hook.py write "$disk_dir/loader-bootinfo.img" \
+  "$out/inputs/loader-bootinfo-manifest.json" "$disk_dir/hooked"
 # Memory for the BIOS loader's files, which start at 16 MiB, and 1 to 2 MiB
 # more: too little for the kernel's memory and the page tables. A fixed size
 # would stop holding the files once the kernel outgrows it.

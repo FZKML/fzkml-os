@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Boot the BIOS loader on firmware answers SeaBIOS never gives (KOS-106).
 
-    bios_hook.py write IMAGE OUT_DIR     write OUT_DIR/<name>.img for every case
-    bios_hook.py check NAME SERIAL_LOG   compare the BootInfo map with the case
+    bios_hook.py write IMAGE MANIFEST OUT_DIR   write OUT_DIR/<name>.img for
+                                                every case
+    bios_hook.py check NAME SERIAL_LOG          compare the BootInfo map with
+                                                the case
 
 `write` puts a small boot sector in front of a good disk image. It hooks
 INT 15h (and, for one case, INT 13h), then starts the image's own, unchanged
@@ -17,6 +19,7 @@ the disk still work underneath. The other limits are in boot/README.md.
 
 from __future__ import annotations
 
+import json
 import os
 import struct
 import sys
@@ -166,6 +169,11 @@ HIGH = [(TOP, 256 * M, RESERVED), (0xFFFC_0000, 4 * G, RESERVED)]
 FILLER = [(2 * G + i * 64 * K, 2 * G + i * 64 * K + 4 * K, RESERVED) for i in range(123)]
 
 
+# Where the loader puts the kernel, the initramfs and the command line, each
+# from the start of a page.
+FILES = 16 * M
+
+
 @dataclass(frozen=True)
 class Case:
     e820: list[tuple[int, int, int]]  # start, end, type
@@ -205,10 +213,8 @@ CASES = {
     "e820-empty": Case([], skip=((0, 4 * K, RESERVED),) * 2),
     "e820-endless": Case(ram(), skip=((0, 4 * K, RESERVED),), endless=True),
     "e820-endless-empty": Case([], skip=((0, 4 * K, RESERVED),) * 2, endless=True),
-    # One reserved page inside the kernel file, then inside the memory the
-    # loader takes after the files. In both, a RAM entry covers it too.
-    "e820-hole-in-files": Case(ram((16 * M + 64 * K, 16 * M + 68 * K, RESERVED))),
-    "e820-hole-after-files": Case(ram((22 * M, 22 * M + 4 * K, RESERVED))),
+    # One reserved page inside the kernel file. A RAM entry covers it too.
+    "e820-hole-in-files": Case(ram((FILES + 64 * K, FILES + 68 * K, RESERVED))),
     # RAM that starts one page too late, and RAM in two adjacent entries.
     "e820-ram-above-files": Case(ram(start=16 * M + 4 * K)),
     "e820-ram-split": Case([*LOW, (1 * M, 16 * M + 64 * K, RAM), (16 * M + 64 * K, TOP, RAM), *HIGH]),
@@ -221,6 +227,16 @@ CASES = {
     # AH=41h: no INT 13h extensions.
     "no-lba": Case(ram(), flags=NO_LBA),
 }
+
+
+def cases(manifest: dict) -> dict[str, Case]:
+    """CASES, and one that depends on the size of the files in the image."""
+    size = {f["path"].rsplit("\\", 1)[1]: f["bytes"] for f in manifest["files"]}
+    end = FILES + sum(-(-size.get(f, 0) // (4 * K)) * 4 * K for f in ("KERNEL.ELF", "INITRD.IMG", "CMDLINE.TXT"))
+    # One reserved page in the memory the loader takes right after the files,
+    # for the kernel's segments. A RAM entry covers it too.
+    hole = end + 64 * K
+    return {**CASES, "e820-hole-after-files": Case(ram((hole, hole + 4 * K, RESERVED)))}
 
 
 def sector(case: Case, original: bytes) -> bytes:
@@ -255,9 +271,9 @@ def check(name: str, log: str) -> bd.Report:
 
 def main(argv: list[str]) -> int:
     match argv:
-        case ["write", image, out]:
+        case ["write", image, manifest, out]:
             good = Path(image).read_bytes()
-            for name, c in CASES.items():
+            for name, c in cases(json.loads(Path(manifest).read_text())).items():
                 write_sparse(Path(out) / f"{name}.img", hooked(good, c))
                 print(f"{name}: written")
             return 0

@@ -226,6 +226,7 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     # Parsers of untrusted input get their corpora and a short fuzz run.
     ("crates/fzkml-boot-info/*", ("fuzz",)),
     ("crates/fzkml-elf/*", ("fuzz",)),
+    ("crates/fzkml-cpio/*", ("fuzz",)),
     ("crates/fzkml-acpi/*", ("fuzz",)),
     ("crates/fzkml-syscall/*", ("fuzz",)),
     ("crates/fzkml-abi/*", ("fuzz",)),
@@ -251,6 +252,7 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     # Tests and their stubs boot under QEMU.
     ("tests/*", ("build", "qemu", "kernel")),
     ("tests/stubs/*", ("unsafe",)),
+    ("tests/services/*", ("unsafe",)),
     # Data checked by lanes.
     ("fixtures/*", ("fixtures",)),
     ("evidence/*", ("test-matrix",)),

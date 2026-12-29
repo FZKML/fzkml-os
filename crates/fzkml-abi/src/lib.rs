@@ -31,6 +31,8 @@ pub const MAX_WORDS: usize = 64;
 pub const MAX_CAPS: usize = 4;
 /// Most bytes in one `log_write` record.
 pub const MAX_LOG_RECORD: usize = 256;
+/// Most bytes one `log_read` returns.
+pub const MAX_LOG_READ: usize = 512;
 /// Most bytes in one `entropy_get`.
 pub const MAX_ENTROPY: usize = 256;
 /// Most bytes in a StartInfo area.

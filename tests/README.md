@@ -183,6 +183,89 @@ In the kernel:
 `tools/ci/os-kernel.sh` collects the `fzkml-caps:` lines into
 `capabilities.txt`: the evidence artifact.
 
+## IPC (KOS-306)
+
+`crates/fzkml-ipc` decides who meets whom and what each call returns. Its host
+tests cover queues, replies, timeouts, transfer of capabilities, revocation,
+death on either side and reports, and `random_traffic_loses_nothing` checks
+random traffic between eight threads that also time out and die: every message
+its sender was told is sent arrived once, unchanged. `FZKML_PROPTEST_CASES` sets
+how many runs.
+
+In the kernel:
+
+| Test | Checks |
+|---|---|
+| `ipc.calls-from-ring3` | 26 calls: timeouts, rights, notifications |
+| `ipc.reports` | A supervisor receives the FAULT and EXIT reports of a child on its fault endpoint |
+| `ipc.wakeups` | Killing the server, revoking the capability, destroying the endpoint and suspending the client each end the client's call with the right error |
+| `ipc.capability-transfer` | A full message with a copied and a moved capability arrives in another process, and nothing else in its buffer changes |
+| `ipc.round-trips` | Two processes make 10,000 calls without loss |
+| `ipc.million-messages` | The same with a million, by an optimised kernel, outside the suite |
+
+`tools/ci/os-kernel.sh` collects the `fzkml-ipc:` lines, latencies included, into
+`ipc-latency.txt`: the evidence artifact. The latencies are QEMU's, with software
+emulation, and say nothing about a real machine.
+
+## Shared memory (KOS-307)
+
+`crates/fzkml-maps` records which capability each mapping was made through. Its
+host tests compare it with a model under random operations.
+
+In the kernel:
+
+| Test | Checks |
+|---|---|
+| `shm.shared-and-revoked` | A writer and two readers share a page; a reader's write faults, alone; after a revocation the others fault too, and nothing more is written |
+| `shm.calls-from-ring3` | 32 calls: creating, mapping and unmapping, with what each refuses |
+| `shm.partial-unmap` | A hole in a mapping, its charges, and that the rest goes with the capability after that was moved; a window; a thread that unmaps what it uses |
+| `shm.memory-comes-back` | Regions of 1 to 1,500 pages, destroyed while mapped, leave no frame behind and nothing in the frames |
+| `shm.ipc-buffer-revoked` | A thread whose IPC buffer is unmapped while it waits gets `InvalidAddress`, and its partner goes on waiting |
+
+`tools/ci/os-kernel.sh` collects the `fzkml-shm:` lines into
+`shared-memory.txt`: the evidence artifact.
+
+## Services on `fzkml-runtime` (KOS-309)
+
+`services/init`, `services/echo` and `services/hello` are ordinary programs: no
+unsafe code, linked with `crates/fzkml-runtime/user.ld`. `os-kernel.sh` puts them in
+an initramfs. The kernel starts `init`, which loads the others from there with
+`spawn` as separate processes, and exits with 777 if all of this holds:
+
+- a child whose quota is too small, or whose file is not an ELF image, is refused,
+  and the slots set aside for it can be used again;
+- `hello` fills its 256 KiB heap until an allocation is refused, and then talks to
+  `echo` again, checking what comes back;
+- a second `hello` allocates in a way that cannot fail gracefully. It panics and
+  ends with status 101, and `echo` keeps answering a third one;
+- each end arrives as an EXIT report with the right badge and status;
+- `echo` runs until `init` destroys it.
+
+Any other status is the number of the check that failed. The script also compares
+what the services wrote to the kernel's log: that `echo` is ready, once, and the
+panic message of the second `hello`.
+
+The crate's host tests cover the heap's bookkeeping against a model, StartInfo in
+both directions, and messages. The `runtime` lines of `init.txt`, and
+`runtime.txt`, are the evidence artifact.
+
+## `init` and its services (KOS-310)
+
+`crates/fzkml-supervise` is tested on the host: every rule of the manifest with the
+line and the reason of the refusal, the limits, manifests damaged at random, the
+restart budget, and the log lines.
+
+`os-kernel.sh` boots the real `init` with `services/restart.services`, the
+acceptance test. `crash` overflows its stack on every run. `witness` sees it come
+three times, once and two restarts, and not again in the half second after; between
+all that `echo`, which is never started again, has to answer each call. `init` ends
+with `witness`'s status, 0. With a file that is no manifest it starts nothing and ends
+with 227.
+
+The script also compares what `init` logged, every event in order, with
+`services/restart.log` and `services/bad-services.log`. In these images nobody else can
+write to the log. `lifecycle.txt` is the evidence artifact.
+
 ## Symbolising a kernel backtrace (KOS-210)
 
 A panic or fatal exception prints `fzkml-diag: build-id ...` and

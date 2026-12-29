@@ -476,3 +476,59 @@ fn user_half_comes_apart_and_the_kernel_half_is_shared() {
     assert_eq!(mem.tables.len(), before);
     assert_eq!(user.physical(&mem, k), Some(0x7000));
 }
+
+#[test]
+fn ranges_in_the_user_half() {
+    let mut mem = HostMemory::new();
+    let space = AddressSpace::new(&mut mem).unwrap();
+    let u = Flags {
+        user: true,
+        borrowed: true,
+        ..Flags::READ
+    };
+    let page = 4096;
+    // Three pages on each side of a 512 GiB boundary: two tables per level.
+    let (start, end) = ((1 << 39) - 3 * page, (1 << 39) + 3 * page);
+    assert!(space.first_leaf(&mem, 0, 1 << 47).is_none());
+    assert_eq!(space.missing_tables(&mem, start, end), 6);
+    let before = mem.tables.len();
+    space.ensure_tables(&mut mem, start, end).unwrap();
+    assert_eq!(mem.tables.len(), before + 6);
+    assert_eq!(space.missing_tables(&mem, start, end), 0);
+    // The PDPT and page directory are there for a neighbour.
+    let next = 1 << 21;
+    assert_eq!(space.missing_tables(&mem, start, end + next), 1);
+
+    let pages: Vec<u64> = (start..end).step_by(4096).collect();
+    for v in &pages {
+        space
+            .map(&mut mem, *v, *v + (7 << 30), PageSize::Size4K, u)
+            .unwrap();
+    }
+    assert_eq!(mem.tables.len(), before + 6);
+    assert_eq!(space.first_leaf(&mem, 0, 1 << 47).unwrap().virt, start);
+    assert!(space.first_leaf(&mem, 0, start).is_none());
+    assert!(space.first_leaf(&mem, end, 1 << 47).is_none());
+    assert!(space.first_leaf(&mem, start, start).is_none());
+
+    let mut gone = Vec::new();
+    space.unmap_range(&mut mem, pages[1], pages[4], &mut |m| {
+        assert!(m.flags.borrowed && m.flags.user && !m.flags.writable);
+        assert_eq!(m.phys, m.virt + (7 << 30));
+        gone.push(m.virt);
+    });
+    assert_eq!(gone, pages[1..4]);
+    gone.clear();
+    space.unmap_range(&mut mem, 0, 1 << 47, &mut |m| gone.push(m.virt));
+    assert_eq!(gone, [pages[0], pages[4], pages[5]]);
+    assert!(space.first_leaf(&mem, 0, 1 << 47).is_none());
+
+    // Without memory it fails, and what it made can be used later.
+    mem.limit = Some(mem.tables.len() + 1);
+    let far = 5 << 39;
+    assert_eq!(
+        space.ensure_tables(&mut mem, far, far + page),
+        Err(Error::OutOfMemory)
+    );
+    assert_eq!(space.missing_tables(&mem, far, far + page), 2);
+}
