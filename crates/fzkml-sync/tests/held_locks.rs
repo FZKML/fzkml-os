@@ -1,16 +1,16 @@
-//! Debug-build detection of a lock held across a context switch (KOS-208).
+//! Detection of a lock held across a context switch (KOS-208).
 //!
-//! There is no scheduler yet (KOS-209). These tests stand in for it: they
-//! call `assert_no_locks_held` where the scheduler will, immediately before
-//! a context switch, and check that it fires while a guard is alive. The
-//! same check runs in the kernel as `ktest.sync.lock-held-across-switch`.
-#![cfg(all(debug_assertions, not(loom)))]
+//! These tests stand in for the kernel's scheduler (KOS-209): they call
+//! `assert_no_locks_held` where it does, immediately before a context
+//! switch, and check that it fires while a guard is alive. The kernel's own
+//! switch is tested as `ktest.sync.lock-held-across-switch`.
+#![cfg(not(loom))]
 
 use fzkml_sync::{
     IrqSpinLock, LocksHeld, SpinLock, assert_no_locks_held, check_no_locks_held, held_lock_count,
 };
 
-/// What the scheduler will do before switching away from the current task.
+/// What the scheduler does before switching away from the current task.
 fn context_switch() {
     assert_no_locks_held();
 }

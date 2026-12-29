@@ -97,6 +97,44 @@ def kernel_too_large(i: Image) -> None:
     i.set_record(KERNEL, lba, (512 << 20) + 1, digest)
 
 
+def kernel_at_limit(i: Image) -> None:
+    """512 MiB, the most stage 2 accepts: refused for want of memory."""
+    lba, _, digest = i.record(KERNEL)
+    i.set_record(KERNEL, lba, 512 << 20, digest)
+
+
+def kernel_over_4gib(i: Image) -> None:
+    """The low 32 bits of the length alone look like the real file."""
+    lba, length, digest = i.record(KERNEL)
+    i.set_record(KERNEL, lba, (1 << 32) + length, digest)
+
+
+def kernel_last_lba(i: Image) -> None:
+    """The LBA overflows while the file is read."""
+    _, length, digest = i.record(KERNEL)
+    i.set_record(KERNEL, (1 << 64) - 1, length, digest)
+
+
+def set_stage2_sectors(i: Image, sectors: int) -> None:
+    struct.pack_into("<I", i.data, i.map + 12, sectors)
+
+
+def stage2_empty(i: Image) -> None:
+    set_stage2_sectors(i, 0)
+
+
+def stage2_too_large(i: Image) -> None:
+    """One sector more than fits below the bounce buffer."""
+    set_stage2_sectors(i, 768 + 1)
+
+
+def stage2_past_end(i: Image) -> None:
+    """Stage 1's own copy of stage 2's LBA; the boot map is before it."""
+    if struct.unpack_from("<Q", i.data, 8)[0] != i.map // SECTOR + 1:
+        raise ValueError("stage 1 does not hold stage 2's LBA at offset 8")
+    struct.pack_into("<Q", i.data, 8, len(i.data) // SECTOR + 2048)
+
+
 def cmdline_not_utf8(i: Image) -> None:
     """Both paths: the file changes and the boot map is updated to match."""
     i.data[i.start(CMDLINE)] = 0xFF
@@ -132,6 +170,12 @@ DAMAGE = {
     "bad-map": bad_map,
     "kernel-past-end": kernel_past_end,
     "kernel-too-large": kernel_too_large,
+    "kernel-at-limit": kernel_at_limit,
+    "kernel-over-4gib": kernel_over_4gib,
+    "kernel-last-lba": kernel_last_lba,
+    "stage2-empty": stage2_empty,
+    "stage2-too-large": stage2_too_large,
+    "stage2-past-end": stage2_past_end,
     "cmdline-not-utf8": cmdline_not_utf8,
     "cmdline-too-long": cmdline_too_long,
 }
