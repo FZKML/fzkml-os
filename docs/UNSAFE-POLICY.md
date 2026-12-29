@@ -35,7 +35,7 @@ assembly is covered by the same rule.
 
 | Crate | Path | Why |
 |---|---|---|
-| `fzkml-kernel` | `kernel/` | Kernel entry symbol, port I/O, framebuffer and device window mappings, CPU tables, exception and interrupt entry, APIC, HPET and MSR access, its own page tables, PAT and CR3 load, and the switch to guarded stacks (KOS-205); later the rest of the x86-64 architecture layer |
+| `fzkml-kernel` | `kernel/` | Kernel entry symbol, port I/O, framebuffer and device window mappings, CPU tables, exception and interrupt entry, APIC, HPET and MSR access, its own page tables, PAT and CR3 load, the switch to guarded stacks (KOS-205), the heap (KOS-207) and the context switch (KOS-209); later the rest of the x86-64 architecture layer, user address spaces and their erasure, the entry to ring 3 and the copy routine for user memory |
 | `fzkml-test-stub-efi` | `tests/stubs/efi/` | UEFI entry symbol and port I/O for the QEMU harness stub; test-only |
 | `fzkml-boot-uefi` | `boot/uefi/` | UEFI loader: firmware calls, control registers, page-table switch and the jump to the kernel |
 | `fzkml-boot-bios` | `boot/bios/` | BIOS loader: real-mode and long-mode assembly, physical memory at fixed addresses, control registers, page-table switch and the jump to the kernel |
@@ -375,6 +375,38 @@ such a checkout, so the bytes compiled there would not be the ones signed.
     2.38+ (`merge-tree --write-tree`), OpenSSH 8.2+, Python 3.11+ and Rust
     through rustup (it installs the toolchain `main` pins on first use),
     and runs under the bash 3.2 that macOS ships.
+  - **Later review of code already on main.** Unsafe code that merged
+    before any key was listed has no sign-off, and no PR to sign. The same
+    script, run from main in the same way, has a mode for it:
+
+    ```sh
+    git fetch --no-tags origin +refs/heads/main:refs/unsafe-signoff/main && bash <(git show refs/unsafe-signoff/main:tools/ci/unsafe-signoff.sh) main
+    ```
+
+    With `main` alone it only reads: it lists every unsafe site on main and
+    whether a listed key signed it, and needs no key. Followed by files or
+    directories (`main boot/bios/src kernel/src/heap.rs`), it signs the
+    unsigned sites in them, so the work can be done in parts small enough
+    to read. `main governance/unsafe-allowlist.toml` does the same for the
+    allow-list's entries, which a change merged without a sign-off also
+    leaves unsigned. It makes the same checks as for a PR (main's audit must find
+    that the inventory is what the code gives; every site and every file it
+    includes is shown whole, escaped; the answer must be `yes`) and pushes
+    the tag `unsafe-later/DIGEST/LOGIN`, whose message starts
+    `unsafe-later: reviewed OWNER/REPO DIGEST`.
+    - **What it means.** The maintainer reviewed that code after it had
+      merged. It is not a second-person or independent review, and it does
+      not say that the code was signed when it merged.
+    - **What it does not do.** It approves no PR. The gate reads only
+      `unsafe-review/` tags with the `unsafe-review: approve` message, so a
+      later review does not count there even when renamed. If main drops a
+      site and a PR brings it back, that PR needs a sign-off again.
+    - **What the report counts.** A site is signed when a valid tag of
+      either kind holds exactly its inventory line: the same crate, file,
+      item, kind and digest, and the same copy number when the line
+      repeats. A changed or copied site is unsigned. A later review counts
+      only if its tag is on a commit of main. The report shows which kind
+      of signature it found. No check requires it.
   - **Counting.** The gate fetches every `unsafe-review/*` tag and keeps a
     tag only if it is an annotated tag of that name, its message names this
     repository (case aside) and the SHA-256 of its entries, it is SSH-signed,

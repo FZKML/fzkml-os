@@ -28,7 +28,7 @@
 //!    context.
 //! 3. **No lock is held across a context switch, a blocking wait, or a
 //!    return to user space.** A spinlock is held for a bounded, short
-//!    section of kernel code. Debug builds check this: each guard counts
+//!    section of kernel code. This is checked: each guard counts
 //!    itself in a held-lock counter, and the scheduler calls
 //!    [`assert_no_locks_held`] before it switches (see below).
 //! 4. **No re-entry.** None of these locks is recursive. Acquiring a lock
@@ -42,16 +42,19 @@
 //! and checks them in debug builds is follow-up work once the kernel has
 //! more than a handful of locks.
 //!
-//! # Lock held across a context switch (debug builds)
+//! # Locks held, preemption and context switches
 //!
-//! With `debug_assertions` on, every [`IrqSpinLockGuard`] and
-//! [`SpinLockGuard`] increments a held-lock counter when created and
+//! Every [`IrqSpinLockGuard`] and [`SpinLockGuard`] increments a held-lock counter when created and
 //! decrements it when dropped. [`held_lock_count`] reads it,
 //! [`check_no_locks_held`] returns an error if it is not zero and
 //! [`assert_no_locks_held`] panics. The scheduler (KOS-209) calls
 //! [`assert_no_locks_held`] immediately before every context switch.
-//! Release builds compile the counter out; the check functions then always
-//! succeed.
+//!
+//! The kernel also reads the counter when the timer interrupts a thread: it
+//! preempts only at zero. Otherwise a thread could be switched out while it
+//! holds a [`SpinLock`], and a thread of higher priority would spin on it
+//! forever. So the counter exists in release builds too, and a guard is
+//! counted from **before** its lock is taken until after it is released.
 //!
 //! The counter is per CPU. Until the kernel has SMP it is a single counter
 //! on the target. On the host, where these types are tested, a "CPU" is a
@@ -96,9 +99,7 @@ mod prim;
 mod raw;
 mod spin_lock;
 
-#[cfg(debug_assertions)]
-pub use held::held_lock_count;
-pub use held::{LocksHeld, assert_no_locks_held, check_no_locks_held};
+pub use held::{LocksHeld, assert_no_locks_held, check_no_locks_held, held_lock_count};
 pub use interrupts::{interrupts_enabled, without_interrupts};
 pub use irq_lock::{IrqSpinLock, IrqSpinLockGuard};
 pub use once::OnceCell;

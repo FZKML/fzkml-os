@@ -20,9 +20,12 @@
 #    The failing test is booted once more as if it should pass: the harness
 #    must then exit 1, which is what turns this script and the workflow red.
 # 4. The BootInfo the two paths handed over differs only as ADR 0003 expects
-#    (KOS-110): both dumps and the report go to OUT_DIR/bootinfo.
+#    (KOS-110): both dumps and the report go to OUT_DIR/bootinfo. The same
+#    check runs with little memory and with memory above 4 GiB.
 # 5. The nested-fault backtraces symbolise (KOS-210), and the measured
-#    timer rate is collected into OUT_DIR/timer-rate.txt (KOS-206).
+#    timer rate is collected into OUT_DIR/timer-rate.txt (KOS-206), and the
+#    threads' progress into OUT_DIR/sched-progress.txt (KOS-209), and the user
+#    programs' fault reports into OUT_DIR/user-faults.txt (KOS-303).
 #
 # Evidence records and serial logs go to OUT_DIR. The script fails if any
 # case differs from its expectation or a record fails validation.
@@ -51,6 +54,7 @@ MIRIFLAGS="-Zmiri-disable-isolation" cargo "+$nightly" miri test --locked \
 # natively in step 1.
 cargo "+$nightly" miri test --locked -p fzkml-memory --test examples
 cargo "+$nightly" miri test --locked -p fzkml-allocator --test heap -- --skip random_operations
+cargo "+$nightly" miri test --locked -p fzkml-sched --test policy -- --skip random_operations
 cargo "+$nightly" miri test --locked -p fzkml-paging --test model -- --skip random_operations
 MIRIFLAGS="-Zmiri-disable-isolation" cargo "+$nightly" miri test --locked -p fzkml-acpi --lib --test tables -- --skip fuzz_target
 
@@ -66,6 +70,11 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 kernel="$work/kernel.elf"
 cp target/x86_64-unknown-none/debug/fzkml-kernel "$kernel"
+# The UEFI loader reads the whole file into one block. With debug data the
+# kernel can be larger than the largest block OVMF leaves free of 64 MiB, so
+# the BootInfo boots at other memory sizes use a copy without it.
+small_kernel="$work/kernel-nodebug.elf"
+objcopy --strip-debug "$kernel" "$small_kernel"
 loader=target/x86_64-unknown-uefi/debug/fzkml-boot-uefi.efi
 stage2=target/x86_64-unknown-none/debug/fzkml-bios-stage2
 printf 'fzkml test initramfs\n' > "$work/initrd.img"
@@ -83,12 +92,18 @@ images=(
   "heap-overrun|fzkml.ktest=heap.overrun-faults"
   "heap-oom|fzkml.ktest=heap.box-out-of-memory-panics"
   "heap-irq|fzkml.ktest=heap.alloc-in-handler-panics"
+  "sched-spawn-irq|fzkml.ktest=sched.spawn-in-handler-panics"
+  "sched-block-irq|fzkml.ktest=sched.block-in-handler-panics"
+  "sched-overflow|fzkml.ktest=sched.thread-stack-overflow"
   "selftest-fail|fzkml.ktest=selftest.fail"
+  "bootinfo|fzkml.ktest=boot-info.dump"
 )
 for i in "${images[@]}"; do
   IFS='|' read -r image cmdline <<<"$i"
   printf '%s\n' "$cmdline" > "$work/$image-cmdline.txt"
-  target/debug/fzkml-mkimage --loader-efi "$loader" --kernel "$kernel" \
+  k="$kernel"
+  if [[ "$image" == bootinfo ]]; then k="$small_kernel"; fi
+  target/debug/fzkml-mkimage --loader-efi "$loader" --kernel "$k" \
     --initrd "$work/initrd.img" --cmdline "$work/$image-cmdline.txt" \
     --bios-stage1 target/x86_64-unknown-none/debug/fzkml-bios-stage1 \
     --bios-stage2 "$stage2" \
@@ -115,6 +130,9 @@ for fw in ovmf seabios; do
     "$fw-ktest-heap-overrun|pass|fzkml-test: ktest.heap.overrun-faults pass|heap-overrun"
     "$fw-ktest-heap-oom|pass|panicked as expected: memory allocation of|heap-oom"
     "$fw-ktest-heap-irq|pass|panicked as expected: heap allocation in interrupt context (ADR 0006)|heap-irq"
+    "$fw-ktest-sched-spawn-irq|pass|panicked as expected: thread creation in interrupt context (ADR 0006)|sched-spawn-irq"
+    "$fw-ktest-sched-block-irq|pass|panicked as expected: blocking in interrupt context (ADR 0006)|sched-block-irq"
+    "$fw-ktest-sched-overflow|pass|fzkml-test: ktest.sched.thread-stack-overflow pass|sched-overflow"
     "$fw-ktest-selftest-fail|fail|fzkml-test: ktest.selftest.fail fail|selftest-fail"
   )
 done
@@ -212,10 +230,34 @@ cat "$out/dual-boot.log"
 step "BootInfo on both paths (KOS-110)"
 # The suite's boot-info.dump test printed what each loader handed over. Every
 # difference must be one ADR 0003 expects, and free memory must agree within
-# the tolerance. OUT_DIR/bootinfo keeps both dumps and the report. Emulator
-# evidence only.
+# the tolerance. Each map must also match, page by page, what its firmware
+# reported: SeaBIOS's E820 log, and the raw UEFI map the loader prints.
+# OUT_DIR/bootinfo keeps both dumps and the report. Emulator evidence only.
 python3 -I tools/ci/bootinfo_diff.py --out "$out/bootinfo" \
+  --bios-e820 "$out/seabios-ktest-suite/firmware.log" --uefi-raw \
   "$out/ovmf-ktest-suite/serial.log" "$out/seabios-ktest-suite/serial.log" || failed=1
+
+step "BootInfo with 64 MiB and 5 GiB of memory (KOS-110)"
+# The suite boots have 256 MiB. 64 MiB leaves the loaders little room, and
+# 5 GiB puts RAM above 4 GiB, where the firmware reports a second range.
+# Reports go to OUT_DIR/bootinfo-<MiB>. Emulator evidence only.
+for mib in 64 5120; do
+  memory_records=()
+  for fw in ovmf seabios; do
+    l="$loader"
+    [[ "$fw" == seabios ]] && l="$stage2"
+    name="$fw-bootinfo-$mib"
+    "$harness" run --name "$name" --expect pass --out "$out/$name" \
+      --payload kernel --firmware "$fw" --disk "$work/bootinfo.img" --memory-mib "$mib" \
+      --artifact "kernel=$small_kernel" --artifact "loader=$l" || failed=1
+    memory_records+=("$out/$name/record.json")
+  done
+  "$harness" validate "${memory_records[@]}" || failed=1
+  records+=("${memory_records[@]}")
+  python3 -I tools/ci/bootinfo_diff.py --out "$out/bootinfo-$mib" \
+    --bios-e820 "$out/seabios-bootinfo-$mib/firmware.log" --uefi-raw \
+    "$out/ovmf-bootinfo-$mib/serial.log" "$out/seabios-bootinfo-$mib/serial.log" || failed=1
+done
 
 step "measured timer rate (KOS-206)"
 # The evidence for KOS-206: the rate the timer test measured on each boot
@@ -233,6 +275,36 @@ for fw in ovmf seabios; do
   grep -E '^(acpi|apic|clock|fzkml-timer): |^ktest: (pit says|[0-9]+ reads)' "$log" | sed "s/^/$fw: /" >> "$rates"
 done
 cat "$rates"
+
+step "per-thread progress (KOS-209)"
+# The evidence for KOS-209: what each thread counted and how often it ran and
+# was preempted, on each boot path. The tests enforce the limits.
+progress="$out/sched-progress.txt"
+: > "$progress"
+for fw in ovmf seabios; do
+  log="$out/$fw-ktest-suite/serial.log"
+  if [[ "$(grep -c '^fzkml-sched: thread ' "$log")" != 4 ]]; then
+    echo "$fw: the suite log lacks the four threads' progress" >&2
+    failed=1
+  fi
+  grep '^fzkml-sched: ' "$log" | sed "s/^/$fw: /" >> "$progress" || true
+done
+cat "$progress"
+
+step "user fault reports (KOS-303)"
+# The evidence for KOS-303: the report each misbehaving user program ended
+# with, on each boot path. The tests compare the words.
+faults="$out/user-faults.txt"
+: > "$faults"
+for fw in ovmf seabios; do
+  log="$out/$fw-ktest-suite/serial.log"
+  if ! grep -q '^fzkml-user: write its own text: ' "$log"; then
+    echo "$fw: the suite log lacks the user fault reports" >&2
+    failed=1
+  fi
+  grep '^fzkml-user: ' "$log" | sed "s/^/$fw: /" >> "$faults" || true
+done
+cat "$faults"
 
 {
   echo "## os-kernel"

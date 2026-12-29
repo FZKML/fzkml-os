@@ -9,6 +9,7 @@
 //!                [--cpu MODEL]
 //!                [--pins FILE] [--allow-unpinned] [--qemu PROGRAM]
 //!                [--display none|std-vga] [--screenshot-on SERIAL-LINE]
+//!                [--no-acpi]
 //! fzkml-qemu validate RECORD...
 //! fzkml-qemu stub-bios --out FILE [--exit-value N] [--hang]
 //! fzkml-qemu apt-packages [--pins FILE]
@@ -26,6 +27,9 @@
 //! as the serial log contains LINE, saves it as `screenshot.ppm` and lists
 //! it in the record (schema 1.1.0). A run that ends before the screenshot
 //! was taken is recorded as `error`.
+//!
+//! `--no-acpi` starts a machine without ACPI tables, for the loaders' error
+//! path. The record shows it in `command`.
 
 mod bootsector;
 mod record;
@@ -286,9 +290,10 @@ fn cmd_print_pins() -> Result<()> {
 }
 
 fn cmd_run(args: &[String]) -> Result<u8> {
-    let f = Flags::parse(args, &["allow-unpinned"])?;
+    let f = Flags::parse(args, &["allow-unpinned", "no-acpi"])?;
     f.reject_unknown(&[
         "name",
+        "no-acpi",
         "firmware",
         "efi-app",
         "disk",
@@ -365,7 +370,11 @@ fn cmd_run(args: &[String]) -> Result<u8> {
     let mut qemu_args: Vec<String> = vec![
         "-nodefaults".into(),
         "-machine".into(),
-        "q35".into(),
+        if f.switch("no-acpi") {
+            "q35,acpi=off".into()
+        } else {
+            "q35".into()
+        },
         "-accel".into(),
         accel.clone(),
         "-m".into(),

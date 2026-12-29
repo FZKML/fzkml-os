@@ -6,8 +6,8 @@
 //! - `fzkml-diag: build-id <hex> source <rev>`: the GNU build ID linked
 //!   into the image (linker.ld) and the source revision, so a log can be
 //!   matched to the exact ELF;
-//! - `fzkml-diag: thread boot`: the current thread; there is no scheduler
-//!   yet (KOS-209), so it is always the boot thread;
+//! - `fzkml-diag: thread <id> <name>`: the current thread, or `thread boot`
+//!   before the scheduler starts;
 //! - for an exception, the vector, error code, faulting RIP, CR2 for a
 //!   page fault, and the general registers (`exceptions.rs`);
 //! - `fzkml-backtrace: #<n> <address>` lines: the return addresses on the
@@ -18,33 +18,40 @@
 //! no memory contents beyond the return addresses of the stack trace.
 //!
 //! The walk follows RBP only while it stays inside a known kernel stack
-//! (the boot stack and the IST stacks), 8-byte aligned and strictly
+//! (the current thread's and the IST stacks), 8-byte aligned and strictly
 //! increasing, and stops after [`MAX_FRAMES`], so a corrupt chain ends the
 //! trace rather than faulting.
 
+use core::ops::Range;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
-use crate::{SOURCE_REV, cpu, kprintln};
+use crate::{SOURCE_REV, cpu, kprintln, sched};
 
 const MAX_FRAMES: usize = 32;
 
-static BOOT_STACK_START: AtomicU64 = AtomicU64::new(0);
-static BOOT_STACK_END: AtomicU64 = AtomicU64::new(0);
+static STACK_START: AtomicU64 = AtomicU64::new(0);
+static STACK_END: AtomicU64 = AtomicU64::new(0);
 /// Set once the exception path has printed the diagnostics, so the panic
 /// that follows does not print them again.
 static REPORTED: AtomicBool = AtomicBool::new(false);
 
-/// Record the boot stack (virtual range), the first stack the walk trusts.
-pub(crate) fn set_boot_stack(start: u64, end: u64) {
-    BOOT_STACK_START.store(start, Relaxed);
-    BOOT_STACK_END.store(end, Relaxed);
+/// Record the stack in use (virtual range): the boot stack, then the current
+/// thread's. The walk trusts it and the IST stacks.
+pub(crate) fn set_stack(start: u64, end: u64) {
+    STACK_START.store(start, Relaxed);
+    STACK_END.store(end, Relaxed);
+}
+
+/// The stack in use, as [`set_stack`] recorded it.
+pub(crate) fn stack() -> Range<u64> {
+    STACK_START.load(Relaxed)..STACK_END.load(Relaxed)
 }
 
 fn on_known_stack(addr: u64, len: u64) -> bool {
     let end = addr.saturating_add(len);
-    let boot = BOOT_STACK_START.load(Relaxed)..BOOT_STACK_END.load(Relaxed);
-    let within = |r: &core::ops::Range<u64>| r.start <= addr && end <= r.end;
-    within(&boot)
+    let current = stack();
+    let within = |r: &Range<u64>| r.start <= addr && end <= r.end;
+    within(&current)
         || [cpu::IST_DOUBLE_FAULT, cpu::IST_NMI, cpu::IST_MACHINE_CHECK]
             .into_iter()
             .any(|i| within(&cpu::ist_stack(i)))
@@ -121,7 +128,7 @@ pub(crate) fn report(first: Option<u64>, rbp: u64) {
         return;
     }
     print_build_id();
-    kprintln!("fzkml-diag: thread boot");
+    sched::print_current();
     let mut n = 0;
     if let Some(rip) = first {
         kprintln!("fzkml-backtrace: #{n} {rip:#018x}");

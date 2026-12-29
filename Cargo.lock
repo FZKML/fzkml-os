@@ -219,6 +219,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "fzkml-crashdisk"
+version = "0.1.0"
+
+[[package]]
 name = "fzkml-deps-ledger"
 version = "0.1.0"
 dependencies = [
@@ -234,11 +238,13 @@ version = "0.0.0"
 name = "fzkml-kernel"
 version = "0.0.0"
 dependencies = [
+ "fzkml-abi",
  "fzkml-acpi",
  "fzkml-allocator",
  "fzkml-boot-info",
  "fzkml-memory",
  "fzkml-paging",
+ "fzkml-sched",
  "fzkml-sync",
 ]
 
@@ -262,6 +268,10 @@ name = "fzkml-paging"
 version = "0.0.0"
 
 [[package]]
+name = "fzkml-pci"
+version = "0.0.0"
+
+[[package]]
 name = "fzkml-qemu"
 version = "0.1.0"
 dependencies = [
@@ -270,6 +280,20 @@ dependencies = [
  "serde_json",
  "sha2",
 ]
+
+[[package]]
+name = "fzkml-qtest"
+version = "0.1.0"
+dependencies = [
+ "fzkml-crashdisk",
+ "fzkml-pci",
+ "fzkml-virtio",
+ "serde_json",
+]
+
+[[package]]
+name = "fzkml-sched"
+version = "0.0.0"
 
 [[package]]
 name = "fzkml-symbolize"
@@ -309,6 +333,13 @@ dependencies = [
  "sha2",
  "syn 2.0.119",
  "toml",
+]
+
+[[package]]
+name = "fzkml-virtio"
+version = "0.0.0"
+dependencies = [
+ "fzkml-pci",
 ]
 
 [[package]]
