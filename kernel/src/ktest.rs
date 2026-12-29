@@ -2973,7 +2973,11 @@ fn caps_revoked_while_in_use(info: &BootInfo<'_>) -> Result<(), &'static str> {
             .and_then(|_| caps::with(|c| c.grant(TEST_SLOT + 2, (id, 1), Right::Send.bit())))
             .map_err(|_| "no endpoint")?;
         let t = start_program(&p, 26)?;
-        sched::sleep_ns(50 * MS);
+        // As long as it takes: a busy host is many times slower than an idle one.
+        let deadline = clock::now_ns() + 5000 * MS;
+        while read_frame(info, data, 0) <= 1000 && clock::now_ns() < deadline {
+            sched::sleep_ns(MS);
+        }
         check(
             p.state() == fzkml_abi::ProcessState::Running,
             "lost it early",
