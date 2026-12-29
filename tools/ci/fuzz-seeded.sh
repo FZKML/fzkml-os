@@ -59,7 +59,9 @@ edits = [
      '!matches!(part, "." | "..")'),
     ("fzkml-pci/src/lib.rs",
      "if end > bar.size {",
-     "if false {"),
+     # A sum that overflows would panic in the parser itself, before the
+     # fuzzer's own check, so that case stays refused.
+     "if end > bar.size && bar.address.checked_add(end).is_none() {"),
     ("fzkml-virtio/src/block.rs",
      "        self.gone = true;\n",
      ""),
