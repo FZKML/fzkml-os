@@ -8,10 +8,11 @@ For the maintainer. It covers issues
 [#36](https://github.com/FZKML/fzkml-os/issues/36),
 [#38](https://github.com/FZKML/fzkml-os/issues/38) and
 [#39](https://github.com/FZKML/fzkml-os/issues/39) at `main` commit `44a322f`.
-Up to `8c42309`, one entry has changed and the number is the same:
-[#180](https://github.com/FZKML/fzkml-os/pull/180) changed the assembly of the
-BIOS loader, `real_mode` in `boot/bios/src/main.rs` (its text is `stage2.s`).
-It was merged without a sign-off.
+
+**It does not cover all unsafe code on `main` any more.** `main` at `3caf651`
+has 236 entries: 174 of the 185 below, and 62 that came with three pull requests
+merged since, without a sign-off. See
+[Merged since, not covered here](#merged-since-not-covered-here).
 
 **Status: nothing here is signed or approved.** An AI session (S02) prepared
 it. That session's reading is not the review the issues ask for. The issues
@@ -49,7 +50,7 @@ tools/ci/unsafe-signoff.sh main crates/fzkml-sync
 
 ## The sites
 
-`unsafe-inventory.txt` has 185 entries. An `asm!` inside an `unsafe` block
+`unsafe-inventory.txt` had 185 entries at `44a322f`. An `asm!` inside an `unsafe` block
 counts as two.
 
 | Issue | Paths | Entries | What to look for |
@@ -76,12 +77,12 @@ None of these is a memory error that S02 could trigger.
 | # | Finding | State |
 |---|---|---|
 | 1 | Some functions are safe to call, but their `SAFETY` comment relies on what callers pass: `arch::outb` and `inb`, `apic::wrmsr`, `mmio_read` and `mmio_write`, `cpu::write_cr4`, `clock::hpet_read` and `hpet_write`, `diag::read_u64`, `stack::run_on`, and `read` and `write` of `KernelTables` (`vm.rs`) and `KernelPages` (`heap.rs`). A new caller can break them without an entry in the inventory changing: [#184](https://github.com/FZKML/fzkml-os/pull/184) lets `write_cr4` clear bits too, and its entry stays the same. The policy does not forbid it | **Decided:** they become `unsafe fn` in a later pull request. The question named helpers that write CPU registers and I/O ports, and switch stacks. It did not name the HPET, `KernelTables` or `KernelPages` functions, so that pull request will ask about those |
-| 2 | `irq::enable`, `disable` and `wait` say `nomem`, so the compiler may move memory accesses across them. `fzkml-sync` avoids that on purpose | Fixed in [#183](https://github.com/FZKML/fzkml-os/pull/183) |
-| 3 | `SAFETY` comments are out of date: `load_idt` says vectors 32 to 255 are not present, `outb` and `inb` leave out the PIT, `halt` says there is no IDT | Fixed in #183 |
-| 4 | `stack::alloc` keeps the frames it already mapped when memory runs out half-way | Fixed in #183 |
+| 2 | `irq::enable`, `disable` and `wait` say `nomem`, so the compiler may move memory accesses across them. `fzkml-sync` avoids that on purpose | Fixed on `main` by [#183](https://github.com/FZKML/fzkml-os/pull/183) |
+| 3 | `SAFETY` comments are out of date: `load_idt` says vectors 32 to 255 are not present, `outb` and `inb` leave out the PIT, `halt` says there is no IDT | Fixed on `main` by #183 |
+| 4 | `stack::alloc` keeps the frames it already mapped when memory runs out half-way | Fixed on `main` by #183 |
 | 5 | The kernel went on booting when no-execute or write-protect was off | Fixed on the branch of this file |
 | 6 | UMIP, which ADR 0006 requires, is not turned on | Fixed on `main` by [#170](https://github.com/FZKML/fzkml-os/pull/170) |
-| 7 | An `IrqSpinLock` still counts as held when its release turns interrupts on. Harmless on `main`, which has no scheduler. With one, an interrupt that waited could not switch threads | Fixed in #183, with a test |
+| 7 | An `IrqSpinLock` still counts as held when its release turns interrupts on. It was harmless before the scheduler. With one, an interrupt that waited could not switch threads | Fixed on `main` by #183, with a test |
 | 8 | The addresses of the APICs and the HPET come from ACPI tables, and only their alignment was checked. A wrong table could make the kernel write registers into RAM | Fixed on the branch of this file: an address in RAM is refused. Test: `platform.registers-are-not-in-ram` |
 | 9 | An I/O APIC register is reached in two steps, index and then data. Nothing protects the pair. Harmless today: no handler uses it, and there is one CPU | Needs a lock with [#64](https://github.com/FZKML/fzkml-os/issues/64) or [#42](https://github.com/FZKML/fzkml-os/issues/42) |
 | 10 | `vm.rs` `set_pat_and_load` writes the PAT, flushes the caches and reloads `CR3`. Intel's manual describes a longer sequence, with caching turned off meanwhile. The comment's argument for the short one holds for one CPU only | Revisit before a second CPU starts, in #42 |
@@ -113,9 +114,23 @@ CPU since #170.
 CI does not run `fzkml-sync` under Miri. S02 did, on 2026-12-23, and it
 passed; #183 has changed the lock guard since.
 
+## Merged since, not covered here
+
+These three were merged with no key listed, so none of their unsafe code has a
+signed sign-off. This package does not review it. S02 wrote #183 and #184, so
+it could not review them anyway.
+
+| Pull request | Entries on `main` | What they are |
+|---|---|---|
+| [#183](https://github.com/FZKML/fzkml-os/pull/183) and [#184](https://github.com/FZKML/fzkml-os/pull/184), for [#40](https://github.com/FZKML/fzkml-os/issues/40) and [#46](https://github.com/FZKML/fzkml-os/issues/46) | 61 | `sched.rs` 7: the context switch, new stacks. `cpu.rs` 11: the entry to ring 3, SMAP, the vector units turned off. `usercopy.rs` 5: the copy that may fault. `vm.rs` 10: address spaces and their teardown. `frames.rs` 7: erasing frames. `irq.rs` 6, `process.rs` 1, `stack.rs` 1, `serial.rs` 1, `ktest.rs` 12 |
+| [#180](https://github.com/FZKML/fzkml-os/pull/180), for [#23](https://github.com/FZKML/fzkml-os/issues/23) | 1 | `real_mode` in `boot/bios/src/main.rs`: the BIOS loader's assembly, `stage2.s`, which now checks that a file fits in usable memory before copying it |
+
+`tools/ci/unsafe-signoff.sh main` shows these too, with the 174 others.
+
 ## When to sign
 
-The kernel pull requests #183 to #187 and #190 to #193 change or remove 10 of
-these 185 entries: three functions of `irq.rs`, `frames::alloc_zeroed`,
-`kprintln!` and one test. The other 175 stay as they are, so signing them now
-is not wasted. The new code in those pull requests needs its own sign-offs.
+The kernel pull requests still open, #185 to #187 and #190 to #193, change or
+remove none of the 174 entries, so signing them now is not wasted. They change
+six of the 61 from #183 and #184: `alloc_zeroed` and two in `free_erased`
+(`frames.rs`), `user_programs` (`ktest.rs`), `user_thread` (`process.rs`) and
+`kprintln!` (`serial.rs`). Their new code needs its own sign-offs.
