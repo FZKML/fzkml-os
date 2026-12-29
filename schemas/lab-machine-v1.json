@@ -323,7 +323,10 @@
       }
     },
     "disks": {
-      "type": "array",
+      "type": [
+        "array",
+        "null"
+      ],
       "items": {
         "type": "object",
         "additionalProperties": false,
