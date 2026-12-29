@@ -18,6 +18,11 @@ of `main`.
   boot with the real `init`.
 - **Unsafe code is unsigned.** The kernel code this rests on was merged before
   the maintainer had a signing key listed, so none of it has a signed review.
+- **Known defect in the recorded code:** in `fzkml-runtime`, code without
+  `unsafe` can unmap memory it still refers to, and the process then ends with
+  a page fault. S02 found and reproduced it. It harms only that process, so it
+  does not touch the isolation claims. The fix is in
+  [#203](https://github.com/FZKML/fzkml-os/pull/203), not merged.
 - **SMEP, SMAP and UMIP are off,** because QEMU's default CPU model has none
   of them. `tools/ci/os-kernel.sh` also runs the suite with them on.
 - **Latency** compares builds with one another and says nothing about a real
