@@ -24,8 +24,14 @@ and add a row to `TESTS`:
 
 `tools/ci/os-kernel.sh` (workflow `os-kernel`) runs the host tests, Miri,
 and the suite under OVMF and SeaBIOS from one image with both loaders.
-`selftest.fail` fails on purpose in a boot of its own, which shows that a
-failing test turns the run red and is named in the log.
+`selftest.fail` fails on purpose in a boot of its own and is named in the
+log. The script then boots it once more expecting a pass, and checks that the
+harness exits 1: that is how a failing test turns the workflow red.
+
+QEMU's default CPU has no SMEP, SMAP or UMIP, so the script also runs the
+suite with `-cpu qemu64,+smep,+smap,+umip` on both boot paths
+(`*-ktest-protection`) and requires the boot line to show all three on
+(KOS-204, ADR 0006).
 
 ## Timer and clock tests (KOS-206)
 
@@ -73,6 +79,53 @@ In the kernel, after the switch to its own tables:
 
 `cpu.stack-overflow-double-fault` now overflows a stack from `stack::alloc`
 onto its guard page, so it exercises the real stack layout.
+
+## Scheduler (KOS-209)
+
+`crates/fzkml-sched` holds the policy, fixed priority with round robin, and is
+tested on the host: a case for each rule, and random operations after which
+the running thread must be the highest-priority runnable one, no sleeper may
+be overdue and no thread may be lost (`FZKML_PROPTEST_CASES`). Miri runs the
+fixed cases.
+
+In the kernel, with a 1000 Hz timer and 10 ms turns:
+
+| Test | Checks |
+|---|---|
+| `sched.equal-threads-progress` | Four threads that never yield all make progress, and their shares of the CPU differ by at most one turn |
+| `sched.priority-preempts` | A higher-priority thread takes the CPU when it wakes, and the lower one gets nothing until it blocks |
+| `sched.set-priority` | A changed priority takes effect at once, for a waiting thread and for the caller |
+| `sched.sleep-wakes-in-time` | No sleep ends early; all end within 20 ms of their deadline and half within 2 ms, while another thread keeps the CPU busy |
+| `sched.park-and-wake` | 1000 hand-overs between two threads, a wake before the park, and a park that times out |
+| `sched.registers-survive-preemption` | Preemption at any instruction leaves the general registers as they were |
+| `sched.switch-keeps-registers` | The switch routine keeps the callee-saved registers |
+| `sched.lock-defers-preemption` | A thread that holds a spinlock is not preempted until it releases it |
+| `sched.cleanup` | 1000 short threads, then as many at once as the table holds; frames, heap and thread table end as they started |
+| `sync.lock-held-across-switch` | Yielding with a spinlock held panics (own boot) |
+| `sched.spawn-in-handler-panics`, `sched.block-in-handler-panics` | A handler can neither create a thread nor block (own boots) |
+| `sched.thread-stack-overflow` | A thread that overflows its stack hits the guard page and raises a double fault (own boot) |
+
+`tools/ci/os-kernel.sh` collects the `fzkml-sched:` lines of both boot paths,
+with each thread's counters, into `sched-progress.txt`: the evidence artifact.
+
+## User address spaces and ring 3 (KOS-303)
+
+The programs are a few instructions each, in `kernel/src/ktest.rs`, mapped
+into a process with one code, one data and one stack page.
+
+| Test | Checks |
+|---|---|
+| `user.faults-are-reported` | 17 programs that read or write kernel memory, write their own text, execute their stack or data, or run a privileged, undefined or vector instruction. Each ends with the expected FAULT report words, the kernel goes on, and every frame comes back |
+| `user.non-canonical-jump` | A jump to the first non-canonical address ends the program. Vector 13 or 14 is accepted: QEMU's TCG raises #PF where the CPU manuals say #GP |
+| `user.entry-state` | Registers, stack, flags, ring and segments on the first instruction, as ADR 0008 lists them |
+| `user.isolated-and-preempted` | Two processes that never give up the CPU keep different data at the same address, both make progress, and end when killed |
+| `user.copy` | Copies to and from user memory, and their refusal of unmapped, read-only, null, kernel, non-canonical and wrapping ranges |
+| `user.wx-walk` | In a user address space no leaf is writable and executable, and exactly the lower half is open to ring 3 |
+| `user.teardown-erases` | Destroying a process zeroes its data and page-table frames and returns every frame, table and heap block |
+
+QEMU's default CPU model has no SMEP or SMAP, so these runs do not show what
+those add. `tools/ci/os-kernel.sh` collects the `fzkml-user:` lines of both
+boot paths into `user-faults.txt`: the evidence artifact.
 
 ## Symbolising a kernel backtrace (KOS-210)
 

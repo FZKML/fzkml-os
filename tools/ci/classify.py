@@ -162,9 +162,16 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("tools/ci/dual_boot.py", ("build", "qemu", "kernel")),
     ("tools/ci/test_dual_boot.py", ("build",)),
     # BootInfo compared across the boot paths (KOS-110): run by os-kernel; its
-    # tests run in os-build.
-    ("tools/ci/bootinfo_diff.py", ("build", "kernel")),
+    # tests run in os-build. os-qemu uses it through bios_hook.py.
+    ("tools/ci/bootinfo_diff.py", ("build", "qemu", "kernel")),
     ("tools/ci/test_bootinfo_diff.py", ("build",)),
+    # Damaged images for the loaders' negative tests (KOS-104, KOS-106): run
+    # by os-qemu; its tests run in os-build.
+    ("tools/ci/damage_image.py", ("build", "qemu")),
+    ("tools/ci/test_damage_image.py", ("build",)),
+    # Firmware answers for the BIOS loader's tests (KOS-106), the same way.
+    ("tools/ci/bios_hook.py", ("build", "qemu")),
+    ("tools/ci/test_bios_hook.py", ("build",)),
     # Shared by the lane workflows: failure diagnostics (os-build, os-image,
     # os-qemu, os-kernel) and the pinned QEMU install (os-qemu, os-kernel).
     ("tools/ci/ci-diag.sh", ("build", "qemu", "image", "kernel")),
@@ -186,6 +193,8 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("tools/ci/os-repro.sh", ("repro",)),
     ("tools/ci/governance-negative.sh", ()),
     ("tools/ci/dco-negative.sh", ()),
+    # The G2 runs (KOS-312): by hand, once the code they boot is on main.
+    ("tools/ci/g2.sh", ()),
     ("tools/ci/os-deps.sh", ("deps",)),
     ("tools/ci/deps-negative.sh", ("deps",)),
     ("tools/ci/deps-tool-negative.sh", ("deps",)),
@@ -194,6 +203,11 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("tools/ci/fuzz-negative.sh", ("fuzz",)),
     ("tools/ci/os-image.sh", ("image",)),
     ("tools/ci/os-kernel.sh", ("kernel",)),
+    # The reproducible build is checked by os-image.
+    ("tools/ci/repro.sh", ("image",)),
+    ("tools/ci/repro-env.sh", ("image",)),
+    # Run by hand for gate G1, by no lane.
+    ("tools/ci/g1.sh", ()),
     # Run by os-security.yml: seeded bugs on every pull request, the rest on
     # its schedule.
     ("tools/ci/fuzz-seeded.sh", ()),
@@ -213,9 +227,13 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("crates/fzkml-boot-info/*", ("fuzz",)),
     ("crates/fzkml-elf/*", ("fuzz",)),
     ("crates/fzkml-acpi/*", ("fuzz",)),
+    ("crates/fzkml-pci/*", ("fuzz",)),
+    ("crates/fzkml-virtio/*", ("fuzz",)),
     ("crates/*/fuzz/*", ("fuzz",)),
     # Host tools.
     ("tools/qemu/*", ("build", "qemu", "image", "kernel")),
+    ("tools/crashdisk/*", ("build", "qemu")),
+    ("tools/qtest/*", ("build", "qemu")),
     ("tools/mkimage/*", ("build", "qemu", "image", "kernel", "repro")),
     ("tools/symbolize/*", ("build", "kernel")),
     ("tools/unsafe-audit/*", ("build", "unsafe")),
