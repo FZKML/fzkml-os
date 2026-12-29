@@ -9,10 +9,9 @@ For the maintainer. It covers issues
 [#38](https://github.com/FZKML/fzkml-os/issues/38) and
 [#39](https://github.com/FZKML/fzkml-os/issues/39) at `main` commit `44a322f`.
 
-**It does not cover all unsafe code on `main` any more.** `main` at `3caf651`
-has 236 entries: 174 of the 185 below, and 62 that came with three pull requests
-merged since, without a sign-off. See
-[Merged since, not covered here](#merged-since-not-covered-here).
+**`main` has grown since.** At `cf529ba` it has 348 entries: 174 of the 185
+below, and 174 that came with twelve pull requests merged without a sign-off.
+[Merged since](#merged-since) lists those and what to look for.
 
 **Status: nothing here is signed or approved.** An AI session (S02) prepared
 it. That session's reading is not the review the issues ask for. The issues
@@ -31,8 +30,8 @@ stay open until the maintainer's signature is recorded.
    can lift. Until then a missing result is a hold, not a pass.
 
 Already decided, on 2026-12-23: the functions of finding 1 become `unsafe fn`,
-in a pull request of their own after the nine held kernel pull requests, with
-its own sign-off
+in a pull request of their own, with its own sign-off, after the nine kernel
+pull requests that were held then. Those are merged, so it can come now
 ([record](https://github.com/FZKML/fzkml-os/issues/1#issuecomment-8070685532)).
 
 With a key listed:
@@ -72,7 +71,8 @@ unsafe code of `ktest.rs`.
 
 ## Findings
 
-None of these is a memory error that S02 could trigger.
+S02 could trigger a memory error with one of these, number 11. It is in user
+space, not in the kernel.
 
 | # | Finding | State |
 |---|---|---|
@@ -80,12 +80,13 @@ None of these is a memory error that S02 could trigger.
 | 2 | `irq::enable`, `disable` and `wait` say `nomem`, so the compiler may move memory accesses across them. `fzkml-sync` avoids that on purpose | Fixed on `main` by [#183](https://github.com/FZKML/fzkml-os/pull/183) |
 | 3 | `SAFETY` comments are out of date: `load_idt` says vectors 32 to 255 are not present, `outb` and `inb` leave out the PIT, `halt` says there is no IDT | Fixed on `main` by #183 |
 | 4 | `stack::alloc` keeps the frames it already mapped when memory runs out half-way | Fixed on `main` by #183 |
-| 5 | The kernel went on booting when no-execute or write-protect was off | Fixed on the branch of this file |
+| 5 | The kernel went on booting when no-execute or write-protect was off | Fixed on `main` by [#216](https://github.com/FZKML/fzkml-os/pull/216) |
 | 6 | UMIP, which ADR 0006 requires, is not turned on | Fixed on `main` by [#170](https://github.com/FZKML/fzkml-os/pull/170) |
 | 7 | An `IrqSpinLock` still counts as held when its release turns interrupts on. It was harmless before the scheduler. With one, an interrupt that waited could not switch threads | Fixed on `main` by #183, with a test |
-| 8 | The addresses of the APICs and the HPET come from ACPI tables, and only their alignment was checked. A wrong table could make the kernel write registers into RAM | Fixed on the branch of this file: an address in RAM is refused. Test: `platform.registers-are-not-in-ram` |
+| 8 | The addresses of the APICs and the HPET come from ACPI tables, and only their alignment was checked. A wrong table could make the kernel write registers into RAM | Fixed on `main` by #216: an address in RAM is refused. Test: `platform.registers-are-not-in-ram` |
 | 9 | An I/O APIC register is reached in two steps, index and then data. Nothing protects the pair. Harmless today: no handler uses it, and there is one CPU | Needs a lock with [#64](https://github.com/FZKML/fzkml-os/issues/64) or [#42](https://github.com/FZKML/fzkml-os/issues/42) |
 | 10 | `vm.rs` `set_pat_and_load` writes the PAT, flushes the caches and reloads `CR3`. Intel's manual describes a longer sequence, with caching turned off meanwhile. The comment's argument for the short one holds for one CPU only | Revisit before a second CPU starts, in #42 |
+| 11 | In `fzkml-runtime`, code without `unsafe` can unmap memory that it still has a reference to. `sys::cap_move` is safe, and `Running::destroy` deletes whatever is in the child's slot. Move the child's capability away, move the initramfs's there, call `destroy`: the `&'static [u8]` of the initramfs dangles. S02 tried it on `cf529ba` in the emulator, and the process ended with a page fault. Only the process itself is harmed | **Open,** for S03: the `SAFETY` comments of `cap_move` and `destroy` do not hold |
 
 ## Evidence for the acceptance tests
 
@@ -114,23 +115,37 @@ CPU since #170.
 CI does not run `fzkml-sync` under Miri. S02 did, on 2026-12-23, and it
 passed; #183 has changed the lock guard since.
 
-## Merged since, not covered here
+## Merged since
 
-These three were merged with no key listed, so none of their unsafe code has a
-signed sign-off. This package does not review it. S02 wrote #183 and #184, so
-it could not review them anyway.
+These were merged with no key listed, so none of their unsafe code has a signed
+sign-off. The counts are entries at `cf529ba` that were not there at `44a322f`.
 
-| Pull request | Entries on `main` | What they are |
-|---|---|---|
-| [#183](https://github.com/FZKML/fzkml-os/pull/183) and [#184](https://github.com/FZKML/fzkml-os/pull/184), for [#40](https://github.com/FZKML/fzkml-os/issues/40) and [#46](https://github.com/FZKML/fzkml-os/issues/46) | 61 | `sched.rs` 7: the context switch, new stacks. `cpu.rs` 11: the entry to ring 3, SMAP, the vector units turned off. `usercopy.rs` 5: the copy that may fault. `vm.rs` 10: address spaces and their teardown. `frames.rs` 7: erasing frames. `irq.rs` 6, `process.rs` 1, `stack.rs` 1, `serial.rs` 1, `ktest.rs` 12 |
-| [#180](https://github.com/FZKML/fzkml-os/pull/180), for [#23](https://github.com/FZKML/fzkml-os/issues/23) | 1 | `real_mode` in `boot/bios/src/main.rs`: the BIOS loader's assembly, `stage2.s`, which now checks that a file fits in usable memory before copying it |
+**S02 wrote the kernel part, so it cannot review it.** The last column says
+where a reader should look, not that S02 found it right. S02 did read
+`fzkml-runtime`, which S03 wrote; finding 11 is from there.
+
+| Paths | Entries | From | What to look for |
+|---|---|---|---|
+| `kernel/src/sched.rs`, `stack.rs` | 8 | [#183](https://github.com/FZKML/fzkml-os/pull/183) | the context switch saves what the ABI asks for; a new stack starts as the switch expects it; a stack is not freed while in use |
+| `kernel/src/irq.rs` | 6 | #183 | the three `asm!` no longer say `nomem` (finding 2) |
+| `kernel/src/cpu.rs` | 15 | #183, [#184](https://github.com/FZKML/fzkml-os/pull/184), [#193](https://github.com/FZKML/fzkml-os/pull/193) | the entry to ring 3; SMAP is off only during a copy; the vector units stay off; `random_word` uses `RDSEED` and `RDRAND` only when CPUID has them, and checks the carry flag |
+| `kernel/src/usercopy.rs` | 5 | #184 | only this copy may fault, and it goes on at the right place |
+| `kernel/src/vm.rs`, `process.rs` | 13 | #184, [#186](https://github.com/FZKML/fzkml-os/pull/186), [#190](https://github.com/FZKML/fzkml-os/pull/190), [#191](https://github.com/FZKML/fzkml-os/pull/191) | a page is unmapped and flushed before its frame is freed; no table in use is freed; user pages never map kernel memory |
+| `kernel/src/syscall.rs` | 3 | [#185](https://github.com/FZKML/fzkml-os/pull/185) | `entry` runs on the user's stack pointer for its first instructions, with interrupts off; it keeps that pointer in two global words, which is right for one CPU only (#42); the return address is canonical |
+| `kernel/src/frames.rs`, `region.rs` | 15 | #184, #190, #191, [#192](https://github.com/FZKML/fzkml-os/pull/192) | a frame is erased before it is used again; a region's frames are freed after its last mapping is gone; `SharedPage` never gives a reference to memory that a user program can write |
+| `kernel/src/init.rs`, `main.rs` | 4 | #192, #193 | the initramfs is in frames that the allocator never gets, and nobody can write it; the firmware's entropy seed is erased |
+| `kernel/src/serial.rs` | 1 | #183, [#187](https://github.com/FZKML/fzkml-os/pull/187) | the `kprintln!` macro |
+| `kernel/src/ktest.rs`, `tests/stubs/init` | 28 | all of these | test code only: the programs that run in ring 3 |
+| `crates/fzkml-runtime` | 69 | [#188](https://github.com/FZKML/fzkml-os/pull/188), through #187 | which system calls are safe functions (finding 11); the IPC buffer has one user; the heap refuses a second thread; the pointers in StartInfo |
+| `services/init`, `tests/services` | 6 | #188 and [#189](https://github.com/FZKML/fzkml-os/pull/189), through #187 | build scripts only: they choose the linker script |
+| `boot/bios/src/main.rs` | 1 | [#180](https://github.com/FZKML/fzkml-os/pull/180) | `stage2.s` checks that a file fits in usable memory before it copies it |
 
 `tools/ci/unsafe-signoff.sh main` shows these too, with the 174 others.
 
 ## When to sign
 
-The kernel pull requests still open, #185 to #187 and #190 to #193, change or
-remove none of the 174 entries, so signing them now is not wasted. They change
-six of the 61 from #183 and #184: `alloc_zeroed` and two in `free_erased`
-(`frames.rs`), `user_programs` (`ktest.rs`), `user_thread` (`process.rs`) and
-`kprintln!` (`serial.rs`). Their new code needs its own sign-offs.
+No open kernel pull request of S02 changes any of the 348 entries.
+
+Two changes are still to come and will change some: the one that makes the
+functions of finding 1 `unsafe fn`, and the fix of finding 11. Signing after
+them saves signing those entries twice. All others can be signed now.
