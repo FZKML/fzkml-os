@@ -13,4 +13,9 @@ through handles that are capabilities. It serves one archive in the format of th
 [`fzkml-vfs`](../crates/fzkml-vfs/src/lib.rs) has the rules, the messages and the client.
 FAT32 for the ESP waits for a block device (KOS-404).
 
-Planned: `stored` (KOS-408), `identity` (KOS-409), `netd` (KOS-504), `cryptod` (KOS-507), federated roles (KOS-509), `model-runtime` (KOS-605).
+[`model-runtime`](model-runtime) (KOS-605) runs the models of a list for whoever holds a
+capability to one, within the limits the list sets.
+[`fzkml-models`](../crates/fzkml-models/src/lib.rs) has the rules, the messages and the
+client. It follows ADR 0013, which is not accepted, and its only model is a stand-in.
+
+Planned: `stored` (KOS-408), `identity` (KOS-409), `netd` (KOS-504), `cryptod` (KOS-507), federated roles (KOS-509).
