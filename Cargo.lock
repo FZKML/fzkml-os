@@ -219,6 +219,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "fzkml-cap"
+version = "0.0.0"
+dependencies = [
+ "fzkml-abi",
+]
+
+[[package]]
 name = "fzkml-crashdisk"
 version = "0.1.0"
 
@@ -242,6 +249,7 @@ dependencies = [
  "fzkml-acpi",
  "fzkml-allocator",
  "fzkml-boot-info",
+ "fzkml-cap",
  "fzkml-memory",
  "fzkml-paging",
  "fzkml-sched",

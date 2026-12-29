@@ -10,15 +10,14 @@
 //! The two words the entry uses are one CPU's; SMP needs them per CPU
 //! (KOS-211).
 //!
-//! No process holds a capability until there are tables of them (KOS-305), so
-//! every call that needs one fails as it does on an empty table.
+//! Calls that need a capability are in `caps.rs`.
 
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use fzkml_abi::{EntropyState, Error, Syscall};
 use fzkml_syscall::{Kernel, Registers};
 
-use crate::{apic, clock, cpu, irq, process, sched, usercopy, vm};
+use crate::{apic, caps, clock, cpu, irq, process, sched, usercopy, vm};
 
 const MSR_EFER: u32 = 0xC000_0080;
 const MSR_STAR: u32 = 0xC000_0081;
@@ -130,13 +129,7 @@ struct Current;
 
 impl Kernel for Current {
     fn capability_call(&mut self, call: Syscall, args: &[u64; 6]) -> Result<[u64; 4], Error> {
-        Err(match (call, args[0]) {
-            // Nothing can be received yet, so there is nothing to reply to.
-            (Syscall::EpReply, _) => Error::NoReplyPending,
-            // Slot 0 is never filled, and there are no others (ADR 0007).
-            (_, 0) => Error::EmptySlot,
-            _ => Error::InvalidSlot,
-        })
+        caps::call(call, args)
     }
 
     fn yield_now(&mut self) {
