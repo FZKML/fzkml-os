@@ -12,7 +12,7 @@
 extern crate std;
 
 use fzkml_runtime::abi::{Error, ExitCause, ObjectType, ProcessState, Right, TIMEOUT_POLL};
-use fzkml_runtime::ipc::Report;
+use fzkml_runtime::ipc::{Message, Report, Transfer};
 use fzkml_runtime::spawn::{CHILD_SLOTS, Child, Grant, Running, SpawnError};
 use fzkml_runtime::sys::{self, Place};
 use fzkml_runtime::{Context, PANIC_STATUS, Slot, service, slots};
@@ -106,6 +106,7 @@ fn run(cx: &mut Context) -> Result<(), u64> {
             return Err(check + 8);
         }
     }
+    keeps_what_it_depends_on(cx, server.process())?;
     server.destroy();
     let last = cx.ipc.recv(REPORTS, TIMEOUT_POLL).map_err(|_| 40u64)?;
     let destroyed = Report::Exit {
@@ -116,6 +117,54 @@ fn run(cx: &mut Context) -> Result<(), u64> {
         return Err(41);
     }
     Ok(())
+}
+
+/// Code without `unsafe`, like this, cannot take away what references in this
+/// process point to: not by moving a capability to where it gets deleted, and
+/// not by letting somebody else write.
+fn keeps_what_it_depends_on(cx: &mut Context, child: Slot) -> Result<(), u64> {
+    const EMPTY: Slot = Slot(24);
+    const OWN: Slot = Slot(25);
+    const LENT: Slot = Slot(26);
+    const ARCHIVE: Slot = slots::FIRST_FREE;
+    let write = Right::Write.bit();
+    // `destroy` deletes what is in the child's slot.
+    for from in [child, ARCHIVE, slots::PROCESS, slots::ADDRESS_SPACE] {
+        if sys::cap_move(from, Place::Own(EMPTY)) != Err(Error::WrongType) {
+            return Err(50);
+        }
+    }
+    let mut loan = cx.memory.loan(OWN, LENT, 1).map_err(|_| 51u64)?;
+    if sys::cap_copy(OWN, Place::Own(EMPTY), write) != Err(Error::InsufficientRights)
+        || sys::cap_mint_window(OWN, Place::Own(EMPTY), write, 0, 1)
+            != Err(Error::InsufficientRights)
+    {
+        return Err(52);
+    }
+    for (slot, how, refused) in [
+        (ARCHIVE, Transfer::Move, Error::WrongType),
+        (child, Transfer::Move, Error::WrongType),
+        (OWN, Transfer::Move, Error::WrongType),
+        (OWN, Transfer::Copy, Error::InsufficientRights),
+    ] {
+        let mut m = Message::new(0, &[]).map_err(|_| 53u64)?;
+        m.attach(slot, how).map_err(|_| 53u64)?;
+        if cx.ipc.send(SERVICE, &m, TIMEOUT_POLL) != Err(refused) {
+            return Err(54);
+        }
+    }
+    // A loan still leaves its slot, and comes back.
+    let mut m = Message::new(0, &[]).map_err(|_| 55u64)?;
+    loan.lend(&mut m).map_err(|_| 55u64)?;
+    sys::cap_move(LENT, Place::Own(EMPTY)).map_err(|_| 56u64)?;
+    if loan.take_back().map_err(|_| 57u64)?.iter().any(|&b| b != 0)
+        || sys::cap_identify(EMPTY).is_ok()
+    {
+        return Err(58);
+    }
+    // It is all still there.
+    let files = fzkml_cpio::parse(cx.initramfs.ok_or(59u64)?).map_err(|_| 59u64)?;
+    files.get("echo").map(|_| ()).ok_or(60)
 }
 
 fn spawn(
