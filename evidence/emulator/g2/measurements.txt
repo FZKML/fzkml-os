@@ -1,0 +1,80 @@
+ovmf: frames total=49563 (193 MiB) free=49563 (193 MiB) largest=4096 KiB
+ovmf: fzkml-sched: thread 2.0 counted to 851736; 11 runs, 100 ticks, 10 preemptions, 100510230 ns
+ovmf: fzkml-sched: thread 3.0 counted to 856601; 11 runs, 100 ticks, 10 preemptions, 100235600 ns
+ovmf: fzkml-sched: thread 4.0 counted to 871816; 11 runs, 100 ticks, 10 preemptions, 100499130 ns
+ovmf: fzkml-sched: thread 5.0 counted to 859036; 12 runs, 100 ticks, 11 preemptions, 99653740 ns
+ovmf: fzkml-sched: low counted to 263875 when high woke, 263875 after 50 ms of high; preempted 1 times
+ovmf: fzkml-sched: 11 sleeps of 1 to 31 ms: median 940710 ns late, worst 1058470 ns, tick 1000000 ns, tolerance 20000000 ns
+ovmf: fzkml-sched: 224 register checks, 21 preemptions
+ovmf: fzkml-sched: 0 of 20 releases of an IRQ lock left a switch owed
+ovmf: fzkml-sched: 253 more threads fit, then TooManyThreads
+ovmf: fzkml-sched: 1253 threads ran; free frames 49263 -> 49263, threads 2 -> 2
+ovmf: fzkml-user: read kernel text: cause 1 vector 14 error 0x5 rip 0x400007 address 0xffffffff80000000 thread 0
+ovmf: fzkml-ipc: 1000000 calls answered, 1000000 served, last status 0, 63298 ns each
+ovmf: fzkml-ipc: latency below 50304 ns: 363704
+ovmf: fzkml-ipc: latency below 62881 ns: 421189
+ovmf: fzkml-ipc: p50 below 62881 ns
+ovmf: fzkml-ipc: latency below 75457 ns: 48154
+ovmf: fzkml-ipc: latency below 88033 ns: 34952
+ovmf: fzkml-ipc: latency below 100609 ns: 45240
+ovmf: fzkml-ipc: p90 below 100609 ns
+ovmf: fzkml-ipc: latency below 125762 ns: 46159
+ovmf: fzkml-ipc: latency below 150914 ns: 25099
+ovmf: fzkml-ipc: latency below 176067 ns: 9468
+ovmf: fzkml-ipc: p99 below 176067 ns
+ovmf: fzkml-ipc: latency below 201219 ns: 3353
+ovmf: fzkml-ipc: latency below 251524 ns: 1830
+ovmf: fzkml-ipc: p99.9 below 251524 ns
+ovmf: fzkml-ipc: latency below 301829 ns: 420
+ovmf: fzkml-ipc: latency below 352134 ns: 194
+ovmf: fzkml-ipc: latency below 402439 ns: 83
+ovmf: fzkml-ipc: latency below 503049 ns: 80
+ovmf: fzkml-ipc: latency below 603658 ns: 30
+ovmf: fzkml-ipc: latency below 704268 ns: 12
+ovmf: fzkml-ipc: latency below 804878 ns: 11
+ovmf: fzkml-ipc: latency below 1006098 ns: 9
+ovmf: fzkml-ipc: latency below 1207317 ns: 5
+ovmf: fzkml-ipc: latency below 1408537 ns: 4
+ovmf: fzkml-ipc: latency below 1609757 ns: 1
+ovmf: fzkml-ipc: latency below 2012196 ns: 3
+ovmf: fzkml-ipc: max below 2012196 ns
+seabios: frames total=61665 (240 MiB) free=61665 (240 MiB) largest=4096 KiB
+seabios: fzkml-sched: thread 2.0 counted to 794201; 11 runs, 100 ticks, 10 preemptions, 100991080 ns
+seabios: fzkml-sched: thread 3.0 counted to 790886; 11 runs, 100 ticks, 10 preemptions, 100125320 ns
+seabios: fzkml-sched: thread 4.0 counted to 818548; 11 runs, 100 ticks, 10 preemptions, 100421100 ns
+seabios: fzkml-sched: thread 5.0 counted to 821009; 12 runs, 100 ticks, 11 preemptions, 99545540 ns
+seabios: fzkml-sched: low counted to 263306 when high woke, 263306 after 50 ms of high; preempted 1 times
+seabios: fzkml-sched: 11 sleeps of 1 to 31 ms: median 650990 ns late, worst 1082540 ns, tick 1000000 ns, tolerance 20000000 ns
+seabios: fzkml-sched: 261 register checks, 20 preemptions
+seabios: fzkml-sched: 0 of 20 releases of an IRQ lock left a switch owed
+seabios: fzkml-sched: 253 more threads fit, then TooManyThreads
+seabios: fzkml-sched: 1253 threads ran; free frames 61369 -> 61369, threads 2 -> 2
+seabios: fzkml-user: read kernel text: cause 1 vector 14 error 0x5 rip 0x400007 address 0xffffffff80000000 thread 0
+seabios: fzkml-ipc: 1000000 calls answered, 1000000 served, last status 0, 62136 ns each
+seabios: fzkml-ipc: latency below 50319 ns: 467725
+seabios: fzkml-ipc: latency below 62899 ns: 325081
+seabios: fzkml-ipc: p50 below 62899 ns
+seabios: fzkml-ipc: latency below 75479 ns: 38876
+seabios: fzkml-ipc: latency below 88059 ns: 33286
+seabios: fzkml-ipc: latency below 100639 ns: 49175
+seabios: fzkml-ipc: p90 below 100639 ns
+seabios: fzkml-ipc: latency below 125799 ns: 47140
+seabios: fzkml-ipc: latency below 150959 ns: 25067
+seabios: fzkml-ipc: latency below 176119 ns: 9134
+seabios: fzkml-ipc: p99 below 176119 ns
+seabios: fzkml-ipc: latency below 201279 ns: 2753
+seabios: fzkml-ipc: latency below 251599 ns: 1224
+seabios: fzkml-ipc: p99.9 below 251599 ns
+seabios: fzkml-ipc: latency below 301918 ns: 260
+seabios: fzkml-ipc: latency below 352238 ns: 127
+seabios: fzkml-ipc: latency below 402558 ns: 58
+seabios: fzkml-ipc: latency below 503198 ns: 49
+seabios: fzkml-ipc: latency below 603837 ns: 21
+seabios: fzkml-ipc: latency below 704477 ns: 11
+seabios: fzkml-ipc: latency below 805117 ns: 2
+seabios: fzkml-ipc: latency below 1006396 ns: 4
+seabios: fzkml-ipc: latency below 1207675 ns: 4
+seabios: fzkml-ipc: latency below 1408954 ns: 1
+seabios: fzkml-ipc: latency below 2415351 ns: 1
+seabios: fzkml-ipc: latency below 4025585 ns: 1
+seabios: fzkml-ipc: max below 4025585 ns

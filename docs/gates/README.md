@@ -18,8 +18,8 @@ prints, for every open issue, what blocks it at the root.
 
 | Gate | Issue | Reproduce with | Today |
 |---|---|---|---|
-| G1 dual boot | [#30](https://github.com/FZKML/fzkml-os/issues/30) | `tools/ci/g1.sh`; ten cold boots per path on the board | emulator evidence prepared in #170; nothing physical |
-| [G2 isolation](G2.md) | [#55](https://github.com/FZKML/fzkml-os/issues/55) | `tools/ci/g2.sh` | script ready; the code it runs is not on `main` |
+| G1 dual boot | [#30](https://github.com/FZKML/fzkml-os/issues/30) | `tools/ci/g1.sh`; ten cold boots per path on the board | emulator evidence prepared; nothing physical |
+| [G2 isolation](G2.md) | [#55](https://github.com/FZKML/fzkml-os/issues/55) | `tools/ci/g2.sh` | emulator evidence prepared; not reproduced, reviewed or signed |
 | G3 native verifier | [#61](https://github.com/FZKML/fzkml-os/issues/61) | `tools/ci/g3.sh`, to be written with #59 | waits for the portable verifier upstream |
 | G4 durable node | [#74](https://github.com/FZKML/fzkml-os/issues/74) | `tools/ci/g4.sh`, to be written with #72 | waits for G3 and storage |
 | G5 distributed round | [#87](https://github.com/FZKML/fzkml-os/issues/87) | `tools/ci/g5.sh`, to be written with #86 | waits for G4 and the network |

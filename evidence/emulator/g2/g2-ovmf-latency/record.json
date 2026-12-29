@@ -1,0 +1,134 @@
+{
+  "artifacts": [
+    {
+      "bytes": 139460608,
+      "path": "target/g2/build/latency.img",
+      "role": "disk-image",
+      "sha256": "37849420bcd13a9a7c82147b19b09741cdc68a6040fa86bb35448c16357207ba",
+      "version": null
+    },
+    {
+      "bytes": 8050744,
+      "path": "target/g2/build/fzkml-kernel-release",
+      "role": "kernel",
+      "sha256": "3215985ed91fe969fdea66a4335b48ffd6fe5eeb54f91d173cb1c33302083281",
+      "version": null
+    },
+    {
+      "bytes": 272896,
+      "path": "target/g2/build/fzkml-boot-uefi.efi",
+      "role": "loader",
+      "sha256": "b379b002e2f5b6234863d2dbc845b981f88aef623c28f891b60ab11ad9ea109f",
+      "version": null
+    },
+    {
+      "bytes": 21,
+      "path": "target/g2/build/initrd.img",
+      "role": "initramfs",
+      "sha256": "88c82080db477d2a7ad7796e515678e31c2a87b836723fd2aea8460d46e9b3f0",
+      "version": null
+    }
+  ],
+  "command": [
+    "qemu-system-x86_64",
+    "-nodefaults",
+    "-machine",
+    "q35",
+    "-accel",
+    "tcg",
+    "-m",
+    "256M",
+    "-smp",
+    "1",
+    "-display",
+    "none",
+    "-monitor",
+    "none",
+    "-no-reboot",
+    "-serial",
+    "file:/tmp/claude-0/s/403575846272/scratchpad/g2ev/target/g2/g2-ovmf-latency/serial.log",
+    "-debugcon",
+    "file:/tmp/claude-0/s/403575846272/scratchpad/g2ev/target/g2/g2-ovmf-latency/firmware.log",
+    "-global",
+    "isa-debugcon.iobase=0x402",
+    "-device",
+    "isa-debug-exit,iobase=0xf4,iosize=0x04",
+    "-drive",
+    "format=raw,if=ide,snapshot=on,file=/tmp/claude-0/s/403575846272/scratchpad/g2ev/target/g2/build/latency.img",
+    "-drive",
+    "if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd",
+    "-drive",
+    "if=pflash,format=raw,unit=1,file=/tmp/claude-0/s/403575846272/scratchpad/g2ev/target/g2/g2-ovmf-latency/ovmf-vars.fd"
+  ],
+  "created_utc": "2026-12-29T19:41:17Z",
+  "entropy": {
+    "sources": "none",
+    "state": "Unavailable"
+  },
+  "environment": {
+    "harness": "fzkml-qemu",
+    "harness_version": "0.1.0",
+    "host_os": "Ubuntu 24.04.5 LTS",
+    "runner_image": null
+  },
+  "exit": {
+    "debug_exit_value": 16,
+    "duration_ms": 66502,
+    "process_exit_code": 33,
+    "timed_out": false
+  },
+  "expected_outcome": "pass",
+  "firmware": {
+    "files": [
+      {
+        "path": "/usr/share/OVMF/OVMF_CODE_4M.fd",
+        "role": "code",
+        "sha256": "ad23261d43116abc3747d59a7837fbf578c9586a8993f4eeba064cd07eccb083"
+      },
+      {
+        "path": "/usr/share/OVMF/OVMF_VARS_4M.fd",
+        "role": "vars",
+        "sha256": "5d2ac383371b408398accee7ec27c8c09ea5b74a0de0ceea6513388b15be5d1e"
+      }
+    ],
+    "name": "ovmf",
+    "pinned": true,
+    "version": "2024.02-2ubuntu0.10"
+  },
+  "machine": {
+    "accel": "tcg",
+    "cpus": 1,
+    "devices": [
+      "isa-debug-exit,iobase=0xf4,iosize=0x04",
+      "isa-debugcon,iobase=0x402",
+      "com1",
+      "ahci:raw-disk"
+    ],
+    "emulator": "qemu",
+    "emulator_version": "QEMU emulator version 8.2.2 (Debian 1:8.2.2+ds-0ubuntu1.20)",
+    "machine_type": "q35",
+    "memory_mib": 256
+  },
+  "name": "g2-ovmf-latency",
+  "outcome": "pass",
+  "panic": {
+    "detected": false,
+    "message": null
+  },
+  "payload": "kernel",
+  "record_kind": "emulator",
+  "schema_version": "1.2.0",
+  "serial": {
+    "bytes": 17381,
+    "path": "serial.log",
+    "sha256": "9cb8c571a7a582d2b15f8ea16ad5b0cd626457a0e1a7ac0fe69995a74fd26781"
+  },
+  "source_revision": "cf529ba4f9c3a0a245903584c3d9241c66344af0",
+  "source_tree_clean": true,
+  "tests": [
+    {
+      "name": "ktest.ipc.million-messages",
+      "outcome": "pass"
+    }
+  ]
+}
