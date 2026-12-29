@@ -21,6 +21,11 @@ def image() -> bytes:
     return bytes(boot) + bytes(100 * SECTOR)
 
 
+def manifest(kernel: int) -> dict:
+    sizes = {"BOOTX64.EFI": 9 << 20, "KERNEL.ELF": kernel, "INITRD.IMG": 21, "CMDLINE.TXT": 27}
+    return {"files": [{"path": f"\\FZKML\\{n}", "bytes": b} for n, b in sizes.items()]}
+
+
 def entries(data: bytes) -> list[tuple[int, int, int, int]]:
     count = struct.unpack_from("<H", data, 3)[0]
     return [bh.ENTRY.unpack_from(data, bh.TABLE_LBA * SECTOR + 24 * i) for i in range(count)]
@@ -43,7 +48,7 @@ class Code(unittest.TestCase):
 class Write(unittest.TestCase):
     def test_every_case(self):
         good = image()
-        for name, case in bh.CASES.items():
+        for name, case in bh.cases(manifest(5 << 20)).items():
             with self.subTest(name):
                 data = bh.hooked(good, case)
                 self.assertEqual(len(data), len(good))
@@ -69,6 +74,13 @@ class Write(unittest.TestCase):
         *kept, last = bh.CASES["e820-reserved-is-entry-129"].e820
         self.assertEqual(kept, bh.CASES["e820-ram-is-entry-128"].e820)
         self.assertEqual(last, (0x1010000, 0x1011000, bh.RESERVED))
+
+    def test_the_hole_after_the_files_follows_their_size(self):
+        for kernel in (1, 4096, (6 << 20) - 1, 9 << 20):
+            with self.subTest(kernel):
+                *_, hole = bh.cases(manifest(kernel))["e820-hole-after-files"].e820[:5]
+                files_end = (16 << 20) + -(-kernel // 4096) * 4096 + 2 * 4096
+                self.assertEqual(hole, (files_end + 0x10000, files_end + 0x11000, bh.RESERVED))
 
     def test_bad_input_is_refused(self):
         case, good = bh.CASES["e820-kinds"], image()
