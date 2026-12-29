@@ -86,7 +86,7 @@ space, not in the kernel.
 | 8 | The addresses of the APICs and the HPET come from ACPI tables, and only their alignment was checked. A wrong table could make the kernel write registers into RAM | Fixed on `main` by #216: an address in RAM is refused. Test: `platform.registers-are-not-in-ram` |
 | 9 | An I/O APIC register is reached in two steps, index and then data. Nothing protects the pair. Harmless today: no handler uses it, and there is one CPU | Needs a lock with [#64](https://github.com/FZKML/fzkml-os/issues/64) or [#42](https://github.com/FZKML/fzkml-os/issues/42) |
 | 10 | `vm.rs` `set_pat_and_load` writes the PAT, flushes the caches and reloads `CR3`. Intel's manual describes a longer sequence, with caching turned off meanwhile. The comment's argument for the short one holds for one CPU only | Revisit before a second CPU starts, in #42 |
-| 11 | In `fzkml-runtime`, code without `unsafe` can unmap memory that it still has a reference to. `sys::cap_move` is safe, and `Running::destroy` deletes whatever is in the child's slot. Move the child's capability away, move the initramfs's there, call `destroy`: the `&'static [u8]` of the initramfs dangles. S02 tried it on `cf529ba` in the emulator, and the process ended with a page fault. Only the process itself is harmed | **Open,** for S03: the `SAFETY` comments of `cap_move` and `destroy` do not hold |
+| 11 | In `fzkml-runtime`, code without `unsafe` can unmap memory that it still has a reference to. `sys::cap_move` is safe, and `Running::destroy` deletes whatever is in the child's slot. Move the child's capability away, move the initramfs's there, call `destroy`: the `&'static [u8]` of the initramfs dangles. S02 tried it on `cf529ba` in the emulator, and the process ended with a page fault. Only the process itself is harmed | **Open on `main`.** S03 has a fix in [#203](https://github.com/FZKML/fzkml-os/pull/203), which is not merged |
 
 ## Evidence for the acceptance tests
 
@@ -147,5 +147,6 @@ where a reader should look, not that S02 found it right. S02 did read
 No open kernel pull request of S02 changes any of the 348 entries.
 
 Two changes are still to come and will change some: the one that makes the
-functions of finding 1 `unsafe fn`, and the fix of finding 11. Signing after
-them saves signing those entries twice. All others can be signed now.
+functions of finding 1 `unsafe fn`, and #203, which fixes finding 11. Signing
+after them saves signing those entries twice: leave `crates/fzkml-runtime` until
+#203 is merged. All others can be signed now.
