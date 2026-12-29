@@ -12,7 +12,7 @@ use core::ptr::NonNull;
 use fzkml_abi::{CapEntry, Error, ObjectType, Right};
 
 use crate::ipc::{Message, Transfer};
-use crate::sys::Place;
+use crate::sys::{Identity, Place};
 use crate::{Slot, slots, sys};
 
 const PAGE: u64 = 4096;
@@ -74,16 +74,15 @@ impl Memory {
         })
     }
 
-    /// Map memory that came in a message, to write to it.
+    /// Map memory that came in a message, to write to it. Not this process's own:
+    /// the original of a region fails with `InvalidArgument`.
     #[allow(unsafe_code)]
     pub fn borrow(&mut self, region: Slot) -> Result<Borrowed, Error> {
-        let id = sys::cap_identify(region)?;
-        if id.kind != ObjectType::MemoryRegion {
-            return Err(Error::WrongType);
-        }
+        let id = foreign(region)?;
         let at = self.take(id.window)?;
         let access = Right::Read.bit() | Right::Write.bit();
-        // SAFETY: `Borrowed` never makes a reference to it.
+        // SAFETY: `Borrowed` never makes a reference to it. If it is a copy of a
+        // `Loan` of this process, `take_back` unmaps this before it gives out one.
         unsafe { sys::as_map(slots::ADDRESS_SPACE, region, at, 0, id.window, access) }?;
         Ok(Borrowed {
             at: at as *mut u8,
@@ -126,6 +125,18 @@ impl Memory {
         let len = (id.window * PAGE) as usize;
         // SAFETY: just mapped, initialised, and it stays, as above.
         Ok(unsafe { core::slice::from_raw_parts(at as *const u8, len) })
+    }
+}
+
+/// The region in a slot, if it is not the original. What is mapped through an
+/// original stays mapped when a [`Loan`] is taken back, and could be written
+/// while there is a reference to it.
+fn foreign(region: Slot) -> Result<Identity, Error> {
+    let id = sys::cap_identify(region)?;
+    match (id.kind, id.original) {
+        (ObjectType::MemoryRegion, false) => Ok(id),
+        (ObjectType::MemoryRegion, true) => Err(Error::InvalidArgument),
+        _ => Err(Error::WrongType),
     }
 }
 
@@ -180,12 +191,14 @@ impl Loan {
         // SAFETY: our own mapping is made with the capability that stays, and no
         // safe call takes an original region out of its slot. What else this
         // unmaps, nothing in this process has references to: at most a
-        // `Borrowed`, if a service lends to itself.
+        // `Borrowed`, if a service lends to itself. That was mapped through a
+        // copy, see `foreign`.
         unsafe { sys::cap_revoke(self.own) }?;
         self.out = false;
         // SAFETY: mapped in `Memory::loan`, for good, and all of it is
         // initialised. Nobody can write it now: `lend` needs `&mut self`, and no
-        // other safe call copies an original region with `WRITE`.
+        // other safe call copies an original region with `WRITE` or maps one to
+        // write to it.
         Ok(unsafe { core::slice::from_raw_parts(self.at, self.len) })
     }
 }
@@ -213,10 +226,7 @@ impl Borrowed {
     /// no new addresses.
     #[allow(unsafe_code)]
     pub fn replace(&mut self, region: Slot) -> Result<(), Error> {
-        let id = sys::cap_identify(region)?;
-        if id.kind != ObjectType::MemoryRegion {
-            return Err(Error::WrongType);
-        }
+        let id = foreign(region)?;
         let (at, pages) = (self.at as u64, self.len as u64 / PAGE);
         if id.window > pages {
             return Err(Error::InvalidArgument);

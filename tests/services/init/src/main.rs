@@ -153,9 +153,17 @@ fn keeps_what_it_depends_on(cx: &mut Context, child: Slot) -> Result<(), u64> {
             return Err(54);
         }
     }
+    // Nor can it write its own loan behind the back of a reference.
+    if cx.memory.borrow(OWN).map(|_| ()) != Err(Error::InvalidArgument) {
+        return Err(61);
+    }
     // A loan still leaves its slot, and comes back.
     let mut m = Message::new(0, &[]).map_err(|_| 55u64)?;
     loan.lend(&mut m).map_err(|_| 55u64)?;
+    let mut borrowed = cx.memory.borrow(LENT).map_err(|_| 62u64)?;
+    if borrowed.replace(OWN) != Err(Error::InvalidArgument) {
+        return Err(63);
+    }
     sys::cap_move(LENT, Place::Own(EMPTY)).map_err(|_| 56u64)?;
     if loan.take_back().map_err(|_| 57u64)?.iter().any(|&b| b != 0)
         || sys::cap_identify(EMPTY).is_ok()
