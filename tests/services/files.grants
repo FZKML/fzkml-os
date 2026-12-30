@@ -1,0 +1,4 @@
+fzkml-files 1
+client 1 boot
+client 2 boot/etc/short
+client 3 boot/etc

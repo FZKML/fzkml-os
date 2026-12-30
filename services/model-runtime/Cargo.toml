@@ -1,0 +1,25 @@
+[package]
+name = "fzkml-model-runtime"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Service: runs the models of a list, each within its limits (KOS-605)"
+
+[[bin]]
+name = "fzkml-model-runtime"
+path = "src/main.rs"
+# Freestanding binary: never built as a host test or bench harness.
+test = false
+bench = false
+
+[dependencies]
+fzkml-model-format = { path = "../../crates/fzkml-model-format" }
+fzkml-models = { path = "../../crates/fzkml-models" }
+fzkml-runtime = { path = "../../crates/fzkml-runtime" }
+fzkml-vfs = { path = "../../crates/fzkml-vfs" }
+
+[lints]
+workspace = true
