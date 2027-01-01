@@ -48,6 +48,7 @@ class Rules(unittest.TestCase):
 
     def test_parser_crate_adds_fuzz(self):
         self.assertIn("fuzz", on(classify.classify(["crates/fzkml-elf/src/lib.rs"])))
+        self.assertIn("fuzz", on(classify.classify(["crates/fzkml-cpio/src/lib.rs"])))
         self.assertNotIn("fuzz", on(classify.classify(["crates/fzkml-sync/src/lib.rs"])))
 
     def test_crate_manifest_adds_deps(self):
@@ -84,10 +85,12 @@ class Rules(unittest.TestCase):
         for path, lanes in [
             ("tools/ci/dual_boot.py", {"build", "qemu", "kernel"}),
             ("tools/ci/test_dual_boot.py", {"build"}),
-            ("tools/ci/bootinfo_diff.py", {"build", "kernel"}),
+            ("tools/ci/bootinfo_diff.py", {"build", "qemu", "kernel"}),
             ("tools/ci/test_bootinfo_diff.py", {"build"}),
             ("tools/ci/damage_image.py", {"build", "qemu"}),
             ("tools/ci/test_damage_image.py", {"build"}),
+            ("tools/ci/bios_hook.py", {"build", "qemu"}),
+            ("tools/ci/test_bios_hook.py", {"build"}),
             ("tools/ci/ci-diag.sh", {"build", "qemu", "image", "kernel"}),
             ("tools/ci/install-qemu.sh", {"qemu", "kernel"}),
         ]:

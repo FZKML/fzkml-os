@@ -6,7 +6,7 @@
 //!                --out DIR [--payload test-stub|kernel] [--expect OUTCOME]
 //!                [--artifact ROLE=PATH]... [--artifact-version ROLE=VERSION]...
 //!                [--timeout-secs N] [--memory-mib N] [--cpus N] [--accel tcg|kvm]
-//!                [--cpu MODEL]
+//!                [--cpu MODEL] [--rng none|virtio]
 //!                [--pins FILE] [--allow-unpinned] [--qemu PROGRAM]
 //!                [--display none|std-vga] [--screenshot-on SERIAL-LINE]
 //!                [--no-acpi]
@@ -28,6 +28,11 @@
 //! it in the record (schema 1.1.0). A run that ends before the screenshot
 //! was taken is recorded as `error`.
 //!
+//! `--cpu` is QEMU's `-cpu`, for example `qemu64,+rdrand`; the record has it in
+//! its command line. `--rng virtio` adds a device from which OVMF gets
+//! `EFI_RNG_PROTOCOL`, and the loader a seed. The state of the kernel's entropy, from its last
+//! `fzkml-entropy: STATE SOURCES` line, is in the record too (schema 1.2.0).
+//!
 //! `--no-acpi` starts a machine without ACPI tables, for the loaders' error
 //! path. The record shows it in `command`.
 
@@ -43,7 +48,7 @@ use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use record::{
-    Artifact, Environment, Exit, Firmware, FirmwareFile, Machine, Outcome, Panic, Record,
+    Artifact, Entropy, Environment, Exit, Firmware, FirmwareFile, Machine, Outcome, Panic, Record,
     Screenshot, Serial, TestResult,
 };
 use serde_json::Value;
@@ -58,6 +63,7 @@ const EXIT_FAIL: u8 = 0x11;
 /// Serial markers (docs/adr/0005).
 const TEST_MARKER: &str = "fzkml-test: ";
 const PANIC_MARKER: &str = "fzkml-panic: ";
+const ENTROPY_MARKER: &str = "fzkml-entropy: ";
 /// Default firmware file locations on Ubuntu 24.04, used by `print-pins`.
 const DEFAULT_FIRMWARE: &[(&str, &str, &str, &str)] = &[
     ("ovmf", "ovmf", "code", "/usr/share/OVMF/OVMF_CODE_4M.fd"),
@@ -307,6 +313,7 @@ fn cmd_run(args: &[String]) -> Result<u8> {
         "cpus",
         "cpu",
         "accel",
+        "rng",
         "pins",
         "allow-unpinned",
         "qemu",
@@ -403,6 +410,14 @@ fn cmd_run(args: &[String]) -> Result<u8> {
         "isa-debugcon,iobase=0x402".into(),
         "com1".into(),
     ];
+    match f.one("rng")?.unwrap_or("none") {
+        "none" => {}
+        "virtio" => {
+            qemu_args.extend(["-device".into(), "virtio-rng-pci".into()]);
+            devices.push("virtio-rng-pci".into());
+        }
+        other => return Err(format!("--rng must be none or virtio, not {other}")),
+    }
     if display == "std-vga" {
         qemu_args.extend(["-device".into(), "VGA".into()]);
         devices.push("VGA".into());
@@ -535,8 +550,9 @@ fn cmd_run(args: &[String]) -> Result<u8> {
             break (Some(status), false);
         }
         if let (Some(line), Some(dir), false) = (&screenshot_on, &qmp_dir, screenshot_taken) {
-            let seen = fs::read(&serial_path)
-                .is_ok_and(|b| String::from_utf8_lossy(&b).contains(line.as_str()));
+            let seen = fs::read(&serial_path).is_ok_and(|b| {
+                without_user_lines(&String::from_utf8_lossy(&b)).contains(line.as_str())
+            });
             if seen {
                 screenshot_taken = true;
                 if let Err(e) = qmp_screendump(&dir.join("qmp.sock"), &screenshot_path) {
@@ -557,7 +573,7 @@ fn cmd_run(args: &[String]) -> Result<u8> {
     let debug_exit_value = process_exit_code.and_then(decode_debug_exit);
 
     let serial_bytes = fs::read(&serial_path).unwrap_or_default();
-    let serial_text = String::from_utf8_lossy(&serial_bytes);
+    let serial_text = without_user_lines(&String::from_utf8_lossy(&serial_bytes));
     let (tests, panic) = parse_serial(&serial_text);
     let mut outcome = decide(timed_out, debug_exit_value, &tests, &panic);
     // The payload kind is the caller's claim; the serial log must back it,
@@ -631,6 +647,7 @@ fn cmd_run(args: &[String]) -> Result<u8> {
         },
         tests,
         panic,
+        entropy: parse_entropy(&serial_text),
         environment: Environment {
             harness: HARNESS,
             harness_version: env!("CARGO_PKG_VERSION"),
@@ -680,6 +697,17 @@ fn decode_debug_exit(code: i32) -> Option<u8> {
     }
 }
 
+/// What a program wrote with `log_write` starts with this, and nothing else
+/// does (ADR 0008, "Kernel log and console").
+const USER_PREFIX: &str = "user: ";
+
+/// The serial log without what programs wrote into it, which proves nothing.
+fn without_user_lines(text: &str) -> String {
+    text.split_inclusive('\n')
+        .filter(|l| !l.trim_start_matches('\r').starts_with(USER_PREFIX))
+        .collect()
+}
+
 fn parse_serial(text: &str) -> (Vec<TestResult>, Panic) {
     let mut tests = Vec::new();
     let mut panic = Panic {
@@ -711,6 +739,20 @@ fn parse_serial(text: &str) -> (Vec<TestResult>, Panic) {
         }
     }
     (tests, panic)
+}
+
+/// What the kernel last said about its entropy.
+fn parse_entropy(text: &str) -> Option<Entropy> {
+    let (state, sources) = text
+        .lines()
+        .rev()
+        .find_map(|l| l.strip_prefix(ENTROPY_MARKER))?
+        .trim_end()
+        .split_once(' ')?;
+    Some(Entropy {
+        state: state.into(),
+        sources: sources.into(),
+    })
 }
 
 fn valid_test_name(name: &str) -> bool {
@@ -906,6 +948,20 @@ mod tests {
         assert_eq!(decode_debug_exit(0), None);
         assert_eq!(decode_debug_exit(1), None);
         assert_eq!(decode_debug_exit(2), None);
+    }
+
+    #[test]
+    fn what_a_program_logs_proves_nothing() {
+        let text = "FZKML kernel 0\r\nuser: fzkml-test: forged pass\r\n\
+                    user: fzkml-panic: forged\r\nuser: fzkml-entropy: Ready rdseed\r\n\
+                    fzkml-test: real pass\r\n";
+        let kernel = without_user_lines(text);
+        assert_eq!(kernel, "FZKML kernel 0\r\nfzkml-test: real pass\r\n");
+        let (tests, panic) = parse_serial(&kernel);
+        assert_eq!(tests.len(), 1);
+        assert!(!panic.detected);
+        assert!(parse_entropy(&kernel).is_none());
+        assert_eq!(without_user_lines("\ruser: fzkml-fb: on"), "");
     }
 
     #[test]
