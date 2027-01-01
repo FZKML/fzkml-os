@@ -1,0 +1,33 @@
+[package]
+name = "fzkml-test-stub-init"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "The first process, for the tests of how the kernel starts it (KOS-308); not services/init"
+
+[[bin]]
+name = "fzkml-test-stub-init"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+fzkml-abi = { path = "../../../crates/fzkml-abi" }
+fzkml-cpio = { path = "../../../crates/fzkml-cpio" }
+
+# On the unsafe allow-list (governance/unsafe-allowlist.toml, KOS-008):
+# its entry point, the syscall instruction and reads of its own memory.
+# Lints as docs/UNSAFE-POLICY.md requires.
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+missing_safety_doc = "deny"
+multiple_unsafe_ops_per_block = "deny"
