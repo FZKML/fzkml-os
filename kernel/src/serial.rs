@@ -1,10 +1,17 @@
-//! A polled 16550 UART on COM1 and `kprintln!`, which never allocates.
+//! A polled 16550 UART on COM1, the kernel log and `kprintln!`, which never
+//! allocates.
 //!
 //! The loader may have initialised COM1; the kernel reprograms it anyway
 //! (ADR 0003, "Machine state at entry"): 115200 baud, 8 data bits, no
 //! parity, one stop bit, FIFOs on, interrupts off.
 
+use core::fmt::Write as _;
+
+use fzkml_klog::{PastEnd, Ring, User};
+use fzkml_sync::{SpinLock, SpinLockGuard};
+
 use crate::arch::{inb, outb};
+use crate::{fb, kprintln, sched};
 
 const COM1: u16 = 0x3F8;
 const DATA: u16 = COM1;
@@ -77,11 +84,68 @@ impl core::fmt::Write for Serial {
     }
 }
 
-/// Print a line to COM1 and, once it is on, the framebuffer console
-/// (KOS-108). Never allocates; formatting errors are ignored. The format is a
-/// literal and each argument an expression: the unsafe audit refuses `tt`
-/// fragments (docs/UNSAFE-POLICY.md), so named arguments (`x = 1`) are not
-/// taken; capture the variable in the string instead (`{x}`).
+// lock-order: 90. The last one: anything may print while it holds a lock.
+// Only ever tried, never waited for, so printing cannot deadlock.
+/// The kernel log (ADR 0008). Held while a line is printed.
+static LINE: SpinLock<Ring> = SpinLock::new(Ring::new());
+
+/// Where a line goes: to COM1, to the framebuffer console once it is on
+/// (KOS-108), and into the log.
+pub(crate) struct Line {
+    /// Keeps the line in one piece: the thread that prints it is not
+    /// preempted while it holds this. `None` when the lock is taken, which
+    /// on one CPU means a handler or a panic interrupted a line. It prints
+    /// all the same, but not into the log.
+    log: Option<SpinLockGuard<'static, Ring>>,
+}
+
+pub(crate) fn line() -> Line {
+    let log = LINE.try_lock();
+    if log.is_none() {
+        // The interrupted line may be a program's. What follows is the
+        // kernel's, and must not look like the rest of it.
+        let _ = Serial.write_str("\n");
+        if fb::active() {
+            let _ = fb::Console.write_str("\n");
+        }
+    }
+    Line { log }
+}
+
+impl core::fmt::Write for Line {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        let _ = Serial.write_str(s);
+        if fb::active() {
+            let _ = fb::Console.write_str(s);
+        }
+        match &mut self.log {
+            Some(log) => log.write_str(s),
+            None => Ok(()),
+        }
+    }
+}
+
+/// Print a program's record (`log_write`).
+pub(crate) fn log_write(record: &[u8]) {
+    kprintln!("{}", User(record));
+    // An interrupt during the line could not switch. Without this, a program
+    // that logs without a pause is preempted only if one comes between two
+    // records.
+    sched::resched();
+}
+
+/// Copy the log at `cursor` into `out` (`log_read`).
+pub(crate) fn log_read(cursor: u64, out: &mut [u8]) -> Result<(usize, u64), PastEnd> {
+    let read = LINE.lock().read(cursor, out);
+    sched::resched(); // as in `log_write`
+    read
+}
+
+/// Print a line to COM1, the framebuffer console and the kernel log. Never
+/// allocates; formatting errors are ignored. The format is a literal and each
+/// argument an expression: the unsafe audit refuses `tt` fragments
+/// (docs/UNSAFE-POLICY.md), so named arguments (`x = 1`) are not taken;
+/// capture the variable in the string instead (`{x}`).
 #[macro_export]
 macro_rules! kprintln {
     () => {
@@ -89,9 +153,6 @@ macro_rules! kprintln {
     };
     ($fmt:literal $(, $arg:expr)* $(,)?) => {{
         use core::fmt::Write as _;
-        let _ = writeln!($crate::serial::Serial, $fmt $(, $arg)*);
-        if $crate::fb::active() {
-            let _ = writeln!($crate::fb::Console, $fmt $(, $arg)*);
-        }
+        let _ = writeln!($crate::serial::line(), $fmt $(, $arg)*);
     }};
 }

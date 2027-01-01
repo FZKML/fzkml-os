@@ -6,6 +6,19 @@ This file serves two readers:
 
 The maintenance workflows follow it: `governance`, `os-fixtures`, `test-matrix` and `os-deps`.
 
+## What the merge gate sees
+
+`ci-summary` is the check `main` requires. It judges a lane only if `ci.yml` calls it, so every lane in `classify.py` is `called`: build, qemu, test-matrix, fixtures, deps, unsafe, fuzz, image, kernel and repro. Until this was so, `os-kernel` could still be running, or have failed, while the gate was green (pull request 159 merged that way).
+
+| Not judged by `ci-summary` | Why | Who decides |
+|---|---|---|
+| `registry` and `dco` (`governance.yml`) | `registry` also runs on issue events; `dco` only reports until `DCO_ENFORCE` is set | the maintainer may require them in the ruleset |
+| `unsafe-review` | It must run from the base branch (`pull_request_target`), which a called lane cannot | the maintainer may require it in the ruleset |
+
+Scheduled and manual runs of a lane still start from its own workflow file.
+
+`--check-contract` also refuses what would let a lane pass without running: a conditional job in a called workflow (GitHub reports the call as a success when a job was skipped; `MAY_SKIP` names the one exception) and `continue-on-error`. A pull request can edit these files and this check with them, so a change under `.github/` or to `classify.py` needs a human look.
+
 ## Lane result contract
 
 `ci.yml` calls a lane with `uses: ./.github/workflows/<lane>.yml` and today reads only `needs.<lane>.result`: success, failure, cancelled or skipped. That can't tell "passed with evidence" from "passed with nothing to check". So each lane also returns a `result` string:

@@ -1,0 +1,19 @@
+[package]
+name = "fzkml-syscall"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "System call decoding, checking and dispatch, without the CPU part, for the FZKML kernel (KOS-304)"
+
+[lib]
+bench = false
+doctest = false
+
+[dependencies]
+fzkml-abi = { path = "../fzkml-abi" }
+
+[lints]
+workspace = true

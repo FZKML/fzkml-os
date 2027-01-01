@@ -29,7 +29,7 @@
 //! those are reached through the image's own read/write data mapping.
 
 // Translating and walking have no users outside the in-kernel tests until
-// the scheduler (KOS-209).
+// there are user address spaces (KOS-303).
 #![cfg_attr(not(feature = "qemu-test"), allow(dead_code))]
 
 use core::arch::asm;
@@ -379,4 +379,249 @@ pub(crate) fn translate(virt: u64) -> Option<Mapping> {
 pub(crate) fn for_each_leaf(f: &mut dyn FnMut(Mapping)) {
     let _guard = EDIT.lock();
     kernel_space().for_each_leaf(&KernelTables, f);
+}
+
+/// Where user addresses begin and end (ADR 0006, "User range edges").
+pub(crate) const USER_START: u64 = 0x1_0000;
+pub(crate) const USER_END: u64 = 0x7FFF_FFFF_F000;
+
+/// Whether `[start, start + len)` lies in the user range.
+pub(crate) fn is_user_range(start: u64, len: u64) -> bool {
+    start >= USER_START && start.checked_add(len).is_some_and(|end| end <= USER_END)
+}
+
+/// Why a user page was not mapped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum UserMapError {
+    /// Outside the user range, or not page-aligned.
+    BadAddress,
+    OutOfFrames,
+    /// Already mapped, or both writable and executable.
+    Refused(Error),
+}
+
+/// A process's address space (KOS-303): a PML4 whose kernel half is the
+/// kernel's own, and user pages this owns. Dropping it erases and frees every
+/// frame it holds, page tables included.
+#[derive(Debug)]
+pub(crate) struct UserSpace(AddressSpace);
+
+impl UserSpace {
+    /// An address space with an empty user half; `None` without memory.
+    pub(crate) fn new() -> Option<UserSpace> {
+        let _guard = EDIT.lock();
+        let space = AddressSpace::new(&mut KernelTables).ok()?;
+        // Every kernel slot got its PDPT at boot, so these entries never
+        // change (ADR 0006, "The kernel half is shared").
+        space.share_kernel_half(&mut KernelTables, &kernel_space());
+        Some(UserSpace(space))
+    }
+
+    /// The PML4's physical address, for `CR3`.
+    pub(crate) fn root(&self) -> u64 {
+        self.0.root()
+    }
+
+    /// Map a new page at `virt` that starts with `contents` and is zero
+    /// after it. The contents are written before the page is mapped, so no
+    /// executable page is ever written.
+    #[allow(unsafe_code)]
+    pub(crate) fn map(
+        &self,
+        virt: u64,
+        flags: Flags,
+        contents: &[u8],
+    ) -> Result<u64, UserMapError> {
+        if !is_user_range(virt, PageSize::Size4K.bytes()) || contents.len() > 4096 {
+            return Err(UserMapError::BadAddress);
+        }
+        let phys = frames::alloc_zeroed().ok_or(UserMapError::OutOfFrames)?;
+        // SAFETY: the frame was just allocated and is not mapped.
+        unsafe { frames::fill(phys, contents) };
+        let flags = Flags {
+            user: true,
+            global: false,
+            borrowed: false,
+            ..flags
+        };
+        let guard = EDIT.lock();
+        let mapped = self
+            .0
+            .map(&mut KernelTables, virt, phys, PageSize::Size4K, flags);
+        drop(guard);
+        mapped.map_err(|e| {
+            // SAFETY: the frame was not mapped after all.
+            unsafe { frames::free_erased(phys) };
+            match e {
+                Error::OutOfMemory => UserMapError::OutOfFrames,
+                Error::Misaligned | Error::NonCanonical => UserMapError::BadAddress,
+                e => UserMapError::Refused(e),
+            }
+        })?;
+        Ok(phys)
+    }
+
+    /// Whether ring 3 can write every page of `[start, start + len)`, which
+    /// lies in the user range.
+    pub(crate) fn can_write(&self, start: u64, len: usize) -> bool {
+        let page = PageSize::Size4K.bytes();
+        is_user_range(start, len as u64)
+            && (start / page..(start + len as u64).div_ceil(page)).all(|p| {
+                self.translate(p * page)
+                    .is_some_and(|m| m.flags.user && m.flags.writable)
+            })
+    }
+
+    /// The page at `virt`, if it is one of a memory region that ring 3 can
+    /// read and write. To be used under the capability lock, which whoever
+    /// unmaps a page or ends a region holds too.
+    #[allow(unsafe_code)]
+    pub(crate) fn shared_page(&self, virt: u64) -> Option<frames::SharedPage> {
+        if !virt.is_multiple_of(4096) || !self.can_write(virt, 4096) {
+            return None;
+        }
+        let m = self.translate(virt).filter(|m| m.flags.borrowed)?;
+        // SAFETY: this address space maps the page for ring 3. Its region
+        // keeps the frame until every mapping of it is gone, for which the
+        // capability lock is needed, and the caller holds that.
+        Some(unsafe { frames::SharedPage::new(m.phys + (virt - m.virt)) })
+    }
+
+    /// Whether nothing is mapped in `[start, start + len)`, which is not empty
+    /// and lies in the user range, as in the functions below.
+    pub(crate) fn is_free(&self, start: u64, len: u64) -> bool {
+        self.0
+            .first_leaf(&KernelTables, start, start + len)
+            .is_none()
+    }
+
+    /// How many page tables mapping that range would take.
+    pub(crate) fn missing_tables(&self, start: u64, len: u64) -> u64 {
+        self.0.missing_tables(&KernelTables, start, start + len)
+    }
+
+    /// Make those tables. If memory runs out, those it made stay.
+    pub(crate) fn ensure_tables(&self, start: u64, len: u64) -> Result<(), Error> {
+        let _guard = EDIT.lock();
+        self.0.ensure_tables(&mut KernelTables, start, start + len)
+    }
+
+    /// Map that range, which is free and has its tables, to the frames of a
+    /// region: `frame(n)` for the page `n`. They stay the region's.
+    pub(crate) fn map_region(
+        &self,
+        start: u64,
+        len: u64,
+        flags: Flags,
+        frame: impl Fn(u64) -> u64,
+    ) {
+        let flags = Flags {
+            user: true,
+            global: false,
+            borrowed: true,
+            ..flags
+        };
+        let size = PageSize::Size4K;
+        let _guard = EDIT.lock();
+        for n in 0..len / size.bytes() {
+            let virt = start + n * size.bytes();
+            self.0
+                .map(&mut KernelTables, virt, frame(n), size, flags)
+                .expect("checked, and its tables are there");
+        }
+    }
+
+    /// Unmap whatever is in that range. The caller holds the capability lock.
+    /// Frames that are not a region's are erased and freed.
+    #[allow(unsafe_code)]
+    pub(crate) fn unmap(&self, start: u64, len: u64) {
+        let _guard = EDIT.lock();
+        self.0
+            .unmap_range(&mut KernelTables, start, start + len, &mut |m| {
+                // If another address space is loaded, this one has nothing in
+                // the TLB: loading CR3 drops all that is not global. Other
+                // CPUs need a shootdown here (KOS-211).
+                invlpg(m.virt);
+                if !m.flags.borrowed {
+                    // SAFETY: the frame was this address space's alone, no
+                    // table or TLB maps it any more, and the kernel uses pages
+                    // of a process (`shared_page`) only if they are a region's.
+                    unsafe { frames::free_erased(m.phys) };
+                }
+            });
+    }
+
+    /// The mapping that covers `virt`.
+    pub(crate) fn translate(&self, virt: u64) -> Option<Mapping> {
+        self.0.translate(&KernelTables, virt)
+    }
+
+    /// Call `f` on every leaf, the kernel half's included.
+    pub(crate) fn for_each_leaf(&self, f: &mut dyn FnMut(Mapping)) {
+        let _guard = EDIT.lock();
+        self.0.for_each_leaf(&KernelTables, f);
+    }
+}
+
+impl Drop for UserSpace {
+    #[allow(unsafe_code)]
+    fn drop(&mut self) {
+        assert_ne!(
+            current_root(),
+            self.root(),
+            "an address space was destroyed while in use"
+        );
+        // No need for `EDIT`: these tables are this value's alone, and taking
+        // them apart must not hold off other threads.
+        //
+        // SAFETY (both closures and the PML4): these frames belong to this
+        // address space alone. No CPU has it loaded (checked above; there is
+        // one CPU), no thread will load it again, because each of its threads
+        // holds a reference to it, and loading another CR3 dropped its TLB
+        // entries, none of which are global.
+        self.0.clear_user_half(
+            &mut KernelTables,
+            &mut |m| {
+                // `caps` unmaps regions when the process ends.
+                assert!(!m.flags.borrowed, "a region is mapped in a dead process");
+                // SAFETY: as above.
+                unsafe { frames::free_erased(m.phys) };
+            },
+            &mut |table| {
+                TABLES.fetch_sub(1, Relaxed);
+                // SAFETY: as above.
+                unsafe { frames::free_erased(table) };
+            },
+        );
+        TABLES.fetch_sub(1, Relaxed);
+        // SAFETY: as above.
+        unsafe { frames::free_erased(self.root()) };
+    }
+}
+
+/// The PML4 this CPU uses.
+#[allow(unsafe_code)]
+fn current_root() -> u64 {
+    let cr3: u64;
+    // SAFETY: reading CR3 has no side effects.
+    unsafe { asm!("mov {}, cr3", out(reg) cr3, options(nomem, nostack, preserves_flags)) };
+    cr3 & fzkml_paging::bits::ADDR
+}
+
+/// Use the address space at `root`, or the kernel's own if it is 0. Does
+/// nothing if it is loaded already.
+///
+/// # Safety
+///
+/// `root` is 0 or the root of a [`UserSpace`] that lives until another one is
+/// loaded.
+#[allow(unsafe_code)]
+pub(crate) unsafe fn activate(root: u64) {
+    let root = if root == 0 { ROOT.load(Relaxed) } else { root };
+    if root != current_root() {
+        // SAFETY: every address space has the kernel's half, so the code and
+        // stack in use stay mapped. The load drops all TLB entries but
+        // global ones, which are the kernel's.
+        unsafe { asm!("mov cr3, {}", in(reg) root, options(nostack, preserves_flags)) };
+    }
 }

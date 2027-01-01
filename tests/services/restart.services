@@ -1,0 +1,30 @@
+fzkml-services 1
+# KOS-310's acceptance test: `crash` faults on every run and is started again
+# until its budget is used up, while `echo` keeps answering `witness`.
+endpoint answers
+endpoint crashes
+
+service echo
+file bin/echo
+memory 1M
+slots 32
+restart never
+grant 16 answers receive
+
+service crash
+file bin/crash
+memory 1M
+slots 32
+restart on-failure 2
+grant 16 answers send
+grant 17 crashes send badge 9
+
+service witness
+file bin/witness
+memory 1M
+slots 32
+restart never
+grant 16 answers send
+grant 17 crashes receive
+
+main witness
