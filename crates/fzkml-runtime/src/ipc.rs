@@ -5,8 +5,8 @@ use fzkml_abi::{
     MSG_FLAG_CALL, MSG_FLAG_KERNEL, ReportLabel, Syscall, TRANSFER_COPY, TRANSFER_MOVE,
 };
 
-use crate::Slot;
 use crate::arch::{self, Buffer};
+use crate::{Slot, sys};
 
 /// How a capability travels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,7 +52,8 @@ impl Message {
     }
 
     /// Send a capability with it, at most [`MAX_CAPS`]. The endpoint needs
-    /// `GRANT`, and the receiver has to offer a slot.
+    /// `GRANT`, and the receiver has to offer a slot. What [`sys::cap_move`] and
+    /// [`sys::cap_copy`] refuse, sending refuses with the same errors.
     pub fn attach(&mut self, slot: Slot, how: Transfer) -> Result<(), TooLong> {
         *self.caps.get_mut(self.cap_count).ok_or(TooLong)? = CapTransfer {
             slot: slot.0,
@@ -178,15 +179,35 @@ impl Ipc {
         Ok(())
     }
 
+    /// Put a message to send in the buffer, unless it takes away or gives write
+    /// access to what this process may refer to. This looks at the slots now,
+    /// not in `attach`: what is in them can have changed.
+    fn store(&mut self, message: &Message) -> Result<(), Error> {
+        for c in &message.caps[..message.cap_count] {
+            match (sys::cap_identify(Slot(c.slot)), c.mode) {
+                (Ok(id), TRANSFER_MOVE) if !id.movable() => return Err(Error::WrongType),
+                (Ok(id), TRANSFER_COPY) if !id.copyable(id.rights) => {
+                    return Err(Error::InsufficientRights);
+                }
+                // Of a type this version does not know.
+                (Err(Error::InvalidSyscall), _) => return Err(Error::WrongType),
+                // The kernel refuses empty slots and other modes.
+                _ => {}
+            }
+        }
+        self.0.with(|b| message.store(b));
+        Ok(())
+    }
+
     /// Send, and wait until it is received.
     pub fn send(&mut self, to: Slot, message: &Message, timeout: u64) -> Result<(), Error> {
-        self.0.with(|b| message.store(b));
+        self.store(message)?;
         self.make(Syscall::EpSend, to, timeout)
     }
 
     /// Send, and wait for the reply.
     pub fn call(&mut self, to: Slot, message: &Message, timeout: u64) -> Result<Message, Error> {
-        self.0.with(|b| message.store(b));
+        self.store(message)?;
         self.make(Syscall::EpCall, to, timeout)?;
         Ok(self.0.with(|b| Message::load(b)))
     }
@@ -200,7 +221,7 @@ impl Ipc {
 
     /// Answer the call received last.
     pub fn reply(&mut self, message: &Message) -> Result<(), Error> {
-        self.0.with(|b| message.store(b));
+        self.store(message)?;
         self.make(Syscall::EpReply, Slot(0), 0)
     }
 
@@ -211,15 +232,15 @@ impl Ipc {
         from: Slot,
         timeout: u64,
     ) -> Result<Message, Error> {
-        self.0.with(|b| message.store(b));
+        self.store(message)?;
         self.make(Syscall::EpReplyRecv, from, timeout)?;
         Ok(self.0.with(|b| Message::load(b)))
     }
 
     #[allow(unsafe_code)]
     fn make(&mut self, call: Syscall, endpoint: Slot, timeout: u64) -> Result<(), Error> {
-        // SAFETY: these calls change only the IPC buffer, which nothing refers
-        // to now: `self` is borrowed.
+        // SAFETY: these calls change the IPC buffer, which nothing refers to now,
+        // because `self` is borrowed. What they send away, `store` has checked.
         unsafe { arch::syscall(call, [endpoint.into(), timeout, 0, 0, 0, 0]) }.map(|_| ())
     }
 }

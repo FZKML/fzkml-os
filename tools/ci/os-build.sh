@@ -111,6 +111,10 @@ python3 -I tools/ci/test_bios_hook.py
 step "cargo test (host crates)"
 cargo test --workspace --locked
 
+step "models of proposed formats (docs/proposals)"
+python3 -I tools/ci/test_boot_manifest.py
+python3 -I tools/ci/test_tpm_eventlog.py
+
 step "BootInfo golden fixtures (KOS-101)"
 python3 -I tools/fixtures/boot_info_vectors.py check
 
