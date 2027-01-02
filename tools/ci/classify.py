@@ -213,6 +213,8 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("tools/ci/fuzz-seeded.sh", ()),
     ("tools/ci/fuzz-corpus.sh", ()),
     ("tools/ci/test_fuzz_targets.py", ()),
+    # Runs in the job that classifies the change, so on every run.
+    ("tools/ci/test_readme_status.py", ()),
     ("tools/ci/inventory-diff.sh", ()),
     # Code that runs on the machine: kernel, loaders, drivers, services.
     ("kernel/*", ("build", "qemu", "image", "kernel", "unsafe", "repro")),

@@ -51,6 +51,9 @@ jobs:
           python3 -I -m unittest discover -s tools/ci -p 'test_classify.py'
           python3 -I -m unittest discover -s tools/ci -p 'test_ci_contract.py'
 
+      - name: The README's status agrees with the repository
+        run: python3 -I -m unittest discover -s tools/ci -p 'test_readme_status.py'
+
       - name: The lane contract matches the workflow files
         run: python3 -I tools/ci/classify.py --check-contract
 
