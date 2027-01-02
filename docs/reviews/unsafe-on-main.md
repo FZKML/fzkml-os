@@ -11,6 +11,7 @@ For the maintainer. It covers issues
 
 **`main` has grown since.** At `cf529ba` it has 348 entries: 174 of the 185
 below, and 174 that came with twelve pull requests merged without a sign-off.
+At `ae4fc89`, on 2027-01-02, the inventory is still the same.
 [Merged since](#merged-since) lists those and what to look for.
 
 **Status: nothing here is signed or approved.** An AI session (S02) prepared
@@ -146,7 +147,8 @@ where a reader should look, not that S02 found it right. S02 did read
 
 No open kernel pull request of S02 changes any of the 348 entries.
 
-Two changes are still to come and will change some: the one that makes the
-functions of finding 1 `unsafe fn`, and #203, which fixes finding 11. Signing
-after them saves signing those entries twice: leave `crates/fzkml-runtime` until
-#203 is merged. All others can be signed now.
+Two changes are still to come. #203, which fixes finding 11, changes entries of
+`crates/fzkml-runtime`, so leave that path until #203 is merged. The one that
+makes functions of finding 1 `unsafe fn` (branch
+`claude/kos-008-unsafe-fn-1798893912`) adds 28 entries and changes none, because
+the block inside each function stays the same. So all others can be signed now.
