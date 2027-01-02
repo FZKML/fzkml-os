@@ -79,3 +79,6 @@ Host-side tools.
   `fixtures-negative.sh`, and `baseline-negative.sh`. `ci/LANES.md` describes
   the result contract, the scheduled jobs, and the default-branch
   requirements.
+- `multinode/`: `cluster.py` boots several QEMU machines on one network that
+  loses, repeats, reorders or cuts traffic on purpose; `rounds.py` checks the
+  record of a round over them (KOS-511; `docs/multi-node.md`).
