@@ -77,8 +77,9 @@ mod entry {
     use super::Buffer;
     use crate::ipc::Ipc;
     use crate::log::Log;
+    use crate::memory::Memory;
     use crate::spawn::{self, Spawner};
-    use crate::start::{StartError, StartInfo, total_size};
+    use crate::start::{Stack, StartError, StartInfo, total_size};
     use crate::{BAD_START_STATUS, Context, Main, PANIC_STATUS, slots, sys};
 
     // Both sides are Rust, built by the same compiler: `service!` gives the
@@ -150,6 +151,8 @@ mod entry {
             start,
             ipc: Ipc::new(buffer),
             log: Log::new(log),
+            stack: Stack::of(start.header()),
+            memory: Memory::new(start.caps()),
             spawner: Spawner::new(),
             initramfs: initramfs.and_then(Result::ok),
         })

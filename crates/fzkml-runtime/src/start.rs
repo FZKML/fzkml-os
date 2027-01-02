@@ -136,3 +136,43 @@ impl<'a> StartInfo<'a> {
         self.caps.iter().any(|c| c.slot == slot.0)
     }
 }
+
+/// Where the first thread's stack is.
+#[derive(Clone, Copy, Debug)]
+pub struct Stack {
+    bottom: u64,
+    size: u64,
+}
+
+impl Stack {
+    /// Of a process whose creator wrote this header.
+    #[cfg_attr(not(target_os = "none"), allow(dead_code))]
+    pub(crate) fn of(header: &StartInfoHeader) -> Stack {
+        Stack {
+            bottom: header.stack_virt,
+            size: header.stack_size,
+        }
+    }
+
+    /// How much of it has been used so far, in bytes. The creator maps it as
+    /// zeroes; this finds the deepest place that no longer is one.
+    #[must_use]
+    #[allow(unsafe_code)]
+    pub fn peak(self) -> usize {
+        // Whole words only, whatever the header says.
+        let first = self.bottom.next_multiple_of(8);
+        let end = self.bottom + self.size;
+        let mut at = first;
+        while at + 8 <= end {
+            // SAFETY: aligned, and in the stack, which the creator maps for as
+            // long as the process runs. It is no Rust object: it lies below
+            // the frames in use. Any bytes are a `u64`, and the only thread
+            // that writes there is this one, which is here.
+            if unsafe { (at as *const u64).read_volatile() } != 0 {
+                break;
+            }
+            at += 8;
+        }
+        (end - at) as usize
+    }
+}

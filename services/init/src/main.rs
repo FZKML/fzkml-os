@@ -78,7 +78,13 @@ fn run(cx: &mut Context) -> Result<u64, u64> {
 
     sys::obj_create(slots::PROCESS, ObjectType::Endpoint, REPORTS, 0).map_err(|_| NO_OBJECTS)?;
     for (slot, o) in (OBJECTS..).zip(&manifest.objects) {
-        sys::obj_create(slots::PROCESS, o.kind, Slot(slot), 0).map_err(|_| NO_OBJECTS)?;
+        if o.kind == ObjectType::MemoryRegion {
+            let contents = archive.get(o.file).ok_or(NO_OBJECTS)?.data;
+            cx.spawner.region(Slot(slot), contents)
+        } else {
+            sys::obj_create(slots::PROCESS, o.kind, Slot(slot), 0)
+        }
+        .map_err(|_| NO_OBJECTS)?;
     }
     let mut all: Vec<Supervised<'_>> = (SERVICES..)
         .step_by(PER_SERVICE as usize)
@@ -164,6 +170,9 @@ impl Supervised<'_> {
             .map(|g| {
                 let (from, kind) = match g.source {
                     Source::Log => (slots::LOG, ObjectType::KernelLog),
+                    // Where `spawn` puts them.
+                    Source::Process => (Slot(self.at + 1), ObjectType::Process),
+                    Source::Space => (Slot(self.at + 2), ObjectType::AddressSpace),
                     // The kernel knows the type; this is for StartInfo.
                     Source::Object(i) => {
                         let from = Slot(OBJECTS + i as u32);

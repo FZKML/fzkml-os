@@ -1,0 +1,11 @@
+FZKML-INIT manifest services=3
+FZKML-INIT start service=verifyd run=1 left=0
+FZKML-INIT start service=client run=1 left=0
+FZKML-INIT start service=late run=1 left=1
+FZKML-INIT fault service=late run=1 vector=14 error=0x6 rip=* address=* thread=0
+FZKML-INIT start service=late run=2 left=0
+FZKML-INIT fault service=late run=2 vector=14 error=0x6 rip=* address=* thread=0
+FZKML-INIT gave-up service=late runs=2
+FZKML-INIT exit service=client run=1 status=0
+FZKML-INIT finished service=client
+FZKML-INIT stop status=0
