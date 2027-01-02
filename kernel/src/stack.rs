@@ -105,11 +105,18 @@ fn take_slot() -> Option<u64> {
 
 /// Switch to `stack` and call `f(arg)` on it, never to return. The frame
 /// chain starts afresh (RBP = 0), so backtraces end at `f`.
+///
+/// # Safety
+///
+/// `stack` must come from [`alloc`], not be freed while `f` runs, and have no
+/// other user, now or later: a [`Stack`] is `Copy`, so nothing else ensures
+/// it. What is on the current stack is never dropped, so nothing may depend on
+/// that, such as a lock that is held.
 #[allow(unsafe_code)]
-pub(crate) fn run_on(stack: Stack, f: extern "sysv64" fn(u64) -> !, arg: u64) -> ! {
-    // SAFETY: `stack.top` is the 16-byte aligned top of a mapped, unused
-    // kernel stack. Nothing on the current stack is used again: `f` never
-    // returns, and the `ud2` after the call is unreachable.
+pub(crate) unsafe fn run_on(stack: Stack, f: extern "sysv64" fn(u64) -> !, arg: u64) -> ! {
+    // SAFETY: the caller gives a mapped stack that nothing else uses, and
+    // `alloc` aligns its top to a page. Nothing on the current stack is used
+    // again: `f` never returns, and the `ud2` after the call is unreachable.
     unsafe {
         core::arch::asm!(
             "mov rsp, {top}",

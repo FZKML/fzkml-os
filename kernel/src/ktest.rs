@@ -1053,13 +1053,16 @@ fn protection_features(_: &BootInfo<'_>) -> Result<(), &'static str> {
 /// reaches the guard page faults, the page-fault frame cannot be pushed
 /// either, and the CPU raises a double fault, which runs on IST1, itself a
 /// guarded stack.
+#[allow(unsafe_code)]
 fn stack_overflow_double_fault(_: &BootInfo<'_>) -> Result<(), &'static str> {
     let st = stack::alloc(4)?;
     check(
         vm::translate(st.guard()).is_none(),
         "the guard page is mapped",
     )?;
-    stack::run_on(st, overflow, 0)
+    // SAFETY: `st` was just allocated, is never freed, and nobody else has it.
+    // No lock is held.
+    unsafe { stack::run_on(st, overflow, 0) }
 }
 
 extern "sysv64" fn overflow(_: u64) -> ! {

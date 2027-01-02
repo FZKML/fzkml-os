@@ -13,13 +13,38 @@ use fzkml_sync::{SpinLock, SpinLockGuard};
 use crate::arch::{inb, outb};
 use crate::{fb, kprintln, sched};
 
-const COM1: u16 = 0x3F8;
-const DATA: u16 = COM1;
-const INT_ENABLE: u16 = COM1 + 1;
-const FIFO_CTRL: u16 = COM1 + 2;
-const LINE_CTRL: u16 = COM1 + 3;
-const MODEM_CTRL: u16 = COM1 + 4;
-const LINE_STATUS: u16 = COM1 + 5;
+/// The registers of COM1. Some ports are another register when read, or while
+/// DLAB is set.
+#[derive(Clone, Copy, Debug)]
+#[repr(u16)]
+enum Uart {
+    /// Data; with DLAB, the divisor's low byte.
+    Data = 0x3F8,
+    /// Interrupt enable; with DLAB, the divisor's high byte.
+    IntEnable = 0x3F9,
+    /// Written: FIFO control. Read: interrupt identification.
+    FifoCtrlOrIntId = 0x3FA,
+    LineCtrl = 0x3FB,
+    ModemCtrl = 0x3FC,
+    LineStatus = 0x3FD,
+}
+
+impl Uart {
+    #[allow(unsafe_code)]
+    fn write(self, value: u8) {
+        // SAFETY: a 16550 sends and receives bytes and raises an IRQ. It
+        // never accesses memory, whatever is written to it.
+        unsafe { outb(self as u16, value) }
+    }
+
+    #[allow(unsafe_code)]
+    fn read(self) -> u8 {
+        // SAFETY: as in `write`. A read clears at most a received byte, an
+        // error or an interrupt of the UART.
+        unsafe { inb(self as u16) }
+    }
+}
+
 const LSR_THR_EMPTY: u8 = 1 << 5;
 /// Give up on a byte after this many polls, so a missing UART cannot hang
 /// the kernel before it reports anything else.
@@ -27,16 +52,15 @@ const MAX_POLLS: u32 = 100_000;
 
 /// Program COM1. Safe to call more than once.
 pub(crate) fn init() {
-    outb(INT_ENABLE, 0x00); // no UART interrupts
-    outb(LINE_CTRL, 0x80); // DLAB on
-    outb(DATA, 0x01); // divisor low: 115200 baud
-    outb(INT_ENABLE, 0x00); // divisor high
-    outb(LINE_CTRL, 0x03); // DLAB off; 8N1
-    outb(FIFO_CTRL, 0xC7); // FIFOs on and cleared, 14-byte threshold
-    outb(MODEM_CTRL, 0x03); // DTR, RTS
+    Uart::IntEnable.write(0x00); // no UART interrupts
+    Uart::LineCtrl.write(0x80); // DLAB on
+    Uart::Data.write(0x01); // divisor low: 115200 baud
+    Uart::IntEnable.write(0x00); // divisor high
+    Uart::LineCtrl.write(0x03); // DLAB off; 8N1
+    Uart::FifoCtrlOrIntId.write(0xC7); // FIFOs on and cleared, 14-byte threshold
+    Uart::ModemCtrl.write(0x03); // DTR, RTS
 }
 
-const INT_ID: u16 = COM1 + 2;
 /// MCR OUT2: on PC hardware, gates the UART's interrupt line.
 #[cfg(feature = "qemu-test")]
 const MCR_OUT2: u8 = 1 << 3;
@@ -49,23 +73,23 @@ const IER_THR_EMPTY: u8 = 1 << 1;
 /// once; [`ack_interrupt`] turns it off again.
 #[cfg(feature = "qemu-test")]
 pub(crate) fn request_tx_interrupt() {
-    outb(MODEM_CTRL, 0x03 | MCR_OUT2);
-    outb(INT_ENABLE, IER_THR_EMPTY);
+    Uart::ModemCtrl.write(0x03 | MCR_OUT2);
+    Uart::IntEnable.write(IER_THR_EMPTY);
 }
 
 /// Acknowledge a COM1 interrupt and turn UART interrupts off again.
 pub(crate) fn ack_interrupt() {
-    let _ = inb(INT_ID);
-    outb(INT_ENABLE, 0);
+    let _ = Uart::FifoCtrlOrIntId.read();
+    Uart::IntEnable.write(0);
 }
 
 fn write_byte(b: u8) {
     let mut polls = 0;
-    while inb(LINE_STATUS) & LSR_THR_EMPTY == 0 && polls < MAX_POLLS {
+    while Uart::LineStatus.read() & LSR_THR_EMPTY == 0 && polls < MAX_POLLS {
         core::hint::spin_loop();
         polls += 1;
     }
-    outb(DATA, b);
+    Uart::Data.write(b);
 }
 
 /// COM1 as a `core::fmt::Write` sink. `\n` is sent as `\r\n`.
