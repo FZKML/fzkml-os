@@ -56,6 +56,22 @@ verdict is the line `INIT-EXIT exit 0 0x0`.
 | Latency p50 / p99 / p99.9, below | 63 / 177 / 252 µs | 63 / 177 / 252 µs |
 | Longest round trip, below | 2.1 ms | 4.1 ms |
 
+## Which commits it covers
+
+The evidence is for `cf529ba`. Up to `ae4fc89` (#195, #196 and #199), `main`
+changed only under `docs/`. An assistant ran `tools/ci/g2.sh` from a clean
+clone of each on 2027-01-02:
+
+- `cf529ba`: passed; `digests.txt`, `clauses.txt` and `lifecycle.txt` equal the
+  files here.
+- `ae4fc89`: passed, with another kernel digest (`f2e8a9ec…`), because the
+  build writes the commit ID into the kernel. In the part of each kernel that
+  is loaded, test and optimised, only that ID and the 20-byte build ID differ
+  from the recorded one. Loaders and services have the recorded digests.
+
+This is again not the second person's reproduction. A later commit that changes
+code is not covered.
+
 ## Checks on the evidence itself
 
 - **Built twice:** a second clean clone at another path, with another cargo
