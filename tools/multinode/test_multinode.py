@@ -12,9 +12,11 @@ import hashlib
 import io
 import json
 import pathlib
+import socket
 import struct
 import sys
 import tempfile
+import time
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -103,7 +105,7 @@ class Faults(unittest.TestCase):
         nowhere = type("Nowhere", (), {"add": lambda *_: None})()
         s = cluster.Switch(NODES, faults, seed, lambda at, **what: notes.append(what), nowhere, nowhere)
         for port in s.ports.values():
-            port.link = type("Link", (), {"sendall": lambda _, data, to=port.name: out.append((to, data[4:]))})()
+            port.link = type("Link", (), {"send": lambda _, data, to=port.name: out.append((to, data[4:])) or len(data)})()
         return s, notes, out
 
     def frame(self, source: int, number: int, to: str = "ff:ff:ff:ff:ff:ff") -> bytes:
@@ -167,6 +169,41 @@ class Faults(unittest.TestCase):
         self.send(s, self.frame(0, 1))
         self.send(s, self.frame(2, 1), "node-c")
         self.assertEqual([to for to, _ in out], ["node-b"])
+
+
+    def test_a_node_that_does_not_read_gets_whole_frames_and_holds_up_nobody(self):
+        s, notes, _ = self.switch({})
+        ours, theirs = socket.socketpair()
+        self.addCleanup(ours.close)
+        self.addCleanup(theirs.close)
+        s.connect(s.ports["node-c"], ours)
+        began = time.monotonic()
+        sent = 0
+        while not notes:  # until nothing more fits
+            self.send(s, self.frame(0, sent) + bytes(60000))
+            sent += 1
+        self.assertLess(time.monotonic() - began, 1)
+        self.assertEqual((notes[0]["node"], notes[0]["event"]), ("node-c", "not delivered: does not receive"))
+        theirs.setblocking(False)
+        got, again = b"", 0
+        while again < 3:
+            try:
+                got += theirs.recv(65536)
+            except BlockingIOError:
+                self.send(s, self.frame(0, sent + again) + bytes(60000))
+                again += 1
+        with contextlib.suppress(BlockingIOError):
+            while True:
+                got += theirs.recv(65536)
+        numbers = []
+        while got:
+            size, got = int.from_bytes(got[:4], "big"), got[4:]
+            self.assertEqual(size, 60018)
+            self.assertGreaterEqual(len(got), size, "a frame was cut off")
+            numbers.append(int.from_bytes(got[14:18], "big"))
+            got = got[size:]
+        # The one that did not fit is gone; those before and after it are whole.
+        self.assertEqual(numbers, [*range(sent - 1), sent, sent + 1, sent + 2])
 
 
 class Round(unittest.TestCase):

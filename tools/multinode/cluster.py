@@ -100,6 +100,7 @@ class Port:
         self.mac = bytes.fromhex(node["mac"].replace(":", ""))
         self.link: socket.socket | None = None
         self.buffer = b""
+        self.unsent = b""  # the rest of a frame that is partly with the node
         self.frames = 0  # sent by this node
         self.up = True
 
@@ -111,6 +112,11 @@ class Switch:
         self.ports = {n["name"]: Port(n) for n in nodes}
         self.faults, self.seed, self.note, self.sent, self.delivered = faults, seed, note, sent, delivered
         self.held: list[tuple[float, str, int, bytes]] = []  # when, from, number, frame
+
+    def connect(self, port: Port, link: socket.socket) -> None:
+        """A node that does not read must not hold up the others."""
+        link.setblocking(False)
+        port.link, port.unsent = link, b""
 
     def hits(self, what: str, port: Port) -> bool:
         return chance(self.seed, what, port.name, port.frames) < self.faults.get(what, 0)
@@ -151,6 +157,9 @@ class Switch:
         self.held = [h for h in self.held if h[0] > now]
         for _, name, _, frame in due:
             self.deliver(name, frame, now)
+        for port in self.ports.values():
+            if port.link:
+                self.flush(port)
 
     def deliver(self, source: str, frame: bytes, now: float) -> None:
         for port in self.ports.values():
@@ -163,11 +172,29 @@ class Switch:
             if not port.link:
                 self.note(now, node=port.name, event="not delivered: no machine")
                 continue
-            try:
-                port.link.sendall(len(frame).to_bytes(4, "big") + frame)
+            if self.send(port, len(frame).to_bytes(4, "big") + frame):
                 self.delivered.add(now, frame)
-            except OSError:  # it does not read, or it is gone
+            else:  # it does not read, or it is gone
                 self.note(now, node=port.name, event="not delivered: does not receive")
+
+    def send(self, port: Port, data: bytes) -> bool:
+        """Give the node the whole frame or nothing of it."""
+        self.flush(port)
+        if port.unsent:
+            return False
+        port.unsent = data
+        self.flush(port)
+        if len(port.unsent) == len(data):
+            port.unsent = b""
+            return False
+        return True
+
+    def flush(self, port: Port) -> None:
+        try:
+            while port.unsent:
+                port.unsent = port.unsent[port.link.send(port.unsent):]
+        except OSError:
+            pass
 
 
 def command(node: dict, memory: int, folder: pathlib.Path) -> list[str]:
@@ -266,8 +293,7 @@ def run(config: dict, scenario: str, seed: str, out: pathlib.Path, seconds: floa
                 now = time.monotonic() - epoch
                 if kind == "connect":
                     link, _ = node.listener.accept()
-                    link.settimeout(1)
-                    node.port.link = link
+                    switch.connect(node.port, link)
                     select.register(link, selectors.EVENT_READ, ("frames", node))
                     continue
                 try:
