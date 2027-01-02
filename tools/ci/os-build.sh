@@ -81,7 +81,7 @@ cargo clippy -p fzkml-boot-bios --target x86_64-unknown-none --features qemu-tes
 
 # Libraries the kernel and loaders link (KOS-101 onward): lint and build
 # them for the bare-metal target too. They produce no artifact.
-guest_libs=(fzkml-abi fzkml-acpi fzkml-allocator fzkml-boot-info fzkml-cap fzkml-cpio fzkml-elf fzkml-entropy fzkml-ipc fzkml-klog fzkml-maps fzkml-memory fzkml-paging fzkml-pci fzkml-runtime fzkml-sched fzkml-supervise fzkml-syscall fzkml-verifyd fzkml-virtio)
+guest_libs=(fzkml-abi fzkml-acpi fzkml-allocator fzkml-boot-info fzkml-cap fzkml-cpio fzkml-elf fzkml-entropy fzkml-ipc fzkml-klog fzkml-maps fzkml-memory fzkml-paging fzkml-pci fzkml-runtime fzkml-sched fzkml-supervise fzkml-syscall fzkml-tensor fzkml-verifyd fzkml-virtio)
 for lib in "${guest_libs[@]}"; do
   step "cargo clippy ($lib on x86_64-unknown-none)"
   cargo clippy -p "$lib" --target x86_64-unknown-none --locked -- -D warnings
@@ -117,6 +117,9 @@ python3 -I tools/ci/test_tpm_eventlog.py
 
 step "BootInfo golden fixtures (KOS-101)"
 python3 -I tools/fixtures/boot_info_vectors.py check
+
+step "Operator vectors, from the Python reference (KOS-602)"
+python3 -I tools/ai/make_vectors.py check
 
 step "ELF corpus (KOS-102)"
 python3 -I tools/fixtures/elf_corpus.py check
