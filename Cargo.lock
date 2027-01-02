@@ -219,6 +219,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "fzkml-cap"
+version = "0.0.0"
+dependencies = [
+ "fzkml-abi",
+]
+
+[[package]]
+name = "fzkml-cpio"
+version = "0.0.0"
+
+[[package]]
+name = "fzkml-crashdisk"
+version = "0.1.0"
+
+[[package]]
 name = "fzkml-deps-ledger"
 version = "0.1.0"
 dependencies = [
@@ -231,16 +246,61 @@ name = "fzkml-elf"
 version = "0.0.0"
 
 [[package]]
+name = "fzkml-entropy"
+version = "0.0.0"
+dependencies = [
+ "fzkml-abi",
+ "sha2",
+]
+
+[[package]]
+name = "fzkml-init"
+version = "0.0.0"
+dependencies = [
+ "fzkml-cpio",
+ "fzkml-runtime",
+ "fzkml-supervise",
+]
+
+[[package]]
+name = "fzkml-ipc"
+version = "0.0.0"
+dependencies = [
+ "fzkml-abi",
+ "fzkml-cap",
+]
+
+[[package]]
 name = "fzkml-kernel"
 version = "0.0.0"
 dependencies = [
+ "fzkml-abi",
  "fzkml-acpi",
  "fzkml-allocator",
  "fzkml-boot-info",
+ "fzkml-cap",
+ "fzkml-cpio",
+ "fzkml-elf",
+ "fzkml-entropy",
+ "fzkml-ipc",
+ "fzkml-klog",
+ "fzkml-maps",
  "fzkml-memory",
  "fzkml-paging",
+ "fzkml-sched",
  "fzkml-sync",
+ "fzkml-syscall",
+ "sha2",
+ "zerocopy",
 ]
+
+[[package]]
+name = "fzkml-klog"
+version = "0.0.0"
+
+[[package]]
+name = "fzkml-maps"
+version = "0.0.0"
 
 [[package]]
 name = "fzkml-memory"
@@ -253,12 +313,17 @@ dependencies = [
 name = "fzkml-mkimage"
 version = "0.1.0"
 dependencies = [
+ "fzkml-cpio",
  "serde_json",
  "sha2",
 ]
 
 [[package]]
 name = "fzkml-paging"
+version = "0.0.0"
+
+[[package]]
+name = "fzkml-pci"
 version = "0.0.0"
 
 [[package]]
@@ -269,6 +334,36 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "fzkml-qtest"
+version = "0.1.0"
+dependencies = [
+ "fzkml-crashdisk",
+ "fzkml-pci",
+ "fzkml-virtio",
+ "serde_json",
+]
+
+[[package]]
+name = "fzkml-runtime"
+version = "0.0.0"
+dependencies = [
+ "fzkml-abi",
+ "fzkml-elf",
+ "zerocopy",
+]
+
+[[package]]
+name = "fzkml-sched"
+version = "0.0.0"
+
+[[package]]
+name = "fzkml-supervise"
+version = "0.0.0"
+dependencies = [
+ "fzkml-abi",
 ]
 
 [[package]]
@@ -287,6 +382,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "fzkml-syscall"
+version = "0.0.0"
+dependencies = [
+ "fzkml-abi",
+]
+
+[[package]]
+name = "fzkml-test-crash"
+version = "0.0.0"
+dependencies = [
+ "fzkml-runtime",
+]
+
+[[package]]
+name = "fzkml-test-echo"
+version = "0.0.0"
+dependencies = [
+ "fzkml-runtime",
+]
+
+[[package]]
+name = "fzkml-test-hello"
+version = "0.0.0"
+dependencies = [
+ "fzkml-runtime",
+]
+
+[[package]]
+name = "fzkml-test-runtime-init"
+version = "0.0.0"
+dependencies = [
+ "fzkml-cpio",
+ "fzkml-runtime",
+]
+
+[[package]]
 name = "fzkml-test-stub-boot"
 version = "0.0.0"
 dependencies = [
@@ -300,6 +431,21 @@ name = "fzkml-test-stub-efi"
 version = "0.0.0"
 
 [[package]]
+name = "fzkml-test-stub-init"
+version = "0.0.0"
+dependencies = [
+ "fzkml-abi",
+ "fzkml-cpio",
+]
+
+[[package]]
+name = "fzkml-test-witness"
+version = "0.0.0"
+dependencies = [
+ "fzkml-runtime",
+]
+
+[[package]]
 name = "fzkml-unsafe-audit"
 version = "0.1.0"
 dependencies = [
@@ -309,6 +455,13 @@ dependencies = [
  "sha2",
  "syn 2.0.119",
  "toml",
+]
+
+[[package]]
+name = "fzkml-virtio"
+version = "0.0.0"
+dependencies = [
+ "fzkml-pci",
 ]
 
 [[package]]

@@ -4,7 +4,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 pub(crate) const SCHEMA: &str = include_str!("../../../schemas/evidence-v1.json");
-pub(crate) const SCHEMA_VERSION: &str = "1.1.0";
+pub(crate) const SCHEMA_VERSION: &str = "1.2.0";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -48,6 +48,8 @@ pub(crate) struct Record {
     pub(crate) exit: Exit,
     pub(crate) tests: Vec<TestResult>,
     pub(crate) panic: Panic,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) entropy: Option<Entropy>,
     pub(crate) environment: Environment,
 }
 
@@ -121,6 +123,13 @@ pub(crate) struct TestResult {
 pub(crate) struct Panic {
     pub(crate) detected: bool,
     pub(crate) message: Option<String>,
+}
+
+/// The kernel's entropy (schema 1.2.0).
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct Entropy {
+    pub(crate) state: String,
+    pub(crate) sources: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -202,6 +211,7 @@ pub(crate) mod tests {
                 detected: false,
                 message: None,
             },
+            entropy: None,
             environment: Environment {
                 harness: "fzkml-qemu",
                 harness_version: "test",
@@ -225,6 +235,23 @@ pub(crate) mod tests {
         let mut r = sample();
         r.panic.detected = true;
         assert!(validate(&value(&r)).is_err());
+    }
+
+    #[test]
+    fn entropy_must_be_a_state_and_fit_its_sources() {
+        let with = |state: &str, sources: &str| {
+            let mut r = sample();
+            r.entropy = Some(Entropy {
+                state: state.into(),
+                sources: sources.into(),
+            });
+            validate(&value(&r)).is_ok()
+        };
+        assert!(with("Ready", "rdseed+firmware") && with("Unavailable", "none"));
+        assert!(with("TestDeterministic", "fixed-seed"));
+        assert!(!with("Good", "rdseed") && !with("Ready", "guess"));
+        // Test numbers cannot be recorded as real ones, nor the reverse.
+        assert!(!with("Ready", "fixed-seed") && !with("TestDeterministic", "rdseed"));
     }
 
     #[test]

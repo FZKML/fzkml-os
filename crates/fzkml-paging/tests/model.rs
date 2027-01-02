@@ -428,3 +428,107 @@ fn detaching_undoes_a_map_that_ran_out() {
     let d = space.detach_empty(&mut mem, v);
     assert!(d.tables[0].is_none() && d.tables[1].is_some());
 }
+
+/// Two address spaces share the kernel half; clearing the user half returns
+/// every page and table of it once, and nothing of the kernel's.
+#[test]
+fn user_half_comes_apart_and_the_kernel_half_is_shared() {
+    let mut mem = HostMemory::new();
+    let kernel = AddressSpace::new(&mut mem).unwrap();
+    kernel.ensure_slot(&mut mem, 448).unwrap();
+    let user = AddressSpace::new(&mut mem).unwrap();
+    user.share_kernel_half(&mut mem, &kernel);
+    // Mapped after the sharing, seen in both.
+    let k = slot_base(448) + 0x5000;
+    kernel
+        .map(&mut mem, k, 0x7000, PageSize::Size4K, Flags::READ_WRITE)
+        .unwrap();
+    assert_eq!(user.physical(&mem, k), Some(0x7000));
+    let before = mem.tables.len();
+
+    let u = Flags {
+        user: true,
+        ..Flags::READ_WRITE
+    };
+    let pages = [
+        (0x1_0000, PageSize::Size4K),
+        (0x1_1000, PageSize::Size4K),
+        (0x4000_0000, PageSize::Size2M),
+        (0x80_0000_0000, PageSize::Size1G),
+        (0x7FFF_FFFF_E000, PageSize::Size4K),
+    ];
+    for (n, (v, size)) in pages.into_iter().enumerate() {
+        user.map(&mut mem, v, (n as u64 + 1) << 30, size, u)
+            .unwrap();
+        assert!(kernel.translate(&mem, v).is_none());
+    }
+    let made = mem.tables.len() - before;
+    let (mut leaves, mut tables) = (Vec::new(), Vec::new());
+    user.clear_user_half(&mut mem, &mut |m| leaves.push((m.virt, m.size)), &mut |t| {
+        tables.push(t);
+    });
+    assert_eq!(leaves, pages);
+    assert_eq!(tables.len(), made);
+    for t in tables {
+        let t = mem.tables.remove(&t).expect("a table returned twice");
+        assert!(t.iter().all(|e| *e == 0), "a table still in use");
+    }
+    assert_eq!(mem.tables.len(), before);
+    assert_eq!(user.physical(&mem, k), Some(0x7000));
+}
+
+#[test]
+fn ranges_in_the_user_half() {
+    let mut mem = HostMemory::new();
+    let space = AddressSpace::new(&mut mem).unwrap();
+    let u = Flags {
+        user: true,
+        borrowed: true,
+        ..Flags::READ
+    };
+    let page = 4096;
+    // Three pages on each side of a 512 GiB boundary: two tables per level.
+    let (start, end) = ((1 << 39) - 3 * page, (1 << 39) + 3 * page);
+    assert!(space.first_leaf(&mem, 0, 1 << 47).is_none());
+    assert_eq!(space.missing_tables(&mem, start, end), 6);
+    let before = mem.tables.len();
+    space.ensure_tables(&mut mem, start, end).unwrap();
+    assert_eq!(mem.tables.len(), before + 6);
+    assert_eq!(space.missing_tables(&mem, start, end), 0);
+    // The PDPT and page directory are there for a neighbour.
+    let next = 1 << 21;
+    assert_eq!(space.missing_tables(&mem, start, end + next), 1);
+
+    let pages: Vec<u64> = (start..end).step_by(4096).collect();
+    for v in &pages {
+        space
+            .map(&mut mem, *v, *v + (7 << 30), PageSize::Size4K, u)
+            .unwrap();
+    }
+    assert_eq!(mem.tables.len(), before + 6);
+    assert_eq!(space.first_leaf(&mem, 0, 1 << 47).unwrap().virt, start);
+    assert!(space.first_leaf(&mem, 0, start).is_none());
+    assert!(space.first_leaf(&mem, end, 1 << 47).is_none());
+    assert!(space.first_leaf(&mem, start, start).is_none());
+
+    let mut gone = Vec::new();
+    space.unmap_range(&mut mem, pages[1], pages[4], &mut |m| {
+        assert!(m.flags.borrowed && m.flags.user && !m.flags.writable);
+        assert_eq!(m.phys, m.virt + (7 << 30));
+        gone.push(m.virt);
+    });
+    assert_eq!(gone, pages[1..4]);
+    gone.clear();
+    space.unmap_range(&mut mem, 0, 1 << 47, &mut |m| gone.push(m.virt));
+    assert_eq!(gone, [pages[0], pages[4], pages[5]]);
+    assert!(space.first_leaf(&mem, 0, 1 << 47).is_none());
+
+    // Without memory it fails, and what it made can be used later.
+    mem.limit = Some(mem.tables.len() + 1);
+    let far = 5 << 39;
+    assert_eq!(
+        space.ensure_tables(&mut mem, far, far + page),
+        Err(Error::OutOfMemory)
+    );
+    assert_eq!(space.missing_tables(&mem, far, far + page), 2);
+}
