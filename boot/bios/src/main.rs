@@ -296,21 +296,10 @@ fn load(handoff: u64) -> Result<core::convert::Infallible, Failure> {
     header.entropy_flags.set(entropy);
 
     // Step 4: allocations, from the usable E820 range holding the files.
-    let e820_count = usize::from(u16::from_le_bytes([h[4], h[5]])).min(E820_MAX);
-    let e820 = |i: usize| {
-        let e = &h[E820_OFFSET + 24 * i..E820_OFFSET + 24 * (i + 1)];
-        (u64_at(e, 0), u64_at(e, 8), u32_at(e, 16))
-    };
-    let region_end = (0..e820_count)
-        .map(e820)
-        .find(|&(base, len, kind)| {
-            kind == 1 && base <= FILES && base.saturating_add(len) >= files_end
-        })
-        .map(|(base, len, _)| base.saturating_add(len).min(FOUR_GIB) & !(PAGE_SIZE - 1))
-        .ok_or(Failure::text(
-            "out-of-memory",
-            "the files at 16 MiB are not in usable memory",
-        ))?;
+    let region_end = usable_end(h, files_end).ok_or(Failure::text(
+        "out-of-memory",
+        "the files at 16 MiB are not in usable memory",
+    ))?;
     let mut bump = Bump {
         next: files_end,
         end: region_end.max(files_end),
@@ -352,10 +341,8 @@ fn load(handoff: u64) -> Result<core::convert::Infallible, Failure> {
         n += 1;
         Ok(())
     };
-    for (base, len, kind) in (0..e820_count).map(e820) {
-        if len != 0 {
-            push(base, len, translate(kind))?;
-        }
+    for r in e820(h) {
+        push(r.start, r.end - r.start, r.kind)?;
     }
     for (start, end) in LOW_LOADER {
         push(start, end - start, MemoryKind::LoaderReclaimable)?;
@@ -468,6 +455,48 @@ fn load(handoff: u64) -> Result<core::convert::Infallible, Failure> {
         rdi: PHYSMAP_VIRT_BASE + bootinfo_phys,
         entry: elf.entry(),
     })
+}
+
+/// The E820 entries in the handoff block, translated.
+fn e820(h: &[u8]) -> impl Iterator<Item = Range> + '_ {
+    let count = usize::from(u16::from_le_bytes([h[4], h[5]])).min(E820_MAX);
+    let (entries, _) = h[E820_OFFSET..E820_OFFSET + 24 * count].as_chunks::<24>();
+    entries
+        .iter()
+        .map(|e| Range {
+            start: u64_at(e, 0),
+            end: u64_at(e, 0).saturating_add(u64_at(e, 8)),
+            kind: translate(u32_at(e, 16)),
+        })
+        .filter(|r| r.start < r.end)
+}
+
+/// Where the usable memory that holds `FILES..files_end` ends, at most
+/// 4 GiB. `None` if any of it is not usable. It looks at the canonical map,
+/// so a stricter entry that overlaps usable memory counts (ADR 0003).
+/// Not inlined, to give its stack back before the page tables are built.
+#[inline(never)]
+fn usable_end(h: &[u8], files_end: u64) -> Option<u64> {
+    let mut ranges = [Range {
+        start: 0,
+        end: 0,
+        kind: MemoryKind::Reserved,
+    }; E820_MAX];
+    let mut n = 0;
+    for (slot, r) in ranges.iter_mut().zip(e820(h)) {
+        *slot = r;
+        n += 1;
+    }
+    let mut points = [0u64; 2 * E820_MAX];
+    let mut map = [MemoryMapEntry::new(0, 0, MemoryKind::Reserved); 2 * E820_MAX];
+    let count = build_map(&ranges[..n], &mut points, &mut map).ok()?;
+    map[..count]
+        .iter()
+        .map(|e| (e, e.phys_start.get(), e.phys_start.get() + e.length.get()))
+        .find(|&(e, start, end)| {
+            e.memory_kind() == Some(MemoryKind::Usable) && start <= FILES && end >= files_end
+        })
+        .map(|(_, _, end)| end.min(FOUR_GIB))
 }
 
 /// E820 type to BootInfo kind (ADR 0003, "Translation rules").

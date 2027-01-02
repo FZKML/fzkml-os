@@ -1,0 +1,24 @@
+[package]
+name = "fzkml-init"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "The first process: starts and supervises the services (KOS-310)"
+
+[[bin]]
+name = "fzkml-init"
+path = "src/main.rs"
+# Freestanding binary: never built as a host test or bench harness.
+test = false
+bench = false
+
+[dependencies]
+fzkml-cpio = { path = "../../crates/fzkml-cpio" }
+fzkml-runtime = { path = "../../crates/fzkml-runtime" }
+fzkml-supervise = { path = "../../crates/fzkml-supervise" }
+
+[lints]
+workspace = true

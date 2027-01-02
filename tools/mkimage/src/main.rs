@@ -1,7 +1,8 @@
 //! fzkml-mkimage: one deterministic disk image for both boot paths
 //! (KOS-105, ADR 0004 "Disk layout").
 //!
-//! fzkml-mkimage --loader-efi FILE --kernel FILE [--initrd FILE]
+//! fzkml-mkimage --loader-efi FILE --kernel FILE
+//!               [--initrd FILE | --file NAME=PATH ...]
 //!               [--cmdline FILE] [--bios-stage1 FILE --bios-stage2 FILE]
 //!               [--esp-mib N] --out IMAGE [--manifest FILE]
 //!
@@ -14,6 +15,9 @@
 //! - partition 2, from LBA 8192: the FAT32 EFI System Partition, labelled
 //!   `FZKML`, holding `\EFI\BOOT\BOOTX64.EFI`, `\FZKML\KERNEL.ELF` and,
 //!   when given, `\FZKML\INITRD.IMG` and `\FZKML\CMDLINE.TXT`;
+//!   `--file` makes the initramfs: a cpio archive of the files given, under
+//!   the names given (KOS-308), which `--initramfs-out` also writes to a
+//!   file. `--initrd` takes one as it is;
 //! - 1 MiB after the ESP, ending with the backup GPT.
 //!
 //! The same inputs always give the same bytes: GUIDs, the volume ID,
@@ -23,6 +27,7 @@
 
 mod fat32;
 mod gpt;
+mod initramfs;
 
 use std::process::ExitCode;
 
@@ -68,7 +73,7 @@ fn main() -> ExitCode {
         Err(e) => {
             eprintln!("fzkml-mkimage: {e}");
             eprintln!(
-                "usage: fzkml-mkimage --loader-efi FILE --kernel FILE [--initrd FILE] \
+                "usage: fzkml-mkimage --loader-efi FILE --kernel FILE [--initrd FILE | --file NAME=PATH ...] \
                  [--cmdline FILE] [--bios-stage1 FILE --bios-stage2 FILE] [--esp-mib N] \
                  --out IMAGE [--manifest FILE]"
             );
@@ -89,6 +94,9 @@ struct Options {
     loader_efi: String,
     kernel: String,
     initrd: Option<String>,
+    /// Name in the initramfs, and path.
+    files: Vec<(String, String)>,
+    initramfs_out: Option<String>,
     cmdline: Option<String>,
     bios_stage1: Option<String>,
     bios_stage2: Option<String>,
@@ -109,13 +117,20 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
             .next()
             .ok_or_else(|| format!("{flag} needs a value"))?
             .clone();
-        if !seen.insert(flag.clone()) {
+        if flag != "--file" && !seen.insert(flag.clone()) {
             return Err(format!("{flag} given more than once"));
         }
         match flag.as_str() {
             "--loader-efi" => o.loader_efi = value,
             "--kernel" => o.kernel = value,
             "--initrd" => o.initrd = Some(value),
+            "--file" => {
+                let (name, path) = value
+                    .split_once('=')
+                    .ok_or_else(|| format!("--file {value}: want NAME=PATH"))?;
+                o.files.push((name.into(), path.into()));
+            }
+            "--initramfs-out" => o.initramfs_out = Some(value),
             "--cmdline" => o.cmdline = Some(value),
             "--bios-stage1" => o.bios_stage1 = Some(value),
             "--bios-stage2" => o.bios_stage2 = Some(value),
@@ -140,6 +155,12 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
     }
     if o.bios_stage1.is_some() != o.bios_stage2.is_some() {
         return Err("--bios-stage1 and --bios-stage2 go together".into());
+    }
+    if o.initrd.is_some() && !o.files.is_empty() {
+        return Err("give either --initrd or --file".into());
+    }
+    if o.initramfs_out.is_some() && o.files.is_empty() {
+        return Err("--initramfs-out needs --file".into());
     }
     Ok(o)
 }
@@ -178,6 +199,8 @@ struct Inputs {
     loader_efi: Vec<u8>,
     kernel: Vec<u8>,
     initrd: Option<Vec<u8>>,
+    /// What `--file` put into it.
+    files: Vec<(String, Vec<u8>)>,
     cmdline: Option<Vec<u8>>,
     /// Stage 1 and stage 2, or neither.
     bios: Option<(Vec<u8>, Vec<u8>)>,
@@ -187,6 +210,17 @@ struct Inputs {
 fn run(o: &Options) -> Result<(), String> {
     check_esp_mib(o.esp_mib)?;
     let esp_bytes = o.esp_mib * 1024 * 1024;
+    let files = o
+        .files
+        .iter()
+        .map(|(name, path)| Ok((name.clone(), read(path, esp_bytes)?)))
+        .collect::<Result<Vec<_>, String>>()?;
+    let made = (!files.is_empty())
+        .then(|| initramfs::build(&files))
+        .transpose()?;
+    if let (Some(path), Some(archive)) = (&o.initramfs_out, &made) {
+        std::fs::write(path, archive).map_err(|e| format!("{path}: {e}"))?;
+    }
     let inputs = Inputs {
         loader_efi: read(&o.loader_efi, esp_bytes)?,
         kernel: read(&o.kernel, esp_bytes)?,
@@ -194,7 +228,9 @@ fn run(o: &Options) -> Result<(), String> {
             .initrd
             .as_deref()
             .map(|p| read(p, esp_bytes))
-            .transpose()?,
+            .transpose()?
+            .or(made),
+        files,
         // One byte over the limit still reaches build(), which names it.
         cmdline: o
             .cmdline
@@ -377,6 +413,11 @@ fn build(i: &Inputs) -> Result<Built, String> {
             "bios_stage1": i.bios.as_ref().map(|b| digest(&b.0)),
             "bios_stage2": i.bios.as_ref().map(|b| digest(&b.1)),
         },
+        "initramfs": i
+            .files
+            .iter()
+            .map(|(name, data)| (name.clone(), digest(data)))
+            .collect::<serde_json::Map<_, _>>(),
         "layout": {
             "disk_guid": DISK_GUID.0,
             "bios_boot": {
@@ -418,6 +459,7 @@ mod tests {
             loader_efi: loader,
             kernel,
             initrd: Some(vec![7u8; 1234]),
+            files: Vec::new(),
             cmdline: Some(b"console=ttyS0".to_vec()),
             bios: None,
             esp_mib: 64,

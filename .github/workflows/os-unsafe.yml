@@ -4,9 +4,9 @@
 name: os-unsafe
 
 on:
-  push:
-    branches: [main]
-  pull_request:
+  # Pull requests and pushes to main run this through ci.yml, so that
+  # ci-summary, the required check, judges it (tools/ci/classify.py).
+  workflow_call:
   workflow_dispatch:
 
 permissions:

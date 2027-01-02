@@ -1,0 +1,13 @@
+FZKML-INIT manifest services=3
+FZKML-INIT start service=echo run=1 left=0
+FZKML-INIT start service=crash run=1 left=2
+FZKML-INIT start service=witness run=1 left=0
+FZKML-INIT fault service=crash run=1 vector=14 error=0x6 rip=* address=* thread=0
+FZKML-INIT start service=crash run=2 left=1
+FZKML-INIT fault service=crash run=2 vector=14 error=0x6 rip=* address=* thread=0
+FZKML-INIT start service=crash run=3 left=0
+FZKML-INIT fault service=crash run=3 vector=14 error=0x6 rip=* address=* thread=0
+FZKML-INIT gave-up service=crash runs=3
+FZKML-INIT exit service=witness run=1 status=0
+FZKML-INIT finished service=witness
+FZKML-INIT stop status=0

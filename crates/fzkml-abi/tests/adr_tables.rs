@@ -154,6 +154,14 @@ fn check(adr7: &str, adr8: &str) -> Check {
     )?;
     numbered(
         adr8,
+        "**Exit causes:**",
+        ExitCause::ALL
+            .iter()
+            .map(|v| (v.code(), v.name()))
+            .collect(),
+    )?;
+    numbered(
+        adr8,
         "**Entropy states**",
         EntropyState::ALL
             .iter()
@@ -301,12 +309,6 @@ fn check(adr7: &str, adr8: &str) -> Check {
         format!("**FAULT data words** (`word_count` = {FAULT_WORDS}):"),
         format!("**EXIT data words** (`word_count` = {EXIT_WORDS}):"),
         format!("| 0 | Cause: `{FAULT_CAUSE_EXCEPTION}` = CPU exception"),
-        format!(
-            "| 0 | Exit cause: `{}` = `proc_exit`; `{}` = killed; `{}` = its `Process` object was destroyed |",
-            ExitCause::Exited as u64,
-            ExitCause::Killed as u64,
-            ExitCause::Destroyed as u64
-        ),
         format!("| `abi_version` | `u32` | `{ABI_VERSION}` in v0 |"),
         format!(
             "ASCII `{}`",
@@ -356,6 +358,7 @@ fn check(adr7: &str, adr8: &str) -> Check {
             "a0 log slot; a1 buffer address; a2 length, at most {} |",
             fzkml_abi::MAX_LOG_RECORD
         ),
+        format!("at most {} bytes in\n  one call", fzkml_abi::MAX_LOG_READ),
         format!(
             "a0 buffer address; a1 length, at most {} |",
             fzkml_abi::MAX_ENTROPY
@@ -384,6 +387,7 @@ fn every_changed_row_is_noticed() {
         (8, "## Error codes"),
         (8, "## Process lifecycle"),
         (8, "**Report labels:**"),
+        (8, "**Exit causes:**"),
         (8, "**Entropy states**"),
         (8, "### The IPC buffer"),
         (8, "**Header (64 bytes):**"),
@@ -474,4 +478,6 @@ fn lookups_agree() {
     assert_eq!(Syscall::from_code(7), None);
     assert_eq!(Error::from_code(25), None);
     assert_eq!(ObjectType::from_code(0), None);
+    assert_eq!(ExitCause::from_code(1), Some(ExitCause::Exited));
+    assert_eq!(ExitCause::from_code(4), None);
 }

@@ -79,9 +79,10 @@ and changed without breaking either?
 - **v0 is unstable until gate G3** (KOS-318). It is then frozen as v1, and
   versioned from then on.
 
-**Not decided here:** what user space may assume about x87, SSE and AVX
-state (open question A1). v0 is built so that nothing depends on the
-answer.
+- **User code has no x87, SSE or AVX unless its process opts in.** By
+  default those instructions fault. The kernel saves the state on a switch
+  only for processes that opted in (see "Vector state"). v0 has no way to
+  opt in yet; KOS-606 adds it.
 
 ## Conventions
 
@@ -164,9 +165,9 @@ contract.
   SysV calls. Entry to a new thread is plain SysV ("Machine state at user
   entry").
 - **Vector state.** No syscall takes an argument or returns a result in an
-  x87, SSE or AVX register. Whether the kernel preserves those registers
-  across a syscall or a context switch is open question A1. Until it is
-  decided, user code must not rely on them being preserved.
+  x87, SSE or AVX register. A process that has not opted in cannot use
+  those registers at all. For one that has, a syscall and a context switch
+  preserve them (see "Vector state").
 
 ### Pointers into user memory
 
@@ -351,8 +352,8 @@ traffic.
 | `ep_send` | Waits for a receiver, delivers the message, returns. No reply is expected |
 | `ep_call` | Waits for a receiver, delivers the message with the `CALL` flag, then waits for the reply. The reply overwrites the caller's IPC buffer. The receiving thread now holds a **pending reply** for this caller |
 | `ep_recv` | Waits for a sender and receives its message. Fails with `InvalidState` if the thread already holds a pending reply, so a server cannot silently drop a client (A4) |
-| `ep_reply` | Delivers the reply to the thread holding the pending reply's caller, and clears it. Never blocks. Fails with `NoReplyPending` if there is none, or if the caller has been destroyed or has timed out |
-| `ep_reply_recv` | `ep_reply` if a reply is pending, then `ep_recv`, as one call. A reply that cannot be delivered is dropped, and the receive goes ahead. It fails only for reasons `ep_recv` would |
+| `ep_reply` | Delivers the reply to the thread holding the pending reply's caller, and clears it. Never blocks. Fails with `NoReplyPending` if there is none, or if the caller has been destroyed or has timed out. If the reply itself is at fault, for example with `TransferRefused`, the reply stays pending, and the server can reply again without capabilities |
+| `ep_reply_recv` | `ep_reply` if a reply is pending, then `ep_recv`, as one call. A reply that cannot be delivered is dropped, and the receive goes ahead. It fails only for reasons `ep_recv` would. The caller of a dropped reply does not wait on: its `ep_call` fails with `TransferRefused` if it offered too few slots, and otherwise with `ObjectDestroyed` |
 
 - **Queues** are first in, first out, per endpoint, for senders and for
   receivers (A5).
@@ -367,6 +368,11 @@ traffic.
   waiting calls return `ObjectDestroyed` (KOS-306's acceptance test). If
   the capability a waiting thread used is revoked, its call returns
   `Revoked` (ADR 0007).
+- **After a service restarts,** its clients can go on with the endpoint
+  capability they have if `init` owns the endpoint and gives the service a
+  capability with `RECEIVE`. A client whose call returned `ObjectDestroyed`
+  calls again: if the endpoint is gone too, that call fails with
+  `EmptySlot`.
 - **Scheduling.** A call may switch directly to the receiver (KOS-306).
   Within that, the scheduling policy is ADR 0002's.
 - **To sleep,** a thread waits with a timeout on a notification that
@@ -410,6 +416,27 @@ and its partner keeps waiting.
 - **A sender cannot set `KERNEL`.** `flags` is written only by the kernel,
   so a supervisor can tell a kernel report from a message a child forged.
 - **Registers.** v0 passes no message words in registers (A3).
+
+### Sharing memory with a client
+
+**A service must not read or write memory that a less trusted process
+owns.** When the owner deletes the region or ends, the region is unmapped
+everywhere (ADR 0007), so any client could make the service fault, and a
+fault stops the whole process (A6). The owner could also change the bytes
+while the service checks them.
+
+For a message that does not fit into the IPC buffer, the service owns the
+memory:
+
+1. The service creates the region and sends the client a copy with `READ`
+   and `WRITE` in a reply. For that, the capability the service receives
+   through needs `GRANT`.
+2. The client maps the region, writes to it and calls the service.
+3. The service revokes what is derived from its own capability
+   (`cap_revoke`), which unmaps the region from the client, and only then
+   reads it.
+
+The service pays for the region, so it needs a limit for each client.
 
 ### Notifications
 
@@ -552,8 +579,16 @@ capability is revoked, reports are dropped.
 
 | Word | Meaning |
 |---|---|
-| 0 | Exit cause: `1` = `proc_exit`; `2` = killed; `3` = its `Process` object was destroyed |
+| 0 | Exit cause, as below |
 | 1 | The status passed to `proc_exit`; 0 otherwise |
+
+**Exit causes:**
+
+| Code | Name | When |
+|---|---|---|
+| 1 | `Exited` | It called `proc_exit` |
+| 2 | `Killed` | `proc_kill` |
+| 3 | `Destroyed` | Its `Process` object was destroyed |
 
 The same cause and status are returned by `proc_status` as r1 and r2.
 
@@ -562,7 +597,9 @@ The same cause and status are returned by `proc_status` as r1 and r2.
 `init` has no supervisor and cannot be killed (ADR 0007). If any thread of
 `init` faults, or `init` exits, the kernel writes
 `INIT-EXIT <cause> <vector or status> <rip>` to the kernel log and to COM1,
-and halts. In the QEMU harness's test configuration it then writes a
+and halts. The cause is a word, `exception`, `exit` or `killed`, because the
+numbers of the FAULT and EXIT causes overlap. `<rip>` is 0 except for an
+exception. In the QEMU harness's test configuration it then writes a
 failure code to the `isa-debug-exit` port (ADR 0005), as for a BootInfo
 rejection (ADR 0003).
 
@@ -600,12 +637,49 @@ thread or a later one:
 | Other general-purpose registers | Zero |
 | `RFLAGS` | `IF` = 1, `DF` = 0, `TF` = 0, `AC` = 0, `IOPL` = 0; other defined bits clear |
 | `FS` and `GS` bases | Zero (A11) |
-| x87, SSE, AVX state, `MXCSR` | **Not decided** (A1). v0 code must not rely on any value |
+| x87, SSE, AVX state, `MXCSR` | Off: using it faults (see "Vector state"). In a process that opted in, the initial state given there |
 | Calling convention | The entry point is `extern "sysv64" fn(start: *const StartInfo) -> !`. It must not return |
 | Mapped | The ELF segments with their permissions, the stack, the StartInfo page (read-only) and the IPC buffer (read-write). Nothing else is mapped by the kernel. For `init`, the kernel also leaves a 4 KiB unmapped guard page below the 64 KiB stack |
 
 Zeroing the other registers means a child starts with no value from its
 creator or the kernel.
+
+### Vector state
+
+The maintainer decided open question A1 on 2026-12-23: **opt-in, per
+process.** "Vector state" is the x87, MMX, SSE and AVX registers with their
+control and status registers, `MXCSR` included.
+
+**Without opt-in,** the default and in v0 the only case:
+
+- User code is built soft-float, like the kernel, for a target without SSE.
+  A dependency that uses SSE on x86-64 must be built with that turned off,
+  or it cannot be used.
+- The kernel keeps x87, SSE and AVX disabled in `CR0` and `CR4` (KOS-303).
+  An instruction that uses them raises `#UD` or `#NM` and is handled like
+  any other fault in user code. The kernel's own code does not use them.
+- Nothing is saved on a switch, because there is nothing to save.
+
+**With opt-in,** which KOS-606 implements:
+
+- The creator chooses it before the process's first thread starts. It holds
+  for all its threads and cannot be changed afterwards. How it is asked for
+  (a call, a right or a field) is an amendment to this ADR in the PR that
+  implements it.
+- Every thread starts with x87 control word `0x037F`, `MXCSR` `0x1F80` and
+  all data registers zero, so it sees nothing of its creator or of another
+  process.
+- The kernel saves and restores the state eagerly, on every switch away
+  from and to such a thread, with `XSAVE` and `XRSTOR` or their variants.
+  It does not wait for the first use to fault: that leaves one process's
+  registers in the CPU while another runs, where speculation can read them
+  (CVE-2018-3665).
+- Before a thread without opt-in runs, the instructions are disabled again.
+  The registers must hold no other process's values by then.
+- The memory for the state is charged to the process and erased at
+  teardown, like the rest of its memory (A7).
+- On a CPU without `XSAVE`, opting in fails. It never gives a process
+  registers that the kernel does not save.
 
 ### StartInfo
 
@@ -631,7 +705,8 @@ validates it on entry.
 | `0x38` | 4 | `args_off` | `u32` | Offset of the argument bytes |
 | `0x3C` | 4 | `args_len` | `u32` | Their length, ≤ 4096 |
 
-**Capability entry (32 bytes)**, one for every non-empty slot at start:
+**Capability entry (32 bytes)**, one for every non-empty slot at start, in
+ascending order of the slots:
 
 | Offset | Size | Field | Type | Meaning |
 |---|---|---|---|---|
@@ -731,8 +806,20 @@ boot?", with ADR 0002's recommended default.
   (ADR 0007). A service writes its own prefix, which is not evidence of
   origin. Lifecycle events that must be attributable are written by `init`
   (KOS-310), which knows whom it started.
-- `log_read`, with `READ`, copies records from a cursor. If records have
-  been overwritten since that cursor, the next cursor skips past them.
+- **The log is lines of text**, each as it is on the serial mirror, the
+  kernel's and the programs' in the order they were printed. In a user
+  record, printable ASCII stays as it is, a backslash becomes `\\`, and
+  every other byte `\x` and two hex digits, a newline included. So one record
+  is always one line.
+- `log_read`, with `READ`, copies text from a cursor, at most 512 bytes in
+  one call. A cursor counts the bytes since boot; reading starts at 0.
+  r0 = 0 means that there is nothing new, and a cursor past the end is
+  `InvalidArgument`. If the text at the cursor has been overwritten, reading
+  goes on at the first whole line that is left. A reader sees that lines were
+  lost when r1 − r0 is not the cursor it passed.
+- **Tools that search the serial log for the kernel's lines or for harness
+  markers must skip lines that start with `user: `.** The prefix and the
+  escapes protect only a reader that heeds them.
 - **An interactive console is a user-space service** (KOS-707), which would
   be granted a serial or framebuffer device of its own.
 
@@ -774,11 +861,11 @@ boot?", with ADR 0002's recommended default.
 ## Open questions
 
 Each has a recommended default, which applies unless the named owner
-decides otherwise, except A1, which has none on purpose.
+decides otherwise. A1 is decided.
 
 | # | Question | Recommended default | Owner | Evidence needed | Needed before |
 |---|---|---|---|---|---|
-| A1 | **What may user space assume about x87, SSE and AVX state?** Options include: user code built soft-float, with no vector state saved; vector state saved and restored by the kernel on every switch (`XSAVE`/`XRSTOR`, eager); per-process opt-in. The answer decides the context-switch code (KOS-303), the entry state above, the `MXCSR` value at entry, and whether the SIMD backend (KOS-606) can exist | **None. This ADR does not decide it.** Until it is decided, no syscall uses vector registers, and test services are built soft-float like the kernel, the only configuration that is correct under every answer | Maintainer, with Session B (context switch) and Session C (first consumer) | — | KOS-303 |
+| A1 | What may user space assume about x87, SSE and AVX state? | **Decided 2026-12-23: per-process opt-in,** off by default (see "Vector state"). Not chosen: soft-float only, which rules out the SIMD backend (KOS-606), and saving the state for every process, which every switch would pay for | Maintainer | — | Decided; opt-in in KOS-606 |
 | A2 | Message bounds | 64 data words and 4 capabilities | Session B | IPC latency and message-size use in G2 | v1 freeze (G3) |
 | A3 | Message words in registers | None in v0 | Session B | G2 latency distribution | v1 freeze |
 | A4 | Several pending replies per thread (reply objects) | No: one pending reply per thread; `ep_recv` with one pending fails | Session B, with Session C | A service that needs deferred replies | v1 freeze |
@@ -792,14 +879,18 @@ decides otherwise, except A1, which has none on purpose.
 | A12 | Support window for an older ABI version after v1 | The kernel supports exactly one version until G6 | Maintainer | — | First change after G3 |
 | A13 | User link address and null guard | Set in ADR 0006; `fzkml-runtime` links at the lowest address ADR 0006 allows for images | Session B, ADR 0006 | — | KOS-309 |
 | A14 | Kernel log size and record size | 64 KiB ring, 256-byte records | Session B | Log loss in G2 runs | KOS-309 |
+| A15 | Waiting for a message and a notification at once | Not in v0: a service with both, such as a driver with clients, uses two threads | Session B, with Sessions C and D | A driver for which two threads are too many | v1 freeze |
+| A16 | Telling a process its quota and what is left of it | Not in v0: it learns the limit from `QuotaExceeded`. `proc_status` has r3 free for it | Session B, with Session C | A supervisor that has to log usage | v1 freeze |
 
 ## Consequences
 
 - KOS-304 implements the register convention, the check order and the
   dispatch table from `fzkml-abi`, and fuzzes it on the host against the
   error table.
-- KOS-303 implements the user entry state and teardown erasure, and cannot
-  finish its context switch until A1 is decided.
+- KOS-303 implements the user entry state and teardown erasure, and
+  keeps vector instructions disabled ("Vector state").
+- KOS-606 implements opting in to vector state, and amends this ADR with how
+  it is asked for.
 - KOS-306 implements rendezvous endpoints, the IPC buffer layout, the
   timeout rules and `ObjectDestroyed` on peer death.
 - KOS-309 wraps every syscall as an `extern "sysv64"` function, validates
@@ -816,7 +907,7 @@ decides otherwise, except A1, which has none on purpose.
 - The capability model, rights and the operations' semantics (ADR 0007).
 - The user address range, the null guard and frame allocation (ADR 0006).
 - Device capability details, the IOMMU and DMA (ADR 0009).
-- x87, SSE and AVX state in user space (A1).
+- How a process opts in to x87, SSE and AVX (KOS-606).
 - The entropy generator's construction (KOS-311).
 - `init`'s manifest format and restart policy (KOS-310).
 - The interactive console (KOS-707).

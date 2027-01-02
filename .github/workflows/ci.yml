@@ -6,8 +6,9 @@
 # succeeded and every other one was skipped, and it refuses a missing,
 # unknown or malformed state. A selected `planned` lane, which has no
 # workflow on this branch yet, is named as a coverage gap. Pushes to main and
-# manual runs take every lane. `governance` (registry, DCO) runs separately
-# on every pull request and is required on its own.
+# manual runs take every lane. `governance` (registry, DCO) and
+# `unsafe-review` run separately on every pull request; ci-summary cannot
+# see them (tools/ci/LANES.md).
 name: ci
 
 on:
@@ -33,6 +34,12 @@ jobs:
       qemu: ${{ steps.classify.outputs.qemu }}
       test-matrix: ${{ steps.classify.outputs.test-matrix }}
       fixtures: ${{ steps.classify.outputs.fixtures }}
+      deps: ${{ steps.classify.outputs.deps }}
+      unsafe: ${{ steps.classify.outputs.unsafe }}
+      fuzz: ${{ steps.classify.outputs.fuzz }}
+      image: ${{ steps.classify.outputs.image }}
+      kernel: ${{ steps.classify.outputs.kernel }}
+      repro: ${{ steps.classify.outputs.repro }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -80,8 +87,38 @@ jobs:
     if: needs.classify.outputs.fixtures == 'true'
     uses: ./.github/workflows/os-fixtures.yml
 
+  deps:
+    needs: classify
+    if: needs.classify.outputs.deps == 'true'
+    uses: ./.github/workflows/os-deps.yml
+
+  unsafe:
+    needs: classify
+    if: needs.classify.outputs.unsafe == 'true'
+    uses: ./.github/workflows/os-unsafe.yml
+
+  fuzz:
+    needs: classify
+    if: needs.classify.outputs.fuzz == 'true'
+    uses: ./.github/workflows/os-fuzz.yml
+
+  image:
+    needs: classify
+    if: needs.classify.outputs.image == 'true'
+    uses: ./.github/workflows/os-image.yml
+
+  kernel:
+    needs: classify
+    if: needs.classify.outputs.kernel == 'true'
+    uses: ./.github/workflows/os-kernel.yml
+
+  repro:
+    needs: classify
+    if: needs.classify.outputs.repro == 'true'
+    uses: ./.github/workflows/os-repro.yml
+
   ci-summary:
-    needs: [classify, build, qemu, test-matrix, fixtures]
+    needs: [classify, build, qemu, test-matrix, fixtures, deps, unsafe, fuzz, image, kernel, repro]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5

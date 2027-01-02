@@ -5,14 +5,10 @@
 //! the interrupted stack, and must not print: `kprintln!` polls the UART
 //! the interrupted code may be in the middle of using.
 
-// Until the scheduler (KOS-209) uses the timer and interrupts, only the
-// in-kernel tests do.
-#![cfg_attr(not(feature = "qemu-test"), allow(dead_code))]
-
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use crate::apic::{self, ISA_BASE, PIC_BASE, SPURIOUS_VECTOR};
-use crate::serial;
+use crate::{sched, serial};
 
 /// ISA IRQ of COM1.
 pub(crate) const COM1_IRQ: u8 = 4;
@@ -20,6 +16,7 @@ pub(crate) const COM1_IRQ: u8 = 4;
 static COUNTS: [AtomicU64; 256] = [const { AtomicU64::new(0) }; 256];
 
 /// Interrupts taken on `vector` so far.
+#[cfg(feature = "qemu-test")]
 pub(crate) fn count(vector: u8) -> u64 {
     COUNTS[usize::from(vector)].load(Relaxed)
 }
@@ -39,6 +36,10 @@ pub(crate) fn handle(vector: u8) {
             serial::ack_interrupt();
             apic::eoi();
         }
+        apic::TIMER_VECTOR => {
+            sched::tick();
+            apic::eoi();
+        }
         _ => apic::eoi(),
     }
 }
@@ -47,21 +48,25 @@ pub(crate) fn handle(vector: u8) {
 #[allow(unsafe_code)]
 pub(crate) fn enable() {
     // SAFETY: the IDT has a gate for every vector, so any interrupt that
-    // arrives is handled.
-    unsafe { core::arch::asm!("sti", options(nomem, nostack)) };
+    // arrives is handled. No `nomem`: a compiler barrier, so accesses made
+    // with interrupts masked cannot move after it.
+    unsafe { core::arch::asm!("sti", options(nostack)) };
 }
 
 /// Mask interrupts on this CPU.
 #[allow(unsafe_code)]
 pub(crate) fn disable() {
-    // SAFETY: masking interrupts cannot break any invariant.
-    unsafe { core::arch::asm!("cli", options(nomem, nostack)) };
+    // SAFETY: masking interrupts cannot break any invariant. No `nomem`: a
+    // compiler barrier, so accesses that need interrupts masked cannot move
+    // before it.
+    unsafe { core::arch::asm!("cli", options(nostack)) };
 }
 
 /// Wait for the next interrupt.
 #[allow(unsafe_code)]
 pub(crate) fn wait() {
     // SAFETY: `sti; hlt` takes the interrupt that ends the halt (the `sti`
-    // shadow covers the `hlt`), and leaves interrupts enabled.
-    unsafe { core::arch::asm!("sti", "hlt", options(nomem, nostack)) };
+    // shadow covers the `hlt`), and leaves interrupts enabled. No `nomem`:
+    // the handler writes memory, which the caller may read next.
+    unsafe { core::arch::asm!("sti", "hlt", options(nostack)) };
 }
