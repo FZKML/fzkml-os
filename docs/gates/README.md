@@ -41,7 +41,10 @@ prints, for every open issue, what blocks it at the root.
 
 ## Evidence folder of a gate
 
-`evidence/emulator/<gate>/`, and `evidence/physical/<gate>/` for the board.
+`evidence/emulator/<gate>/`, and for the board
+`evidence/lab/<machine>/r<revision>/<series>/`: `tools/hardware/gate_records.py`
+says what each series shows. Older documents name `evidence/physical/<gate>/`.
+
 The `README.md` states the limits first, then the commands and the expected
 result, and ends with this table, left empty until people fill it in:
 

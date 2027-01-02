@@ -10,7 +10,7 @@ needs a person or a physical machine.
 |---|---|---|---|
 | **host** | The build tools and checkers behave: unit tests, fixture generation, the freestanding and milestone checkers' own tests | `cargo test` on the runner, `tools/ci/test_*.py` | Anything about the kernel at run time |
 | **emulator** | The image boots under the pinned QEMU, machine type and firmware (ADR 0005), and the guest printed what it printed | `os-kernel`, `os-qemu`, `image` jobs; evidence records of kind `emulator` | Behaviour on any physical machine |
-| **physical** | A named board at a recorded firmware revision booted a named image | `evidence/physical/<gate>/` only, under the lab rules in [README.md](README.md) | Any other board or firmware revision |
+| **physical** | A named board at a recorded firmware revision booted a named image | `evidence/lab/<machine>/r<revision>/` (the series) and `evidence/physical/<row>/` (the matrix records made from it) only, under the lab rules in [README.md](README.md) | Any other board or firmware revision |
 
 A job summary and an evidence record name their tag. An emulator result is
 never reported as hardware support (ADR 0005).

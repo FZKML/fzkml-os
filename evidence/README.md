@@ -17,6 +17,11 @@ size and SHA-256 the record names. A record fills a matrix cell only if its
 payload is the kernel and its `name` is the row ID (or starts with the row ID
 and a hyphen, for reruns).
 
+Cold boots on a lab machine are kept **once as evidence**: as a session under
+`lab/`. Gate checklists read it there through `tools/hardware/gate_records.py`,
+which judges every log again. A `record.json` under `physical/` fills a cell of
+the test matrix and nothing else; it is no evidence for a gate by itself.
+
 Conventions for physical records: `firmware.name` is `uefi` or
 `legacy-bios` (the boot path used), and `firmware.version` is the board's
 firmware revision. Physical logs are reviewed before they are committed.
