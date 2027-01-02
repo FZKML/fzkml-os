@@ -1,0 +1,20 @@
+ovmf: two processes, isolated: user.isolated-and-preempted pass
+ovmf: kernel pages refused: user.faults-are-reported pass
+ovmf: no page writable and executable: user.wx-walk pass
+ovmf: bad pointers refused: syscall.bad-pointers pass
+ovmf: IPC without a capability or right refused: ipc.calls-from-ring3 pass
+ovmf: a revoked capability stops working: caps.revoked-while-in-use pass
+ovmf: shared memory: read-only stays read-only, revoked faults: shm.shared-and-revoked pass
+ovmf: threads all progress: sched.equal-threads-progress pass
+ovmf: frame allocator limit: frames.exhaustion pass
+ovmf: heap limit and recovery: heap.cap-and-recovery pass
+seabios: two processes, isolated: user.isolated-and-preempted pass
+seabios: kernel pages refused: user.faults-are-reported pass
+seabios: no page writable and executable: user.wx-walk pass
+seabios: bad pointers refused: syscall.bad-pointers pass
+seabios: IPC without a capability or right refused: ipc.calls-from-ring3 pass
+seabios: a revoked capability stops working: caps.revoked-while-in-use pass
+seabios: shared memory: read-only stays read-only, revoked faults: shm.shared-and-revoked pass
+seabios: threads all progress: sched.equal-threads-progress pass
+seabios: frame allocator limit: frames.exhaustion pass
+seabios: heap limit and recovery: heap.cap-and-recovery pass

@@ -1,0 +1,26 @@
+ovmf: FZKML-INIT manifest services=3
+ovmf: FZKML-INIT start service=echo run=1 left=0
+ovmf: FZKML-INIT start service=crash run=1 left=2
+ovmf: FZKML-INIT start service=witness run=1 left=0
+ovmf: FZKML-INIT fault service=crash run=1 vector=14 error=0x6 rip=0x100ec address=0x7fff002fffa8 thread=0
+ovmf: FZKML-INIT start service=crash run=2 left=1
+ovmf: FZKML-INIT fault service=crash run=2 vector=14 error=0x6 rip=0x100ec address=0x7fff002fffa8 thread=0
+ovmf: FZKML-INIT start service=crash run=3 left=0
+ovmf: FZKML-INIT fault service=crash run=3 vector=14 error=0x6 rip=0x100ec address=0x7fff002fffa8 thread=0
+ovmf: FZKML-INIT gave-up service=crash runs=3
+ovmf: FZKML-INIT exit service=witness run=1 status=0
+ovmf: FZKML-INIT finished service=witness
+ovmf: FZKML-INIT stop status=0
+seabios: FZKML-INIT manifest services=3
+seabios: FZKML-INIT start service=echo run=1 left=0
+seabios: FZKML-INIT start service=crash run=1 left=2
+seabios: FZKML-INIT start service=witness run=1 left=0
+seabios: FZKML-INIT fault service=crash run=1 vector=14 error=0x6 rip=0x100ec address=0x7fff002fffa8 thread=0
+seabios: FZKML-INIT start service=crash run=2 left=1
+seabios: FZKML-INIT fault service=crash run=2 vector=14 error=0x6 rip=0x100ec address=0x7fff002fffa8 thread=0
+seabios: FZKML-INIT start service=crash run=3 left=0
+seabios: FZKML-INIT fault service=crash run=3 vector=14 error=0x6 rip=0x100ec address=0x7fff002fffa8 thread=0
+seabios: FZKML-INIT gave-up service=crash runs=3
+seabios: FZKML-INIT exit service=witness run=1 status=0
+seabios: FZKML-INIT finished service=witness
+seabios: FZKML-INIT stop status=0

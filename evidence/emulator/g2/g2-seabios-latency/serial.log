@@ -1,0 +1,68 @@
+
+fzkml-boot-bios stage 2
+stage 2: entering long mode
+fzkml-boot-bios 0.0.0
+kernel-sha256 3215985ed91fe969fdea66a4335b48ffd6fe5eeb54f91d173cb1c33302083281
+loader: kernel 0x17b0000+0xa7000 entry 0xffffffff80000000, 21 map entries; entering kernel
+
+FZKML kernel 0.0.0 (source cf529ba4f9c3)
+fzkml-entropy: Unavailable none
+framebuffer: none; serial only
+bootinfo: v1 from bios, 880 bytes
+loader: fzkml-boot-bios 0.0.0
+memory: 21 map entries, 248340 KiB usable
+kernel: phys 0x17b0000 virt 0xffffffff80000000 size 0xa7000
+cpu: nx on wp on smep off smap off umip off
+fzkml-diag: build-id 19a0b6836002c8de1a49097e2b613062e5eede93 source cf529ba4f9c3
+cmdline: "fzkml.ktest=ipc.million-messages"
+frames: span 0x0-0x10000000, bitmap 28 KiB at 0xffd8000, 2 regions, 0 KiB above 64 TiB ignored
+frames total=62046 (242 MiB) free=62046 (242 MiB) largest=4096 KiB
+initramfs: phys 0x17ae000 size 0x15
+vm: kernel tables at 0x1c7b000: 141 table pages, physmap 255 MiB, 0 x 1 GiB + 124 x 2 MiB + 2085 x 4 KiB pages; pat wb/wc/uc
+heap live=0 (0 bytes) mapped=0 KiB of 16384 KiB, 0 slabs, 0 large, 0 failures
+vm: running on guarded stack 0xffffe40000070000-0xffffe40000080000; ist stacks guarded
+acpi: rsdp revision 0 at 0xf52c0, rsdt at 0xffe229d with 5 tables
+acpi: madt at 0xffe2189: 1 processors, local apic 0xfee00000, 8259 pair present
+acpi: io-apic 0 at 0xfec00000, gsi base 0
+acpi: irq 0 -> gsi 2 ActiveHigh Edge
+acpi: irq 5 -> gsi 5 ActiveHigh Level
+acpi: irq 9 -> gsi 9 ActiveHigh Level
+acpi: irq 10 -> gsi 10 ActiveHigh Level
+acpi: irq 11 -> gsi 11 ActiveHigh Level
+acpi: hpet 0 at 0xfed00000
+apic: xapic id 0 version 0x14; 1 io-apic(s), 24 pins masked; 8259s masked
+clock: source hpet, calibrated against hpet over 50 ms
+clock: hpet 100000000 Hz, tsc 2604779429 Hz (invariant no), lapic timer 62646662 Hz at divide 16
+devmap: 4 pages mapped
+caps: 1024 kernel slots, 247300 KiB to give away
+sched: 256 threads at most, tick 1000 Hz, slice 10 ticks; idle thread 1.0
+ktest: run ipc.million-messages alone, expecting Pass
+fzkml-ipc: 1000000 calls answered, 1000000 served, last status 0, 62136 ns each
+fzkml-ipc: latency below 50319 ns: 467725
+fzkml-ipc: latency below 62899 ns: 325081
+fzkml-ipc: p50 below 62899 ns
+fzkml-ipc: latency below 75479 ns: 38876
+fzkml-ipc: latency below 88059 ns: 33286
+fzkml-ipc: latency below 100639 ns: 49175
+fzkml-ipc: p90 below 100639 ns
+fzkml-ipc: latency below 125799 ns: 47140
+fzkml-ipc: latency below 150959 ns: 25067
+fzkml-ipc: latency below 176119 ns: 9134
+fzkml-ipc: p99 below 176119 ns
+fzkml-ipc: latency below 201279 ns: 2753
+fzkml-ipc: latency below 251599 ns: 1224
+fzkml-ipc: p99.9 below 251599 ns
+fzkml-ipc: latency below 301918 ns: 260
+fzkml-ipc: latency below 352238 ns: 127
+fzkml-ipc: latency below 402558 ns: 58
+fzkml-ipc: latency below 503198 ns: 49
+fzkml-ipc: latency below 603837 ns: 21
+fzkml-ipc: latency below 704477 ns: 11
+fzkml-ipc: latency below 805117 ns: 2
+fzkml-ipc: latency below 1006396 ns: 4
+fzkml-ipc: latency below 1207675 ns: 4
+fzkml-ipc: latency below 1408954 ns: 1
+fzkml-ipc: latency below 2415351 ns: 1
+fzkml-ipc: latency below 4025585 ns: 1
+fzkml-ipc: max below 4025585 ns
+fzkml-test: ktest.ipc.million-messages pass
