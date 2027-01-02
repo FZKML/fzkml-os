@@ -1,15 +1,15 @@
 # Native models: what exists
 
-Host-side groundwork for KOS-602, KOS-603 and KOS-604
+Groundwork for KOS-602 to KOS-605
 ([#90](https://github.com/FZKML/fzkml-os/issues/90),
 [#91](https://github.com/FZKML/fzkml-os/issues/91),
-[#92](https://github.com/FZKML/fzkml-os/issues/92)).
+[#92](https://github.com/FZKML/fzkml-os/issues/92),
+[#93](https://github.com/FZKML/fzkml-os/issues/93)).
 
 **It follows ADR 0013, which is proposed and not accepted**
 ([PR 182](https://github.com/FZKML/fzkml-os/pull/182)). That ADR waits for gate G3
 and for the maintainer's choice of a reference model. If it changes, this changes.
-No service uses these crates, and nothing here ran on FZKML OS: every result below
-is from the host.
+Nothing here ran on hardware: results are from the host or from QEMU, as marked.
 
 ## Parts
 
@@ -18,6 +18,7 @@ is from the host.
 | `crates/fzkml-tensor` | Shapes, tensors, and the four operations: `matmul`, `rescale`, `relu`, `argmax` |
 | `crates/fzkml-model-format` | Reads a `.fzmodel` file. The layout is in its crate documentation |
 | `crates/fzkml-graph` | Checks a graph, plans it, and runs the plan |
+| `services/model-runtime`, `crates/fzkml-models` | Runs the models of a list for other services, over IPC |
 | `tools/ai/reference.py` | The same operations in Python, written from the ADR. Python's integers do not overflow, so it says what is right |
 | `tools/ai/fzmodel.py` | Writes the format, independently of the reader |
 | `tools/ai/make_vectors.py` | Makes the test vectors. `check`, in `tools/ci/os-build.sh`, fails if a committed one differs |
@@ -38,6 +39,20 @@ is from the host.
 A step is one multiplication or one element, so the count of steps does not depend
 on the input. It is not a time: no time was measured.
 
+## The service
+
+`model-runtime` reads the listed models through `vfs` when it starts. The list gives each
+its digest and its limits on memory, steps and time. A client holds a capability to one
+model and cannot ask for another. The service has no key and no network.
+
+- **Time is looked at between operations.** One operation can overrun it, by as much as the
+  limit on steps allows.
+- Inputs and outputs travel in the message, so a model has at most 126 of each. Larger ones
+  need lent memory, as `verifyd` has it.
+- All models, plans and one run share a heap of 256 KiB, which is fixed when the service is
+  built. ADR 0013 allows files of 16 MiB: these need a larger one.
+- A model is trusted by the digest in the list, not by a signature.
+
 ## The stand-in model
 
 `glyphs-v0` exists so that the tests have a trained model with real weights.
@@ -53,18 +68,21 @@ on the input. It is not a time: no time was measured.
 
 ## Checks
 
-| Check | Result on the host |
+| Check | Result, on the host if not marked |
 |---|---|
 | Operations against the Python reference | 116 vectors, equal, including those that must not fit |
 | `glyphs-v0` against the Python reference | 32 inputs, all ten outputs equal |
+| **In QEMU,** the same 32 over IPC, on both boot paths | Equal |
+| **In QEMU,** more memory or steps than the list allows, another digest | Refused |
+| **In QEMU,** 3,000 runs stopped by the limit on time | Their memory was free again |
 | One wrong field at a time, in the file | 52 cases, each refused with the error meant for it |
 | Fuzz target `model`: read, plan, run | 4.8 million inputs in a minute, no failure |
 | The same with the range check removed | Found in one second (`tools/ci/fuzz-seeded.sh`) |
 
 ## Missing
 
-- `model-runtime`, the service that would hold a model and run it (KOS-605,
-  [#93](https://github.com/FZKML/fzkml-os/issues/93)), and any run under QEMU.
+- For KOS-605: the reference model, larger inputs, killing the service during a run, and
+  loading a `.fzpkg` package (KOS-708).
 - The reference model, its data and their licences (KOS-601,
   [#89](https://github.com/FZKML/fzkml-os/issues/89)).
 - A signature scheme for models, and who may sign one (KOS-701,

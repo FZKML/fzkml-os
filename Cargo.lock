@@ -234,6 +234,10 @@ name = "fzkml-crashdisk"
 version = "0.1.0"
 
 [[package]]
+name = "fzkml-custody"
+version = "0.0.0"
+
+[[package]]
 name = "fzkml-deps-ledger"
 version = "0.1.0"
 dependencies = [
@@ -340,6 +344,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "fzkml-model-runtime"
+version = "0.0.0"
+dependencies = [
+ "fzkml-model-format",
+ "fzkml-models",
+ "fzkml-runtime",
+ "fzkml-vfs",
+]
+
+[[package]]
+name = "fzkml-models"
+version = "0.0.0"
+dependencies = [
+ "fzkml-graph",
+ "fzkml-model-format",
+ "fzkml-runtime",
+ "zerocopy",
+]
+
+[[package]]
 name = "fzkml-package"
 version = "0.0.0"
 dependencies = [
@@ -438,9 +462,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "fzkml-test-files-client"
+version = "0.0.0"
+dependencies = [
+ "fzkml-runtime",
+ "fzkml-vfs",
+]
+
+[[package]]
 name = "fzkml-test-hello"
 version = "0.0.0"
 dependencies = [
+ "fzkml-runtime",
+]
+
+[[package]]
+name = "fzkml-test-model-client"
+version = "0.0.0"
+dependencies = [
+ "fzkml-models",
  "fzkml-runtime",
 ]
 
@@ -538,6 +578,24 @@ version = "0.0.0"
 dependencies = [
  "fzkml-runtime",
  "zerocopy",
+]
+
+[[package]]
+name = "fzkml-vfs"
+version = "0.0.0"
+dependencies = [
+ "fzkml-cpio",
+ "fzkml-runtime",
+ "zerocopy",
+]
+
+[[package]]
+name = "fzkml-vfsd"
+version = "0.0.0"
+dependencies = [
+ "fzkml-cpio",
+ "fzkml-runtime",
+ "fzkml-vfs",
 ]
 
 [[package]]

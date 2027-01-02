@@ -18,3 +18,4 @@ independence, the repository boundary and what may be claimed.
 | [0009](0009-drivers-and-hal.md) | Driver isolation, HAL and DMA trust | KOS-401 | accepted |
 | [0010](0010-durable-storage.md) | Durable storage | KOS-406 | proposed |
 | [0012](0012-cryptod-and-federated-runtime.md) | Cryptographic service and federated runtime | KOS-506 | proposed |
+| [0015](0015-key-custody.md) | Key custody | KOS-409 | proposed |

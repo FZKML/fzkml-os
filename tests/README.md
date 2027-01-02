@@ -264,7 +264,44 @@ with 227.
 
 The script also compares what `init` logged, every event in order, with
 `services/restart.log` and `services/bad-services.log`. In these images nobody else can
-write to the log. `lifecycle.txt` is the evidence artifact.
+write to the log. Where others can, what they wrote is compared behind it. `lifecycle.txt` is the evidence artifact.
+
+## Files (KOS-407)
+
+`crates/fzkml-vfs` is tested on the host: who may open which path, where reads end, that a
+handle is good for one file until it is closed, that no badge is used twice, and 100,000
+random requests against a model.
+
+`os-kernel.sh` boots `init` with `services/files.services` on both boot paths:
+
+- `client` reads a file through `vfs` and compares it with the same file from the manifest.
+  It is refused every path outside its grant, cannot make a handle, and gets an answer when
+  it offers no slot for one.
+- It gives a handle to `other`, which has no other way to a file. `other` reads it, and is
+  refused once it is closed.
+- `again` ends twice with as many files open as it may have, and each new run can
+  open as many again.
+
+What `init` logged is compared with `services/files.log`. This is an emulator result.
+
+## The model runtime (KOS-605)
+
+`crates/fzkml-models` is tested on the host: the list, the messages, the limits at the
+last value that fits and the first that does not, and the clock.
+
+`os-kernel.sh` boots `init` with `services/models.services` on both boot paths.
+`model-runtime` reads its models through `vfs`, and `client` holds capabilities to them:
+
+- All 32 inputs of `glyphs-v0` give the outputs of the Python reference.
+- The same file is refused under numbers that allow less memory, fewer steps or have
+  another digest. So are a file that was not granted, a number that is no model's, and
+  inputs of a wrong length or range.
+- 3,000 runs are stopped by the limit on time. Had they kept their working memory, it
+  would have been more than four times the service's heap. Then all 32 are right again.
+
+**Not tested:** killing the service during a run. That the kernel takes back all memory of
+a process is tested elsewhere (KOS-303). No time was measured, and `glyphs-v0` is a
+stand-in, not the reference model. These are emulator results.
 
 ## The verify protocol (KOS-315)
 

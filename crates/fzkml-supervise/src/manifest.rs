@@ -37,14 +37,17 @@
 //!   any `grant`s by ascending slot, and `args` if it has any.
 //! - **A service holds what its grants list and nothing else.** In v0 that can
 //!   be a shared object; `log`, the kernel's log; or the service's own
-//!   `process` or `space`. Nobody can be given a right to pass a grant on, or a
-//!   device. A region can only be read, by everyone it is granted to.
+//!   `process` or `space`. Nobody can be given a right to pass a grant on, with
+//!   the one exception below, or a device. A region can only be read, by everyone it is granted to.
 //! - A service that lends memory to its clients (ADR 0008) needs `grant 1
 //!   process create`, `grant 2 space control` and `grant` on its endpoint. With
 //!   the first it can create anything in its own quota, also processes, none of
 //!   which can hold more than it does. With the last it can hand to its clients
 //!   what it created, and nothing the manifest gave it, unless it moves that
 //!   away from itself.
+//! - `copy` is only for an unbadged endpoint the service has `receive` on. With
+//!   it, a service makes badged capabilities to itself, such as the handles of
+//!   `vfs` (KOS-407). What it passes on that way leads to nobody but itself.
 //! - `main`, if there is one, is last: when that service has ended for good,
 //!   `init` stops the others and ends with its status, or with 1 if it did not
 //!   end itself.
@@ -378,7 +381,9 @@ impl<'a> Parser<'a> {
                 let i = objects.iter().position(|o| o.name == name);
                 let i = i.ok_or(Problem::Unknown)?;
                 let allowed: &[Right] = match objects[i].kind {
-                    ObjectType::Endpoint => &[Right::Send, Right::Receive, Right::Grant],
+                    ObjectType::Endpoint => {
+                        &[Right::Send, Right::Receive, Right::Grant, Right::Copy]
+                    }
                     ObjectType::MemoryRegion => &[Right::Read],
                     _ => &[Right::Send, Right::Receive],
                 };
@@ -412,7 +417,9 @@ impl<'a> Parser<'a> {
             }
             rights |= bit;
         }
-        if rights == 0 {
+        // To copy anything else would be to pass on what others gave.
+        let own = rights & Right::Receive.bit() != 0 && badge == 0;
+        if rights == 0 || rights & Right::Copy.bit() != 0 && !own {
             return Err(Problem::Rights);
         }
         if s.grants.len() == MAX_GRANTS {
@@ -448,10 +455,11 @@ fn right_name(right: Right) -> &'static str {
         Right::Send => "send",
         Right::Receive => "receive",
         Right::Grant => "grant",
-        // Never allowed above.
+        Right::Copy => "copy",
         Right::Control => "control",
         Right::Create => "create",
-        Right::Execute | Right::Copy => "",
+        // Never allowed above.
+        Right::Execute => "",
     }
 }
 

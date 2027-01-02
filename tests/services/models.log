@@ -1,0 +1,13 @@
+FZKML-INIT manifest services=3
+FZKML-INIT start service=vfs run=1 left=0
+FZKML-INIT start service=models run=1 left=0
+FZKML-INIT start service=client run=1 left=0
+FZKML-INIT exit service=client run=1 status=0
+FZKML-INIT finished service=client
+FZKML-INIT stop status=0
+model-runtime: model 1 memory=384 steps=2432
+model-runtime: model 2 refused: Graph(Memory(384))
+model-runtime: model 3 refused: Graph(Steps(2432))
+model-runtime: model 4 refused: Format(Digest)
+model-runtime: model 5 memory=384 steps=2432
+model-runtime: model 6 refused: File

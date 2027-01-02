@@ -89,8 +89,12 @@ impl<'p, 'a> Session<'p, 'a> {
     }
 
     /// Forget the last input and all that was computed from it.
+    ///
+    /// The compiler is asked not to drop these writes when the memory is freed next.
+    /// That is a request and no guarantee, which safe code cannot have.
     pub fn clear(&mut self) {
         self.memory.fill(0);
+        core::hint::black_box(&self.memory);
     }
 
     fn slot(&mut self, tensor: usize) -> Option<&mut [i32]> {

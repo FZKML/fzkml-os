@@ -1,0 +1,55 @@
+fzkml-services 1
+# KOS-407: files by handles. `client` has two badges with different grants, and a
+# copy of one file from the manifest to compare with. `other` gets handles from
+# `client`, which are all it holds of the files. `again` leaves files open and
+# fails, twice, and must find room for as many the third time.
+endpoint files
+endpoint handover
+endpoint runs
+region archive files.cpio
+region grants etc/files
+region expected etc/long
+
+service vfs
+file bin/vfs
+memory 1M
+slots 32
+restart never
+grant 2 space control
+grant 4 log write
+grant 16 files send receive copy grant
+grant 17 archive read
+grant 18 grants read
+
+service client
+file bin/client
+memory 2M
+slots 64
+restart never
+grant 2 space control
+grant 16 files send badge 1
+grant 17 files send badge 2
+grant 18 files send badge 17
+grant 19 handover send grant
+grant 20 expected read
+grant 21 runs receive
+args client
+
+service other
+file bin/client
+memory 1M
+slots 32
+restart never
+grant 16 handover receive
+args other
+
+service again
+file bin/client
+memory 1M
+slots 64
+restart on-failure 2
+grant 16 files send badge 3
+grant 17 runs send
+args again
+
+main client
