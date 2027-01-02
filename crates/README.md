@@ -26,6 +26,8 @@ Shared libraries. Most are `no_std`; each says whether it needs `alloc`.
 | [`fzkml-virtio`](fzkml-virtio) | KOS-404, KOS-502 | yes | no | no |
 | [`fzkml-verifyd`](fzkml-verifyd) | KOS-315 | yes | no | no |
 | [`fzkml-tensor`](fzkml-tensor) | KOS-602 | yes | yes | no |
+| [`fzkml-model-format`](fzkml-model-format) | KOS-603 | yes | no | no |
+| [`fzkml-graph`](fzkml-graph) | KOS-604 | yes | yes | no |
 
 Planned: `fzkml-hal` (KOS-401).
 

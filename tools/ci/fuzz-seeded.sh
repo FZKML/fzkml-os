@@ -27,6 +27,7 @@ cases=(
   "fzkml-pci config tests/corpus/*.bin MSI-X-table-bounds"
   "fzkml-virtio block tests/corpus/honest.bin block-device-given-up"
   "fzkml-virtio net tests/corpus-net/both-ways.bin network-device-given-up"
+  "fzkml-graph model tests/corpus/*.fzmodel value-range"
 )
 
 nightly="$(cargo run -q -p fzkml-deps-ledger --locked -- tool-version rust-nightly)"
@@ -66,6 +67,9 @@ edits = [
     ("fzkml-virtio/src/net.rs",
      "        self.gone = true;\n",
      ""),
+    ("fzkml-graph/src/plan.rs",
+     "Range::new(least, most)",
+     "Some(Range { min: least as i32, max: most as i32 })"),
 ]
 for path, old, new in edits:
     text = open(f"{root}/{path}").read()

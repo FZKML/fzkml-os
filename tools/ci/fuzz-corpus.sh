@@ -25,7 +25,8 @@ fzkml-syscall dispatch
 fzkml-cpio cpio
 fzkml-pci config
 fzkml-virtio block
-fzkml-virtio net"
+fzkml-virtio net
+fzkml-graph model"
 
 count() { find "$1" -type f | wc -l; }
 
