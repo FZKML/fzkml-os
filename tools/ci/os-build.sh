@@ -81,7 +81,7 @@ cargo clippy -p fzkml-boot-bios --target x86_64-unknown-none --features qemu-tes
 
 # Libraries the kernel and loaders link (KOS-101 onward): lint and build
 # them for the bare-metal target too. They produce no artifact.
-guest_libs=(fzkml-abi fzkml-acpi fzkml-allocator fzkml-boot-info fzkml-cap fzkml-cpio fzkml-elf fzkml-entropy fzkml-graph fzkml-ipc fzkml-klog fzkml-maps fzkml-memory fzkml-model-format fzkml-paging fzkml-pci fzkml-runtime fzkml-sched fzkml-supervise fzkml-syscall fzkml-tensor fzkml-update fzkml-verifyd fzkml-virtio)
+guest_libs=(fzkml-abi fzkml-acpi fzkml-allocator fzkml-boot-info fzkml-cap fzkml-cpio fzkml-elf fzkml-entropy fzkml-graph fzkml-ipc fzkml-klog fzkml-link fzkml-maps fzkml-memory fzkml-model-format fzkml-package fzkml-paging fzkml-pci fzkml-runtime fzkml-sched fzkml-supervise fzkml-syscall fzkml-tensor fzkml-update fzkml-verifyd fzkml-virtio)
 for lib in "${guest_libs[@]}"; do
   step "cargo clippy ($lib on x86_64-unknown-none)"
   cargo clippy -p "$lib" --target x86_64-unknown-none --locked -- -D warnings
@@ -123,6 +123,9 @@ python3 -I tools/ai/make_vectors.py check
 
 step "ELF corpus (KOS-102)"
 python3 -I tools/fixtures/elf_corpus.py check
+
+step "Package corpus (KOS-708)"
+python3 -I tools/fixtures/package_vectors.py check
 
 # KOS-208: Loom models of IrqSpinLock and OnceCell. Release, as Loom
 # recommends; its own target dir so the cfg does not invalidate the main one.

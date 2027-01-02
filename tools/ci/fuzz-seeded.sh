@@ -28,6 +28,8 @@ cases=(
   "fzkml-virtio block tests/corpus/honest.bin block-device-given-up"
   "fzkml-virtio net tests/corpus-net/both-ways.bin network-device-given-up"
   "fzkml-graph model tests/corpus/*.fzmodel value-range"
+  "fzkml-package package tests/corpus/*.fzpkg system-endpoint-rights"
+  "fzkml-link link tests/corpus/*.bin first-failure-is-the-end"
 )
 
 nightly="$(cargo run -q -p fzkml-deps-ledger --locked -- tool-version rust-nightly)"
@@ -66,6 +68,12 @@ edits = [
      ""),
     ("fzkml-virtio/src/net.rs",
      "        self.gone = true;\n",
+     ""),
+    ("fzkml-package/src/lib.rs",
+     "grant.rights != Right::Send.bit() || grant.badge != 0",
+     "grant.badge != 0"),
+    ("fzkml-link/src/lib.rs",
+     "self.state = State::Failed;",
      ""),
     ("fzkml-graph/src/plan.rs",
      "Range::new(least, most)",
