@@ -10,6 +10,9 @@
 # also checks the registry against GitHub; with an export of FZKML/fzkml's
 # issues, also checks that upstream uses no KOS ID.
 #
+# Also checks governance/gates.toml (tools/governance/gates.py), with the
+# issues export against the prerequisites the gate issues list.
+#
 # Three outcomes are kept apart, in the output, the step summary and
 # GOVERNANCE_RESULT (JSON, optional):
 # - registry `ok`, `invalid` (a rule is broken: exit 1) or `unreadable`
@@ -87,6 +90,10 @@ if [[ $status -ne 0 ]]; then
   echo "governance result: registry $registry_state (exit $status)"
   exit "$status"
 fi
+
+printf '\n== gate checklists (governance/gates.toml)\n'
+python3 -I tools/governance/gates.py check ${issues:+--issues "$issues"}
+python3 -I -m unittest discover -s tools/governance -p 'test_*.py'
 
 printf '\n== negative cases\n'
 tools/ci/governance-negative.sh "$issues"

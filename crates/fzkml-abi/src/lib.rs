@@ -31,6 +31,8 @@ pub const MAX_WORDS: usize = 64;
 pub const MAX_CAPS: usize = 4;
 /// Most bytes in one `log_write` record.
 pub const MAX_LOG_RECORD: usize = 256;
+/// Most bytes one `log_read` returns.
+pub const MAX_LOG_READ: usize = 512;
 /// Most bytes in one `entropy_get`.
 pub const MAX_ENTROPY: usize = 256;
 /// Most bytes in a StartInfo area.
@@ -231,6 +233,30 @@ impl Syscall {
             Self::CapCopy | Self::ObjCreate | Self::LogRead => 4,
             Self::ThreadConfigure => 5,
             Self::CapMint | Self::ProcCreate | Self::AsMap => 6,
+        }
+    }
+
+    /// How many bits argument register `i` has, for `i` below
+    /// [`arg_count`](Self::arg_count). Slots, type codes, rights and access
+    /// bits are `u32`, a table size is as wide as `table_slots` in StartInfo,
+    /// and a priority is 0 to 255. Higher bits must be zero, or the call
+    /// fails with [`Error::InvalidArgument`].
+    #[must_use]
+    pub const fn arg_bits(self, i: usize) -> u32 {
+        match (self, i) {
+            (Self::ThreadSetPriority, 1) => 8,
+            (Self::ProcExit | Self::EntropyGet, _)
+            | (Self::CapMint, 4 | 5)
+            | (Self::ObjCreate, 3)
+            | (Self::ProcCreate, 4)
+            | (Self::ThreadConfigure, 1..)
+            | (Self::AsMap, 2..=4)
+            | (Self::AsUnmap | Self::IoportEnable | Self::LogWrite | Self::LogRead, 1..)
+            | (
+                Self::EpSend | Self::EpCall | Self::EpRecv | Self::EpReplyRecv | Self::NtfnWait,
+                1,
+            ) => 64,
+            _ => 32,
         }
     }
 

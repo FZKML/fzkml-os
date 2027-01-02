@@ -1,7 +1,7 @@
 # fzkml-elf corpus (KOS-102)
 
 ELF64 images, valid and malformed. `MANIFEST` names for each file the
-limits profile to parse it with (`kernel` is `Limits::KERNEL`; `small` is
+limits profile to parse it with (`kernel` is `Limits::KERNEL`; `process` is `Limits::PROCESS`; `small` is
 described in the MANIFEST header) and the result `fzkml_elf::parse` must
 give: `ok`, or the `ElfError` code and name. Every error code has at least
 one file.

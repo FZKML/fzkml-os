@@ -9,6 +9,7 @@ publish.workspace = true
 description = "Deterministic GPT disk image with a FAT32 ESP and a BIOS boot partition (KOS-105, ADR 0004)"
 
 [dependencies]
+fzkml-cpio = { path = "../../crates/fzkml-cpio" }
 serde_json = "=1.0.157"
 sha2 = "=0.10.9"
 

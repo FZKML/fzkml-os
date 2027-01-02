@@ -28,6 +28,7 @@ fn manifest() -> Vec<(String, Limits, String)> {
             let limits = match f[1] {
                 "kernel" => Limits::KERNEL,
                 "small" => SMALL,
+                "process" => Limits::PROCESS,
                 p => panic!("unknown profile {p}"),
             };
             (f[0].to_string(), limits, f[2].to_string())
@@ -87,5 +88,5 @@ fn errors_display_and_round_trip() {
         assert_eq!(ElfError::from_code(e.code()), Some(e));
     }
     assert_eq!(ElfError::from_code(0), None);
-    assert_eq!(ElfError::from_code(21), None);
+    assert_eq!(ElfError::from_code(23), None);
 }

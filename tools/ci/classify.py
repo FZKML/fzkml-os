@@ -143,6 +143,11 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     # What a checkout writes: every file of every build.
     (".gitattributes", (FULL,)),
     ("*/.gitattributes", (FULL,)),
+    # Host models of proposed formats (KOS-702, KOS-705), used by no build:
+    # only their tests, in os-build, concern them.
+    ("tools/ci/*boot_manifest.py", ("build",)),
+    ("tools/ci/*tpm_eventlog.py", ("build",)),
+    ("tools/ci/testdata/tpm/*", ("build",)),
     ("rustfmt.toml", ("build",)),
     ("deny.toml", ("deps",)),
     # Lane scripts select their own lane.
@@ -157,13 +162,16 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("tools/ci/dual_boot.py", ("build", "qemu", "kernel")),
     ("tools/ci/test_dual_boot.py", ("build",)),
     # BootInfo compared across the boot paths (KOS-110): run by os-kernel; its
-    # tests run in os-build.
-    ("tools/ci/bootinfo_diff.py", ("build", "kernel")),
+    # tests run in os-build. os-qemu uses it through bios_hook.py.
+    ("tools/ci/bootinfo_diff.py", ("build", "qemu", "kernel")),
     ("tools/ci/test_bootinfo_diff.py", ("build",)),
     # Damaged images for the loaders' negative tests (KOS-104, KOS-106): run
     # by os-qemu; its tests run in os-build.
     ("tools/ci/damage_image.py", ("build", "qemu")),
     ("tools/ci/test_damage_image.py", ("build",)),
+    # Firmware answers for the BIOS loader's tests (KOS-106), the same way.
+    ("tools/ci/bios_hook.py", ("build", "qemu")),
+    ("tools/ci/test_bios_hook.py", ("build",)),
     # Shared by the lane workflows: failure diagnostics (os-build, os-image,
     # os-qemu, os-kernel) and the pinned QEMU install (os-qemu, os-kernel).
     ("tools/ci/ci-diag.sh", ("build", "qemu", "image", "kernel")),
@@ -185,6 +193,8 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("tools/ci/os-repro.sh", ("repro",)),
     ("tools/ci/governance-negative.sh", ()),
     ("tools/ci/dco-negative.sh", ()),
+    # The G2 runs (KOS-312): by hand, once the code they boot is on main.
+    ("tools/ci/g2.sh", ()),
     ("tools/ci/os-deps.sh", ("deps",)),
     ("tools/ci/deps-negative.sh", ("deps",)),
     ("tools/ci/deps-tool-negative.sh", ("deps",)),
@@ -216,7 +226,10 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     # Parsers of untrusted input get their corpora and a short fuzz run.
     ("crates/fzkml-boot-info/*", ("fuzz",)),
     ("crates/fzkml-elf/*", ("fuzz",)),
+    ("crates/fzkml-cpio/*", ("fuzz",)),
     ("crates/fzkml-acpi/*", ("fuzz",)),
+    ("crates/fzkml-syscall/*", ("fuzz",)),
+    ("crates/fzkml-abi/*", ("fuzz",)),
     ("crates/fzkml-pci/*", ("fuzz",)),
     ("crates/fzkml-virtio/*", ("fuzz",)),
     ("crates/*/fuzz/*", ("fuzz",)),
@@ -239,6 +252,7 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     # Tests and their stubs boot under QEMU.
     ("tests/*", ("build", "qemu", "kernel")),
     ("tests/stubs/*", ("unsafe",)),
+    ("tests/services/*", ("unsafe",)),
     # Data checked by lanes.
     ("fixtures/*", ("fixtures",)),
     ("evidence/*", ("test-matrix",)),

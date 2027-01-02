@@ -20,7 +20,7 @@
 //!   with its last page, so an empty heap holds no frame beyond its books,
 //!   and the cap bounds the tables too.
 
-// The kernel's own code starts allocating with the scheduler (KOS-209).
+// The kernel's own code starts allocating with processes (KOS-303).
 #![cfg_attr(not(feature = "qemu-test"), allow(dead_code))]
 
 use core::alloc::{GlobalAlloc, Layout};

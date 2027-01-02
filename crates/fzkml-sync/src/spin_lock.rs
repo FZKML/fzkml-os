@@ -28,12 +28,15 @@ impl<T> SpinLock<T> {
 
     /// Spins until the lock is acquired.
     pub fn lock(&self) -> SpinLockGuard<'_, T> {
-        SpinLockGuard::new(self.inner.lock())
+        // Counted first: an interrupt between the two must not preempt.
+        let held = Token::acquire();
+        SpinLockGuard::new(self.inner.lock(), held)
     }
 
     /// Acquires the lock if it is free.
     pub fn try_lock(&self) -> Option<SpinLockGuard<'_, T>> {
-        self.inner.try_lock().map(SpinLockGuard::new)
+        let held = Token::acquire();
+        self.inner.try_lock().map(|g| SpinLockGuard::new(g, held))
     }
 
     /// Whether some CPU holds the lock right now. Racy: for diagnostics only.
@@ -65,16 +68,17 @@ impl<T> fmt::Debug for SpinLock<T> {
 /// held-lock count belongs to the CPU that acquired it.
 #[must_use = "dropping the guard releases the lock immediately"]
 pub struct SpinLockGuard<'a, T> {
+    // Fields drop in this order: released, then no longer counted.
     inner: spin::mutex::SpinMutexGuard<'a, T>,
     _held: Token,
     _not_send: PhantomData<*const ()>,
 }
 
 impl<'a, T> SpinLockGuard<'a, T> {
-    fn new(inner: spin::mutex::SpinMutexGuard<'a, T>) -> Self {
+    fn new(inner: spin::mutex::SpinMutexGuard<'a, T>, held: Token) -> Self {
         Self {
             inner,
-            _held: Token::acquire(),
+            _held: held,
             _not_send: PhantomData,
         }
     }

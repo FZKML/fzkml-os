@@ -1,0 +1,27 @@
+# cargo-fuzz target for fzkml-cpio (KOS-308). A separate workspace with its
+# own committed Cargo.lock, built with the pinned nightly by
+# tools/ci/os-fuzz.sh; see docs/DEPENDENCY-POLICY.md. From crates/fzkml-cpio:
+#
+#   cargo +nightly fuzz run cpio fuzz/corpus/cpio tests/corpus
+[package]
+name = "fzkml-cpio-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "=0.4.13"
+fzkml-cpio = { path = ".." }
+
+[[bin]]
+name = "cpio"
+path = "fuzz_targets/cpio.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]
