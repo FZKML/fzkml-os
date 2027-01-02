@@ -25,6 +25,8 @@ Kept so far:
 
 - [`emulator/g1/`](emulator/g1/README.md): gate G1, dual boot under QEMU
   (KOS-113). Prepared, not signed.
+- [`emulator/g2/`](emulator/g2/README.md): gate G2, isolation under QEMU
+  (KOS-312). Prepared, not signed.
 
 There is no physical record yet. Stub runs are harness evidence, not gate
 evidence.

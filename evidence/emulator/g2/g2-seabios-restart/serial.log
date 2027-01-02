@@ -1,0 +1,54 @@
+
+fzkml-boot-bios stage 2
+stage 2: entering long mode
+fzkml-boot-bios 0.0.0
+kernel-sha256 b26d26d193339160077c54f22b3b8595f0a80409b3720820789b08553bcd3ef9
+loader: kernel 0x1dde000+0x15b000 entry 0xffffffff80000000, 21 map entries; entering kernel
+
+FZKML kernel 0.0.0 (source cf529ba4f9c3)
+fzkml-entropy: Unavailable none
+framebuffer: none; serial only
+bootinfo: v1 from bios, 848 bytes
+loader: fzkml-boot-bios 0.0.0
+memory: 21 map entries, 241292 KiB usable
+kernel: phys 0x1dde000 virt 0xffffffff80000000 size 0x15b000
+cpu: nx on wp on smep off smap off umip off
+fzkml-diag: build-id da1a64b8debb6bcd4c82677e933e4d6a2d878f13 source cf529ba4f9c3
+cmdline: ""
+frames: span 0x0-0x10000000, bitmap 28 KiB at 0xffd8000, 2 regions, 0 KiB above 64 TiB ignored
+frames total=60284 (235 MiB) free=60284 (235 MiB) largest=4096 KiB
+initramfs: phys 0x1877000 size 0x5652f8
+vm: kernel tables at 0x235f000: 141 table pages, physmap 255 MiB, 0 x 1 GiB + 124 x 2 MiB + 2265 x 4 KiB pages; pat wb/wc/uc
+heap live=0 (0 bytes) mapped=0 KiB of 16384 KiB, 0 slabs, 0 large, 0 failures
+vm: running on guarded stack 0xffffe40000070000-0xffffe40000080000; ist stacks guarded
+acpi: rsdp revision 0 at 0xf52c0, rsdt at 0xffe229d with 5 tables
+acpi: madt at 0xffe2189: 1 processors, local apic 0xfee00000, 8259 pair present
+acpi: io-apic 0 at 0xfec00000, gsi base 0
+acpi: irq 0 -> gsi 2 ActiveHigh Edge
+acpi: irq 5 -> gsi 5 ActiveHigh Level
+acpi: irq 9 -> gsi 9 ActiveHigh Level
+acpi: irq 10 -> gsi 10 ActiveHigh Level
+acpi: irq 11 -> gsi 11 ActiveHigh Level
+acpi: hpet 0 at 0xfed00000
+apic: xapic id 0 version 0x14; 1 io-apic(s), 24 pins masked; 8259s masked
+clock: source hpet, calibrated against hpet over 50 ms
+clock: hpet 100000000 Hz, tsc 2608405647 Hz (invariant no), lapic timer 62743600 Hz at divide 16
+devmap: 4 pages mapped
+caps: 1024 kernel slots, 240252 KiB to give away
+sched: 256 threads at most, tick 1000 Hz, slice 10 ticks; idle thread 1.0
+initramfs: sha256 435ceff47ad3265776f4fecc6f7e45605022372ec4649f5bfa6f69c4a3a8bb44
+init: 1902336 bytes from the initramfs (5 files), entry 0x154b0, quota 215364 KiB
+user: FZKML-INIT manifest services=3
+user: FZKML-INIT start service=echo run=1 left=0
+user: FZKML-INIT start service=crash run=1 left=2
+user: FZKML-INIT start service=witness run=1 left=0
+user: FZKML-INIT fault service=crash run=1 vector=14 error=0x6 rip=0x100ec address=0x7fff002fffa8 thread=0
+user: FZKML-INIT start service=crash run=2 left=1
+user: FZKML-INIT fault service=crash run=2 vector=14 error=0x6 rip=0x100ec address=0x7fff002fffa8 thread=0
+user: FZKML-INIT start service=crash run=3 left=0
+user: FZKML-INIT fault service=crash run=3 vector=14 error=0x6 rip=0x100ec address=0x7fff002fffa8 thread=0
+user: FZKML-INIT gave-up service=crash runs=3
+user: FZKML-INIT exit service=witness run=1 status=0
+user: FZKML-INIT finished service=witness
+user: FZKML-INIT stop status=0
+INIT-EXIT exit 0 0x0
