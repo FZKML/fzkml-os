@@ -34,21 +34,31 @@ pub(crate) const TIMER_VECTOR: u8 = 0x40;
 pub(crate) const ERROR_VECTOR: u8 = 0xFE;
 pub(crate) const SPURIOUS_VECTOR: u8 = 0xFF;
 
-// Local APIC registers, as xAPIC MMIO offsets. In x2APIC mode register
-// `r` is MSR 0x800 + r / 16.
-const REG_ID: u32 = 0x20;
-const REG_VERSION: u32 = 0x30;
-const REG_TPR: u32 = 0x80;
-const REG_EOI: u32 = 0xB0;
-const REG_SPURIOUS: u32 = 0xF0;
-const REG_ESR: u32 = 0x280;
-const REG_LVT_TIMER: u32 = 0x320;
-const REG_LVT_LINT0: u32 = 0x350;
-const REG_LVT_LINT1: u32 = 0x360;
-const REG_LVT_ERROR: u32 = 0x370;
-const REG_TIMER_INITIAL: u32 = 0x380;
-const REG_TIMER_CURRENT: u32 = 0x390;
-const REG_TIMER_DIVIDE: u32 = 0x3E0;
+/// The local APIC registers the kernel uses, as xAPIC MMIO offsets. In x2APIC
+/// mode register `r` is MSR 0x800 + r / 16.
+#[derive(Clone, Copy, Debug)]
+#[repr(u32)]
+enum Reg {
+    Id = 0x20,
+    Version = 0x30,
+    Tpr = 0x80,
+    Eoi = 0xB0,
+    Spurious = 0xF0,
+    Esr = 0x280,
+    LvtTimer = 0x320,
+    LvtLint0 = 0x350,
+    LvtLint1 = 0x360,
+    LvtError = 0x370,
+    TimerInitial = 0x380,
+    TimerCurrent = 0x390,
+    TimerDivide = 0x3E0,
+}
+
+impl Reg {
+    const fn msr(self) -> u32 {
+        0x800 + self as u32 / 16
+    }
+}
 
 const LVT_MASKED: u32 = 1 << 16;
 const LVT_PERIODIC: u32 = 1 << 17;
@@ -72,12 +82,17 @@ static IOAPIC_COUNT: AtomicU8 = AtomicU8::new(0);
 /// ISA IRQ routes from the MADT: GSI | polarity bit 32 | trigger bit 33.
 static ISA_ROUTE: [AtomicU64; 16] = [const { AtomicU64::new(0) }; 16];
 
+/// Read an MSR.
+///
+/// # Safety
+///
+/// The CPU must have `msr` (reading one it does not have faults), and reading
+/// it must not change what the CPU does with memory.
 #[allow(unsafe_code)]
-pub(crate) fn rdmsr(msr: u32) -> u64 {
+pub(crate) unsafe fn rdmsr(msr: u32) -> u64 {
     let (lo, hi): (u32, u32);
-    // SAFETY: the callers read only MSRs that CPUID says exist (the APIC
-    // base, and x2APIC registers once x2APIC mode is on); reading them has
-    // no side effects.
+    // SAFETY: the instruction touches no memory, and the caller vouches for
+    // the MSR.
     unsafe {
         asm!("rdmsr", in("ecx") msr, out("eax") lo, out("edx") hi,
              options(nomem, nostack, preserves_flags));
@@ -85,16 +100,18 @@ pub(crate) fn rdmsr(msr: u32) -> u64 {
     u64::from(lo) | u64::from(hi) << 32
 }
 
+/// Write an MSR.
+///
+/// # Safety
+///
+/// The CPU must have `msr` and accept `value` (anything else faults). MSRs
+/// decide how memory is mapped and cached, where the kernel is entered and
+/// more: with the new value, every assumption the kernel makes must still
+/// hold.
 #[allow(unsafe_code)]
-pub(crate) fn wrmsr(msr: u32, value: u64) {
-    // SAFETY: the callers write only the APIC base MSR (to enable the
-    // APIC it already points at), x2APIC registers once x2APIC mode is on,
-    // the PAT (vm.rs, before it loads its own tables), and the MSRs that
-    // turn on `syscall` and point it at its entry (syscall.rs), which only
-    // ring 3 executes. The first two
-    // change interrupt delivery only, with interrupts masked; the PAT
-    // change keeps the memory types of every existing encoding the kernel
-    // uses (WB and UC) and is followed by a cache and TLB flush.
+pub(crate) unsafe fn wrmsr(msr: u32, value: u64) {
+    // SAFETY: the caller vouches for what the MSR does with the value. No
+    // `nomem`: it may change how memory is accessed.
     unsafe {
         asm!("wrmsr", in("ecx") msr, in("eax") value as u32, in("edx") (value >> 32) as u32,
              options(nostack, preserves_flags));
@@ -116,19 +133,25 @@ fn mmio_write(addr: u64, value: u32) {
     unsafe { (addr as *mut u32).write_volatile(value) }
 }
 
-fn lapic_read(reg: u32) -> u32 {
+#[allow(unsafe_code)]
+fn lapic_read(reg: Reg) -> u32 {
     if X2APIC.load(Relaxed) {
-        rdmsr(0x800 + reg / 16) as u32
+        // SAFETY: x2APIC mode is on, so the CPU has these MSRs. Reading them
+        // has no side effects.
+        unsafe { rdmsr(reg.msr()) as u32 }
     } else {
-        mmio_read(LAPIC_VIRT.load(Relaxed) + u64::from(reg))
+        mmio_read(LAPIC_VIRT.load(Relaxed) + reg as u64)
     }
 }
 
-fn lapic_write(reg: u32, value: u32) {
+#[allow(unsafe_code)]
+fn lapic_write(reg: Reg, value: u32) {
     if X2APIC.load(Relaxed) {
-        wrmsr(0x800 + reg / 16, u64::from(value));
+        // SAFETY: x2APIC mode is on, so the CPU has these MSRs. Those in
+        // `Reg` change only which interrupts this CPU takes, and when.
+        unsafe { wrmsr(reg.msr(), u64::from(value)) };
     } else {
-        mmio_write(LAPIC_VIRT.load(Relaxed) + u64::from(reg), value);
+        mmio_write(LAPIC_VIRT.load(Relaxed) + reg as u64, value);
     }
 }
 
@@ -142,23 +165,47 @@ fn ioapic_write(virt: u64, index: u32, value: u32) {
     mmio_write(virt + 0x10, value);
 }
 
+/// The ports of the 8259 interrupt controllers.
+#[derive(Clone, Copy, Debug)]
+#[repr(u16)]
+enum Pic {
+    MasterCommand = 0x20,
+    MasterData = 0x21,
+    SlaveCommand = 0xA0,
+    SlaveData = 0xA1,
+}
+
+impl Pic {
+    #[allow(unsafe_code)]
+    fn write(self, value: u8) {
+        // SAFETY: the 8259s only pass on interrupts, and never access memory.
+        unsafe { outb(self as u16, value) }
+    }
+
+    #[allow(unsafe_code)]
+    fn read(self) -> u8 {
+        // SAFETY: as in `write`.
+        unsafe { inb(self as u16) }
+    }
+}
+
 /// Remap the 8259 pair to 0x20–0x2F and mask every line.
 fn disable_pic() {
     // ICW1: edge, cascade, ICW4 follows.
-    outb(0x20, 0x11);
-    outb(0xA0, 0x11);
+    Pic::MasterCommand.write(0x11);
+    Pic::SlaveCommand.write(0x11);
     // ICW2: vector bases.
-    outb(0x21, PIC_BASE);
-    outb(0xA1, PIC_BASE + 8);
+    Pic::MasterData.write(PIC_BASE);
+    Pic::SlaveData.write(PIC_BASE + 8);
     // ICW3: slave on IRQ 2.
-    outb(0x21, 0x04);
-    outb(0xA1, 0x02);
+    Pic::MasterData.write(0x04);
+    Pic::SlaveData.write(0x02);
     // ICW4: 8086 mode.
-    outb(0x21, 0x01);
-    outb(0xA1, 0x01);
+    Pic::MasterData.write(0x01);
+    Pic::SlaveData.write(0x01);
     // OCW1: mask all.
-    outb(0x21, 0xFF);
-    outb(0xA1, 0xFF);
+    Pic::MasterData.write(0xFF);
+    Pic::SlaveData.write(0xFF);
 }
 
 /// What [`init`] set up, for the boot log.
@@ -173,6 +220,7 @@ pub(crate) struct Summary {
 
 /// Mask the 8259s, enable the local APIC and mask every I/O APIC pin.
 /// Called once at boot with interrupts masked.
+#[allow(unsafe_code)]
 pub(crate) fn init(madt: &ApicInfo) -> Result<Summary, &'static str> {
     let leaf1 = __cpuid(1);
     if leaf1.edx & (1 << 9) == 0 {
@@ -181,32 +229,38 @@ pub(crate) fn init(madt: &ApicInfo) -> Result<Summary, &'static str> {
     // Disable the PIC even when the MADT says there is none: writing to
     // absent ports does nothing.
     disable_pic();
-    let _ = inb(0x21);
+    let _ = Pic::MasterData.read();
 
     let x2 = leaf1.ecx & (1 << 21) != 0;
-    let base = rdmsr(MSR_APIC_BASE);
+    // SAFETY: a CPU with a local APIC (checked above) has this MSR. Reading it
+    // has no side effects.
+    let base = unsafe { rdmsr(MSR_APIC_BASE) };
     let base_phys = base & 0x000F_FFFF_FFFF_F000;
     if !x2 && base_phys != madt.local_apic_phys {
         return Err("APIC base MSR and MADT disagree on the local APIC address");
     }
-    wrmsr(MSR_APIC_BASE, base | APIC_BASE_ENABLE);
+    // SAFETY: turns on the APIC where it already is; the address bits are
+    // those just read.
+    unsafe { wrmsr(MSR_APIC_BASE, base | APIC_BASE_ENABLE) };
     if x2 {
-        wrmsr(MSR_APIC_BASE, base | APIC_BASE_ENABLE | APIC_BASE_X2);
+        // SAFETY: as above, and CPUID reports x2APIC. Going there from xAPIC
+        // mode, or staying in it, is allowed.
+        unsafe { wrmsr(MSR_APIC_BASE, base | APIC_BASE_ENABLE | APIC_BASE_X2) };
     } else {
         LAPIC_VIRT.store(devmap::map(base_phys, 4096)?, Relaxed);
     }
     X2APIC.store(x2, Relaxed);
 
-    lapic_write(REG_TPR, 0);
-    lapic_write(REG_LVT_TIMER, LVT_MASKED | u32::from(TIMER_VECTOR));
-    lapic_write(REG_LVT_LINT0, LVT_MASKED);
-    lapic_write(REG_LVT_LINT1, LVT_MASKED);
-    lapic_write(REG_LVT_ERROR, u32::from(ERROR_VECTOR));
+    lapic_write(Reg::Tpr, 0);
+    lapic_write(Reg::LvtTimer, LVT_MASKED | u32::from(TIMER_VECTOR));
+    lapic_write(Reg::LvtLint0, LVT_MASKED);
+    lapic_write(Reg::LvtLint1, LVT_MASKED);
+    lapic_write(Reg::LvtError, u32::from(ERROR_VECTOR));
     // Writing the ESR latches the current errors; this clears them.
-    lapic_write(REG_ESR, 0);
-    lapic_write(REG_ESR, 0);
-    lapic_write(REG_SPURIOUS, 0x100 | u32::from(SPURIOUS_VECTOR));
-    lapic_write(REG_EOI, 0);
+    lapic_write(Reg::Esr, 0);
+    lapic_write(Reg::Esr, 0);
+    lapic_write(Reg::Spurious, 0x100 | u32::from(SPURIOUS_VECTOR));
+    lapic_write(Reg::Eoi, 0);
 
     let mut pins = 0;
     for (i, a) in madt.io_apics().iter().enumerate() {
@@ -235,7 +289,7 @@ pub(crate) fn init(madt: &ApicInfo) -> Result<Summary, &'static str> {
     Ok(Summary {
         x2apic: x2,
         id: id(),
-        version: lapic_read(REG_VERSION) & 0xFF,
+        version: lapic_read(Reg::Version) & 0xFF,
         io_apics: madt.io_apics().len() as u8,
         pins,
     })
@@ -248,13 +302,13 @@ pub(crate) fn ready() -> bool {
 
 /// This CPU's local APIC ID.
 pub(crate) fn id() -> u32 {
-    let raw = lapic_read(REG_ID);
+    let raw = lapic_read(Reg::Id);
     if X2APIC.load(Relaxed) { raw } else { raw >> 24 }
 }
 
 /// Signal end of interrupt to the local APIC.
 pub(crate) fn eoi() {
-    lapic_write(REG_EOI, 0);
+    lapic_write(Reg::Eoi, 0);
 }
 
 /// The I/O APIC register window and pin for `gsi`.
@@ -298,25 +352,25 @@ pub(crate) fn mask_isa(irq: u8) {
 /// Start the timer counting down from `count` (divide by 16), masked: for
 /// calibration, read [`timer_current`] later.
 pub(crate) fn timer_start_masked(count: u32) {
-    lapic_write(REG_TIMER_DIVIDE, DIVIDE_16);
-    lapic_write(REG_LVT_TIMER, LVT_MASKED | u32::from(TIMER_VECTOR));
-    lapic_write(REG_TIMER_INITIAL, count);
+    lapic_write(Reg::TimerDivide, DIVIDE_16);
+    lapic_write(Reg::LvtTimer, LVT_MASKED | u32::from(TIMER_VECTOR));
+    lapic_write(Reg::TimerInitial, count);
 }
 
 /// The timer's current count.
 pub(crate) fn timer_current() -> u32 {
-    lapic_read(REG_TIMER_CURRENT)
+    lapic_read(Reg::TimerCurrent)
 }
 
 /// Fire [`TIMER_VECTOR`] every `count` timer ticks (divide by 16).
 pub(crate) fn timer_periodic(count: u32) {
-    lapic_write(REG_TIMER_DIVIDE, DIVIDE_16);
-    lapic_write(REG_LVT_TIMER, LVT_PERIODIC | u32::from(TIMER_VECTOR));
-    lapic_write(REG_TIMER_INITIAL, count);
+    lapic_write(Reg::TimerDivide, DIVIDE_16);
+    lapic_write(Reg::LvtTimer, LVT_PERIODIC | u32::from(TIMER_VECTOR));
+    lapic_write(Reg::TimerInitial, count);
 }
 
 /// Stop the timer and mask its LVT entry.
 pub(crate) fn timer_stop() {
-    lapic_write(REG_LVT_TIMER, LVT_MASKED | u32::from(TIMER_VECTOR));
-    lapic_write(REG_TIMER_INITIAL, 0);
+    lapic_write(Reg::LvtTimer, LVT_MASKED | u32::from(TIMER_VECTOR));
+    lapic_write(Reg::TimerInitial, 0);
 }

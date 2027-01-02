@@ -54,11 +54,23 @@ struct Frame {
 }
 
 /// Allow `syscall`. Called once at boot.
+#[allow(unsafe_code)]
 pub(crate) fn init() {
-    apic::wrmsr(MSR_STAR, SYSRET_BASE << 48 | KERNEL_CS << 32);
-    apic::wrmsr(MSR_LSTAR, entry as *const () as u64);
-    apic::wrmsr(MSR_SFMASK, FLAGS_CLEARED);
-    apic::wrmsr(MSR_EFER, apic::rdmsr(MSR_EFER) | EFER_SCE);
+    // `syscall` stays off until the last write, so the first three have no
+    // effect before that.
+    // SAFETY: every long-mode CPU has this MSR. The selectors are the kernel's
+    // and the user's own (the assertions above).
+    unsafe { apic::wrmsr(MSR_STAR, SYSRET_BASE << 48 | KERNEL_CS << 32) };
+    // SAFETY: as above. `entry` is the code written to be entered this way,
+    // and its address is canonical.
+    unsafe { apic::wrmsr(MSR_LSTAR, entry as *const () as u64) };
+    // SAFETY: as above. It only clears more flags on entry.
+    unsafe { apic::wrmsr(MSR_SFMASK, FLAGS_CLEARED) };
+    // SAFETY: as above. Reading it has no side effects.
+    let efer = unsafe { apic::rdmsr(MSR_EFER) };
+    // SAFETY: changes only the bit that allows `syscall`, whose entry is now
+    // set up. Only ring 3 executes it.
+    unsafe { apic::wrmsr(MSR_EFER, efer | EFER_SCE) };
 }
 
 /// Called at every thread switch, with interrupts masked.

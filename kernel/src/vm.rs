@@ -310,7 +310,10 @@ pub(crate) fn init(info: &BootInfo<'_>) -> Result<Summary, &'static str> {
 /// Program the PAT, flush caches, and load `root` into `CR3`.
 #[allow(unsafe_code)]
 fn set_pat_and_load(root: u64) {
-    apic::wrmsr(MSR_PAT, PAT);
+    // SAFETY: every long-mode CPU has the PAT, and `PAT` holds valid types. It
+    // keeps the memory type of every encoding the kernel uses so far (WB and
+    // UC), and the caches and the TLB are flushed below.
+    unsafe { apic::wrmsr(MSR_PAT, PAT) };
     // SAFETY: `wbinvd` writes back and invalidates the caches, as a PAT
     // change requires; it has no other effect.
     unsafe { asm!("wbinvd", options(nostack, preserves_flags)) };

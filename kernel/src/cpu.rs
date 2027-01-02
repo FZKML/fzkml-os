@@ -287,12 +287,17 @@ fn read_efer() -> u64 {
     u64::from(lo) | u64::from(hi) << 32
 }
 
+/// Write CR4.
+///
+/// # Safety
+///
+/// The CPU must have every feature `v` turns on (another bit faults). CR4
+/// decides how addresses are translated and which instructions exist: the
+/// kernel must not rely on anything `v` changes.
 #[allow(unsafe_code)]
-fn write_cr4(v: u64) {
-    // SAFETY: the callers set only SMEP, SMAP and UMIP, and only when CPUID
-    // reports them, and clear only features the kernel does not use. No
-    // user page is mapped yet, and later only `usercopy` touches them. UMIP
-    // restricts only code outside ring 0.
+unsafe fn write_cr4(v: u64) {
+    // SAFETY: the caller vouches for the value. No `nomem`: it may change how
+    // memory is accessed.
     unsafe { asm!("mov cr4, {}", in(reg) v, options(nostack, preserves_flags)) };
 }
 
@@ -391,8 +396,11 @@ fn disable_vector_state() {
     // SAFETY: only makes vector and x87 instructions fault, and the kernel,
     // built for a soft-float target, has none.
     unsafe { asm!("mov cr0, {}", in(reg) cr0, options(nostack, preserves_flags)) };
+    let cr4 = read_cr4() & !(CR4_OSFXSR | CR4_OSXMMEXCPT | CR4_FSGSBASE | CR4_OSXSAVE);
     // FSGSBASE too: the FS and GS bases are not saved either (A11).
-    write_cr4(read_cr4() & !(CR4_OSFXSR | CR4_OSXMMEXCPT | CR4_FSGSBASE | CR4_OSXSAVE));
+    // SAFETY: turns nothing on. The kernel uses no vector instructions, as
+    // above, no `XSAVE`, and none of the `FSGSBASE` instructions.
+    unsafe { write_cr4(cr4) };
 }
 
 /// Whether the CPU reports `RDSEED`, and `RDRAND`.
@@ -430,6 +438,7 @@ pub(crate) fn random_word(instruction: Instruction) -> Option<u64> {
     None
 }
 
+#[allow(unsafe_code)]
 fn setup_protection() {
     disable_vector_state();
     const CR0_WP: u64 = 1 << 16;
@@ -438,7 +447,11 @@ fn setup_protection() {
     WP.store(read_cr0() & CR0_WP != 0, Relaxed);
     let supported = supported_cr4();
     if supported != 0 {
-        write_cr4(read_cr4() | supported);
+        let cr4 = read_cr4() | supported;
+        // SAFETY: turns on only SMEP, SMAP and UMIP, and those only when CPUID
+        // reports them. No user page is mapped yet, and later only `usercopy`
+        // touches them. UMIP restricts only code outside ring 0.
+        unsafe { write_cr4(cr4) };
     }
     let cr4 = enabled_cr4();
     SMEP.store(cr4 & CR4_SMEP != 0, Relaxed);

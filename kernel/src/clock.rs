@@ -22,7 +22,7 @@
 use core::arch::x86_64::{__cpuid, _rdtsc};
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering::Relaxed};
 
-use crate::arch::{inb, outb};
+use crate::arch::Pit;
 use crate::{apic, devmap};
 
 /// The calibration interval.
@@ -199,19 +199,19 @@ pub(crate) fn pit_wait_ms(ms: u64) -> u64 {
     // PIT channel 2, mode 0, gate on, speaker off. The count is at most
     // 65535 ticks (about 54.9 ms).
     let ticks = (PIT_HZ * ms / 1000).min(0xFFFF);
-    let gate = inb(0x61);
-    outb(0x61, (gate & !0x02) | 0x01);
-    outb(0x43, 0xB0); // channel 2, low then high byte, mode 0
-    outb(0x42, ticks as u8);
-    outb(0x42, (ticks >> 8) as u8);
+    let gate = Pit::Gate.read();
+    Pit::Gate.write((gate & !0x02) | 0x01);
+    Pit::Command.write(0xB0); // channel 2, low then high byte, mode 0
+    Pit::Channel2.write(ticks as u8);
+    Pit::Channel2.write((ticks >> 8) as u8);
     // Restart the count by pulsing the gate.
-    let g = inb(0x61);
-    outb(0x61, g & !0x01);
-    outb(0x61, g | 0x01);
-    while inb(0x61) & 0x20 == 0 {
+    let g = Pit::Gate.read();
+    Pit::Gate.write(g & !0x01);
+    Pit::Gate.write(g | 0x01);
+    while Pit::Gate.read() & 0x20 == 0 {
         core::hint::spin_loop();
     }
-    outb(0x61, gate);
+    Pit::Gate.write(gate);
     ticks * 1_000_000_000 / PIT_HZ
 }
 

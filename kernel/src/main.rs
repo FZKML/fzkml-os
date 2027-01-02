@@ -194,7 +194,9 @@ pub extern "sysv64" fn _start(boot_info: *const u8) -> ! {
         main_stack.bottom,
         main_stack.top
     );
-    stack::run_on(main_stack, kernel_main, boot_info as u64)
+    // SAFETY: `main_stack` was just allocated and is never freed. Only its
+    // address range was given away, for backtraces. No lock is held.
+    unsafe { stack::run_on(main_stack, kernel_main, boot_info as u64) }
 }
 
 /// The rest of boot, on the guarded stack, with the kernel's own tables.

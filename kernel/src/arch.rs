@@ -2,34 +2,73 @@
 //! and halting. The CPU tables and exception entry are in `cpu.rs` and
 //! `exceptions.rs` (KOS-204).
 //!
-//! Every function here is a safe wrapper around one instruction. Port I/O
-//! is only used on COM1 (0x3F8–0x3FF), the 8254 PIT (0x40, 0x43) for
-//! [`wait_ms`], and, in the QEMU test build, the `isa-debug-exit` port 0xF4.
+//! [`outb`] and [`inb`] are `unsafe`: what a port does depends on the device
+//! behind it, and some can make a device write memory. Each device the kernel
+//! uses has a type that names its ports, and safe functions that take it:
+//! [`Pit`] here, `serial::Uart` for COM1 and `apic::Pic` for the 8259s. The
+//! only other port is `isa-debug-exit`, 0xF4, in the QEMU test build.
 
 use core::arch::asm;
 
 /// Write one byte to an I/O port.
+///
+/// # Safety
+///
+/// Writing `value` to `port` must not make a device access memory, or change
+/// how the CPU or the chipset decodes memory. The compiler is told that the
+/// instruction touches no memory.
 #[allow(unsafe_code)]
-pub(crate) fn outb(port: u16, value: u8) {
-    // SAFETY: `out` has no memory effects. Callers write only to COM1, the
-    // 8259 interrupt controllers, the PIT and its gate (port 0x61), and the
-    // debug-exit port. None of these devices accesses memory.
+pub(crate) unsafe fn outb(port: u16, value: u8) {
+    // SAFETY: `out` itself has no memory effects, and the caller vouches for
+    // the device's.
     unsafe {
         asm!("out dx, al", in("dx") port, in("al") value, options(nomem, nostack, preserves_flags));
     }
 }
 
 /// Read one byte from an I/O port.
+///
+/// # Safety
+///
+/// As for [`outb`]: a read can have effects in the device too.
 #[allow(unsafe_code)]
-pub(crate) fn inb(port: u16) -> u8 {
+pub(crate) unsafe fn inb(port: u16) -> u8 {
     let value: u8;
-    // SAFETY: `in` has no memory effects. Callers read only COM1, the
-    // 8259s, the PIT and its gate (port 0x61). Reading them clears at most
-    // the UART interrupt being acknowledged.
+    // SAFETY: `in` itself has no memory effects, and the caller vouches for
+    // the device's.
     unsafe {
         asm!("in al, dx", in("dx") port, out("al") value, options(nomem, nostack, preserves_flags));
     }
     value
+}
+
+/// The ports of the 8254 timer (PIT), and of its gate.
+#[derive(Clone, Copy, Debug)]
+#[repr(u16)]
+pub(crate) enum Pit {
+    Channel0 = 0x40,
+    Channel2 = 0x42,
+    Command = 0x43,
+    /// System control port B: the gate and the output of channel 2, and the
+    /// speaker.
+    Gate = 0x61,
+}
+
+impl Pit {
+    #[allow(unsafe_code)]
+    pub(crate) fn write(self, value: u8) {
+        // SAFETY: the PIT counts and raises IRQ 0. Port 0x61 gates channel 2
+        // and the speaker, and masks two sources of NMI. Neither accesses
+        // memory.
+        unsafe { outb(self as u16, value) }
+    }
+
+    #[allow(unsafe_code)]
+    pub(crate) fn read(self) -> u8 {
+        // SAFETY: as in `write`. A read at most moves on to the other byte of
+        // a count.
+        unsafe { inb(self as u16) }
+    }
 }
 
 /// Reload CR3, which flushes every non-global TLB entry.
@@ -48,13 +87,13 @@ pub(crate) fn flush_tlb() {
 /// Interrupts stay masked, so the PIT's IRQ is never taken.
 pub(crate) fn wait_ms(ms: u64) {
     const PERIOD_US: u64 = 54_925;
-    outb(0x43, 0x34); // channel 0, low then high byte, mode 2
-    outb(0x40, 0);
-    outb(0x40, 0); // reload value 0 = 65536
+    Pit::Command.write(0x34); // channel 0, low then high byte, mode 2
+    Pit::Channel0.write(0);
+    Pit::Channel0.write(0); // reload value 0 = 65536
     let read = || {
-        outb(0x43, 0x00); // latch channel 0
-        let lo = inb(0x40);
-        let hi = inb(0x40);
+        Pit::Command.write(0x00); // latch channel 0
+        let lo = Pit::Channel0.read();
+        let hi = Pit::Channel0.read();
         u16::from_le_bytes([lo, hi])
     };
     let periods = (ms * 1000).div_ceil(PERIOD_US);
@@ -87,9 +126,12 @@ pub(crate) fn halt() -> ! {
 /// End a QEMU run through `isa-debug-exit` with `value` (ADR 0005: 0x10
 /// pass, 0x11 fail). Only in the `qemu-test` build; on hardware port 0xF4
 /// is not used, and this halts.
+#[allow(unsafe_code)]
 pub(crate) fn exit_qemu(value: u8) -> ! {
     if cfg!(feature = "qemu-test") {
-        outb(0xF4, value);
+        // SAFETY: in this build the port is `isa-debug-exit`, which ends QEMU.
+        // It has no other effect.
+        unsafe { outb(0xF4, value) };
     }
     halt()
 }
