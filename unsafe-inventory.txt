@@ -241,6 +241,7 @@ fzkml-runtime	crates/fzkml-runtime/src/lib.rs	service!	macro-def	72c5bfc05140
 fzkml-runtime	crates/fzkml-runtime/src/memory.rs	<impl Borrowed>::replace	unsafe-block	06fdad15acf6
 fzkml-runtime	crates/fzkml-runtime/src/memory.rs	<impl Borrowed>::replace	unsafe-block	bd1d22b38076
 fzkml-runtime	crates/fzkml-runtime/src/memory.rs	<impl Borrowed>::write	unsafe-block	5fd2ed5aa83d
+fzkml-runtime	crates/fzkml-runtime/src/memory.rs	<impl Loan>::lend	unsafe-block	5d7709985324
 fzkml-runtime	crates/fzkml-runtime/src/memory.rs	<impl Loan>::take_back	unsafe-block	81a920a6f978
 fzkml-runtime	crates/fzkml-runtime/src/memory.rs	<impl Loan>::take_back	unsafe-block	a9d614d39220
 fzkml-runtime	crates/fzkml-runtime/src/memory.rs	<impl Memory>::borrow	unsafe-block	bd1d22b38076
@@ -262,7 +263,9 @@ fzkml-runtime	crates/fzkml-runtime/src/sys.rs	as_map	unsafe-block	d024906ef727
 fzkml-runtime	crates/fzkml-runtime/src/sys.rs	as_map	unsafe-fn	4ce78fda330d
 fzkml-runtime	crates/fzkml-runtime/src/sys.rs	as_unmap	unsafe-block	d12afb9862a4
 fzkml-runtime	crates/fzkml-runtime/src/sys.rs	as_unmap	unsafe-fn	0cbaa6340244
-fzkml-runtime	crates/fzkml-runtime/src/sys.rs	cap_copy	unsafe-block	7d73e388cc19
+fzkml-runtime	crates/fzkml-runtime/src/sys.rs	cap_copy	unsafe-block	3c53b0803b28
+fzkml-runtime	crates/fzkml-runtime/src/sys.rs	cap_copy_any	unsafe-block	7d73e388cc19
+fzkml-runtime	crates/fzkml-runtime/src/sys.rs	cap_copy_any	unsafe-fn	07e418a32340
 fzkml-runtime	crates/fzkml-runtime/src/sys.rs	cap_delete	unsafe-block	223e036bcc7d
 fzkml-runtime	crates/fzkml-runtime/src/sys.rs	cap_delete	unsafe-fn	679f9c005558
 fzkml-runtime	crates/fzkml-runtime/src/sys.rs	cap_identify	unsafe-block	df6eba4626c7

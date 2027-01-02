@@ -41,7 +41,7 @@ pub const MAX_GRANTS: usize = 32;
 /// A capability the child is given.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Grant {
-    /// The creator's, which needs `COPY`. Deleting or revoking it takes the
+    /// The creator's, which needs `COPY`. See [`sys::cap_copy`] for regions. Deleting or revoking it takes the
     /// child's away. The child's own `Process`, `AddressSpace` and `Thread` are
     /// in the first three slots set aside for it.
     pub from: Slot,
@@ -242,7 +242,8 @@ impl Running {
     /// are empty again. An EXIT report may still arrive.
     #[allow(unsafe_code)]
     pub fn destroy(self) {
-        // SAFETY: what ends with it is the child's: its threads, and its
+        // SAFETY: the slot still holds the child's `Process`, because no safe
+        // call moves one. What ends with it is the child's: its threads, and its
         // memory, which is no longer mapped here.
         let _ = unsafe { sys::cap_delete(self.process) };
     }
