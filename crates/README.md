@@ -24,6 +24,7 @@ Shared libraries. Most are `no_std`; each says whether it needs `alloc`.
 | [`fzkml-supervise`](fzkml-supervise) | KOS-310 | yes | yes | no |
 | [`fzkml-pci`](fzkml-pci) | KOS-403 | yes | no | no |
 | [`fzkml-virtio`](fzkml-virtio) | KOS-404, KOS-502 | yes | no | no |
+| [`fzkml-update`](fzkml-update) | KOS-703 | yes | no | no |
 | [`fzkml-verifyd`](fzkml-verifyd) | KOS-315 | yes | no | no |
 | [`fzkml-tensor`](fzkml-tensor) | KOS-602 | yes | yes | no |
 | [`fzkml-model-format`](fzkml-model-format) | KOS-603 | yes | no | no |
