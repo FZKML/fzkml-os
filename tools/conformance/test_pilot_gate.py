@@ -8,6 +8,7 @@ import pathlib
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import pilot_gate as g
@@ -116,7 +117,9 @@ class Compare(unittest.TestCase):
         self.assertEqual(status, "failed")
 
 
-class Preflight(unittest.TestCase):
+class Builds(unittest.TestCase):
+    """Two builds that match a made-up approval."""
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -130,6 +133,8 @@ class Preflight(unittest.TestCase):
         (self.base / name).write_bytes(data)
         self.build[side] = {"commit": COMMIT, "clean": True, "program": name, "sha256": g.sha256(data)}
 
+
+class Preflight(Builds):
     def refused(self, text):
         why = g.preflight(self.build, self.base, self.want)
         self.assertTrue(any(text in w for w in why), why)
@@ -188,38 +193,64 @@ class Preflight(unittest.TestCase):
         self.refused("is not the service")
 
 
-class Command(unittest.TestCase):
+class Command(Builds):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.base = pathlib.Path(tmp.name)
+        super().setUp()
+        patch = mock.patch.object(g, "approved", lambda: self.want)
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def run_it(self, *args):
-        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        self.out = io.StringIO()
+        with contextlib.redirect_stdout(self.out), contextlib.redirect_stderr(self.out):
             return g.main([str(a) for a in args])
 
     def compare(self, ovmf):
+        (self.base / "build.json").write_text(json.dumps(self.build))
         files = {"hosted": "\n".join(LINES), "ovmf": ovmf, "seabios": serial(LINES)}
         for name, text in files.items():
-            (self.base / name).write_text(text)
+            (self.base / name).write_bytes(text.encode())
         args = [a for name in files for a in (f"--{name}", self.base / name)]
-        return self.run_it("compare", *args, "--out", self.base / "report")
+        return self.run_it("compare", self.base / "build.json", *args, "--out", self.base / "report")
 
     def test_exit_codes_and_the_report(self):
         self.assertEqual(self.compare(serial(LINES)), 0)
+        report = (self.base / "report").read_text()
+        self.assertIn(f"verifier commit {COMMIT}", report)
+        for side in ("hosted", "native"):
+            self.assertIn(f"{side} program {self.build[side]['sha256']}", report)
+        self.assertIn(f"ovmf output {g.sha256(serial(LINES).encode())}", report)
         self.assertEqual(self.compare(serial(LINES[:-1])), 3)
         self.assertIn("incomplete", (self.base / "report").read_text())
         self.assertEqual(self.compare(serial([*LINES, LINES[-1]])), 1)
         self.assertIn("failed", (self.base / "report").read_text())
 
-    def test_a_file_that_is_not_there(self):
-        gone = self.base / "gone"
-        self.assertEqual(self.run_it("compare", "--hosted", gone, "--ovmf", gone, "--seabios", gone), 3)
+    def test_equal_lines_of_refused_builds_give_no_report(self):
+        self.want = {**self.want, "verifier_commit": None}
+        self.assertEqual(self.compare(serial(LINES)), 3)
+        self.assertIn("no reviewed verifier commit", self.out.getvalue())
+        self.assertFalse((self.base / "report").exists())
 
-    def test_preflight_refuses_what_is_no_record(self):
-        for text in ("", "[]", "{}"):
-            (self.base / "build.json").write_text(text)
-            self.assertEqual(self.run_it("preflight", self.base / "build.json"), 3)
+    def test_the_stub_passes_neither_as_a_program_nor_in_a_log(self):
+        self.assertEqual(self.compare("user: verify-stub: starting\r\n" + serial(LINES)), 3)
+        self.assertIn("ovmf: the stub wrote to this log", self.out.getvalue())
+        self.program("native", g.NATIVE_PROGRAM, b"..verify-stub: ..")
+        self.assertEqual(self.compare(serial(LINES)), 3)
+        self.assertIn("this is the stub", self.out.getvalue())
+        self.assertFalse((self.base / "report").exists())
+
+    def test_a_file_that_is_not_there(self):
+        self.assertEqual(self.compare(serial(LINES)), 0)
+        gone = self.base / "gone"
+        args = ("--hosted", gone, "--ovmf", gone, "--seabios", gone)
+        self.assertEqual(self.run_it("compare", self.base / "build.json", *args), 3)
+        self.assertEqual(self.run_it("compare", gone, *args), 3)
+
+    def test_preflight_passes_matching_builds_and_refuses_what_is_no_record(self):
+        build = self.base / "build.json"
+        for text, code in ((json.dumps(self.build), 0), ("", 3), ("[]", 3), ("{}", 3)):
+            build.write_text(text)
+            self.assertEqual(self.run_it("preflight", build), code)
 
 
 if __name__ == "__main__":

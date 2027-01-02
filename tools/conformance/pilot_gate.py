@@ -2,11 +2,12 @@
 """KOS-316: what gate G3 accepts as a comparison of the native and hosted verifiers.
 
     python3 -I tools/conformance/pilot_gate.py preflight BUILD.json
-    python3 -I tools/conformance/pilot_gate.py compare --hosted FILE --ovmf SERIAL.log \\
-        --seabios SERIAL.log [--out conformance.txt]
+    python3 -I tools/conformance/pilot_gate.py compare BUILD.json --hosted FILE \\
+        --ovmf SERIAL.log --seabios SERIAL.log [--out conformance.txt]
 
 It builds and boots nothing, and holds no verifier. `preflight` says whether two
-builds may be compared for the gate. `compare` reads the result lines they wrote:
+builds may be compared for the gate. `compare` asks the same first, and writes no
+report if they may not. Then it reads the result lines they wrote:
 
     fzkml-verdict NAME accepted - SHA256
     fzkml-verdict NAME rejected CODE SHA256
@@ -16,6 +17,10 @@ and no other: further cases belong in a run of their own. The expected codes com
 from upstream's manifest in fixtures/, never from this repository's code. Equal
 lines show that the port changes no verdict. Both verifiers are one source built
 twice, so this is no independent verification.
+
+The report names the commit, both programs and the files read, by digest. It does not
+show that the image which wrote a serial log held that native program: the script that
+boots the image has to.
 
 BUILD.json, paths relative to its directory:
 
@@ -179,27 +184,40 @@ def compare(codes, hosted, serials):
     return status, "\n".join(report).rstrip() + "\n"
 
 
+def inputs(build, files):
+    """What a report is about. `build` has passed the preflight."""
+    lines = [f"verifier commit {build['native']['commit']}"]
+    lines += [f"{side} program {build[side]['sha256']}" for side in ("hosted", "native")]
+    return "\n".join(lines + [f"{name} output {sha256(data)}" for name, data in files.items()]) + "\n"
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description="Check a comparison for gate G3.")
     sub = p.add_subparsers(dest="command", required=True)
     one = sub.add_parser("preflight", help="may these two builds be compared?")
     one.add_argument("build", type=pathlib.Path)
     two = sub.add_parser("compare", help="compare the result lines")
+    two.add_argument("build", type=pathlib.Path)
     for name in ("hosted", "ovmf", "seabios"):
         two.add_argument(f"--{name}", type=pathlib.Path, required=True)
     two.add_argument("--out", type=pathlib.Path)
     o = p.parse_args(argv)
     try:
-        if o.command == "preflight":
-            build = json.loads(o.build.read_text())
-            if not isinstance(build, dict):
-                raise ValueError("the build record is not an object")
-            why = preflight(build, o.build.resolve().parent, approved())
+        build = json.loads(o.build.read_text())
+        if not isinstance(build, dict):
+            raise ValueError("the build record is not an object")
+        why = preflight(build, o.build.resolve().parent, approved())
+        if o.command == "preflight" or why:
             print("\n".join(f"REFUSED {w}" for w in why) or "preflight: ok")
             return 3 if why else 0
+        files = {name: getattr(o, name).read_bytes() for name in ("hosted", "ovmf", "seabios")}
+        for name, data in files.items():
+            if STUB in data:
+                raise ValueError(f"{name}: the stub wrote to this log")
+        text = {name: data.decode(errors="replace") for name, data in files.items()}
         codes = expected(json.loads(MANIFEST.read_text()))
-        read = lambda path: path.read_text(errors="replace")  # noqa: E731
-        status, report = compare(codes, read(o.hosted), {"ovmf": read(o.ovmf), "seabios": read(o.seabios)})
+        status, report = compare(codes, text.pop("hosted"), text)
+        report = f"{report}\n{inputs(build, files)}"
     except (OSError, ValueError) as e:
         print(f"REFUSED {e}", file=sys.stderr)
         return 3
