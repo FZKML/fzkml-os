@@ -11,6 +11,8 @@
 #   4. hosted-baseline comparison cases: timing noise is ignored, any change
 #      in result, counts, tests, commit or toolchain is rejected
 #      (tools/ci/baseline-negative.sh; offline).
+#   5. tests of the G3 comparison (tools/conformance/; KOS-316; offline). They
+#      run no verifier.
 #
 #   tools/ci/os-fixtures.sh [UPSTREAM_GIT_DIR]
 #
@@ -54,3 +56,7 @@ tools/ci/fixtures-negative.sh "$upstream"
 
 echo
 tools/ci/baseline-negative.sh
+
+echo
+echo "== tests of the G3 comparison"
+python3 -I -m unittest discover -s tools/conformance -p 'test_*.py'

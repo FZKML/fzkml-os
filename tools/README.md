@@ -67,6 +67,11 @@ Host-side tools.
   meets memory maps SeaBIOS never reports.
 - `ci/fuzz-seeded.sh`, `ci/fuzz-corpus.sh` and `ci/inventory-diff.sh`: the
   daily `os-security` run (KOS-710, `docs/FUZZING.md`).
+- `conformance/`: `pilot_gate.py` (KOS-316) says whether a native and a hosted
+  verifier may be compared for gate G3, and compares their result lines with each
+  other and with upstream's pilot-a1 manifest. `g3-pins.json` holds the approved
+  verifier commit. There is none yet, so it refuses every build. It runs no
+  verifier; `os-fixtures.sh` runs its tests.
 - `porting/`: `verifier-matrix.sh` regenerates the command outputs behind
   `docs/porting/verifier-matrix.md` (KOS-013), and `verifier-probe/` is the
   no_std dependency probe it builds. The probe is its own workspace, not a

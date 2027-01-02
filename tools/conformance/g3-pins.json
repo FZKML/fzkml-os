@@ -1,0 +1,6 @@
+{
+  "about": "What gate G3 may compare (KOS-316). Changing a value needs maintainer review. verifier_commit stays null until a reviewed upstream main commit holds crates/fzkml-verifier.",
+  "verifier_repository": "https://github.com/FZKML/fzkml",
+  "verifier_commit": null,
+  "target": "x86_64-unknown-none"
+}
