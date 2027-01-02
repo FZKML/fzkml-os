@@ -9,9 +9,23 @@ own microkernel.
 > evidence retained in this repository shows it. A QEMU result is never
 > reported as a hardware result.
 
-**Status:** workspace skeleton (KOS-004), build CI (KOS-010), QEMU
-harness (KOS-011), unsafe policy (KOS-008) and dependency ledger (KOS-009). The kernel links for `x86_64-unknown-none` and does
-nothing else yet. Only test stubs boot.
+## Status
+
+The kernel boots in an emulator, through its own UEFI and BIOS loaders, and
+starts isolated user-space programs. Nothing has been measured on physical
+hardware, and no gate is signed.
+
+| Kind of result | What there is | Where |
+|---|---|---|
+| Built and linked | The kernel, both loaders, the first service (`init`) and the boot images, in CI whenever a change touches them | `tools/ci/os-build.sh`, [`tools/ci/LANES.md`](tools/ci/LANES.md) |
+| Run in an emulator, recorded | Gate G1: one kernel image booted under OVMF and SeaBIOS, built from source `7abffc7c6550`. The record holds for that kernel only, not for later ones | [evidence](evidence/emulator/g1/README.md), [digests](evidence/emulator/g1/digests.txt) |
+| Run in an emulator, in CI | Boot, memory, scheduling, user processes, system calls, IPC and restarting a failed service, on both boot paths. The PCI, disk and network driver libraries run against QEMU from the host, not under this kernel | `tools/ci/os-kernel.sh`, `tools/ci/os-qemu.sh` |
+| Measured on hardware | Nothing yet. The reference board and what has to be measured on it | [reference machine](docs/hardware/reference-x86_64.md), [lab checklist](docs/hardware/lab-checklist.md) |
+| Reproduced by a second person | Nothing yet. Each gate's sign-off table is empty until people fill it in | [gate checklists](docs/gates/README.md) |
+| Reviewed unsafe code | Nothing signed yet: the unsafe code on `main` still needs the maintainer's signed review | [policy](docs/UNSAFE-POLICY.md), [reading list](docs/reviews/unsafe-on-main.md) |
+
+Not on `main`: a native verifier, storage, networking or model service, a
+driver that runs as a service, and any driver for the board's own devices.
 
 ## Relationship to FZKML/fzkml
 
@@ -84,8 +98,8 @@ record does and does not show is set out in
 ## Unsafe code
 
 The workspace forbids `unsafe` by default. Only the crates in
-`governance/unsafe-allowlist.toml` may use it: today `fzkml-kernel` and the
-test stub `fzkml-test-stub-efi`. Each use needs a `SAFETY:` justification.
+[`governance/unsafe-allowlist.toml`](governance/unsafe-allowlist.toml) may use
+it, each for the scope given there. Each use needs a `SAFETY:` justification.
 Every unsafe site is listed in `unsafe-inventory.txt`, and a PR that changes
 an unsafe site (or the allow-list, the signing keys, the toolchain, cargo
 config or the check itself) needs the `unsafe-review` label and a
