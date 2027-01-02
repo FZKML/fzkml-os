@@ -14,7 +14,9 @@ python3 -I tools/governance/gates.py status --issues /tmp/issues.json
 ```
 
 Add a gate's name (`status G2`) for one gate. `roots` in place of `status`
-prints, for every open issue, what blocks it at the root.
+prints, for every open issue, what blocks it at the root. All three commands
+refuse an export that lacks a registered issue or a prerequisite: what is not
+in it would look like something that blocks nothing.
 
 | Gate | Issue | Reproduce with | Today |
 |---|---|---|---|
@@ -34,7 +36,9 @@ prints, for every open issue, what blocks it at the root.
   their own, and writes what they got into the sign-off table themselves.
 - **The independent reviewer** is a named person who has not written the code
   under review (ADR 0001, U1). From G2 on a gate cannot close without one. A
-  review by an AI model is not one, and neither is the maintainer's own.
+  review by an AI model is not one, and neither is the maintainer's own. The
+  independent security review of G6 (#105) is something else: the release can
+  go without it, and its notes then say so.
 - **An assistant prepares evidence.** It fills in no name and signs nothing.
 - **A failed run** is kept and reported on the gate's issue, and the gate
   stays open.

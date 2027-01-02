@@ -70,6 +70,7 @@ issue = 61
 title = "First native FZKML result"
 needs = [60, 55]
 evidence = "evidence/emulator/g3"
+independent_reviewer = "docs/gates/README.md: from G2 on, a named person who has not written the code"
 environment = [
   "emulator: as for G2, with the pilot-a1 fixtures of fixtures/",
   "physical: reference board, build machine disconnected, at least three cold boots",
@@ -91,6 +92,7 @@ issue = 74
 title = "Durable native node"
 needs = [73, 71, 61]
 evidence = "evidence/emulator/g4"
+independent_reviewer = "docs/gates/README.md: from G2 on, a named person who has not written the code"
 environment = [
   "emulator: QEMU with the power-cut disk harness of #72",
   "physical: reference board with a switched supply and a disk that may be lost",
@@ -115,6 +117,7 @@ issue = 87
 title = "Distributed synthetic round with a verifiable receipt"
 needs = [86]
 evidence = "evidence/emulator/g5"
+independent_reviewer = "docs/gates/README.md: from G2 on, a named person who has not written the code"
 environment = [
   "emulator: several QEMU machines on one virtual network",
   "physical: independently booted machines",
@@ -140,6 +143,7 @@ issue = 95
 title = "Native inference matches the Python reference"
 needs = [93]
 evidence = "evidence/emulator/ai"
+independent_reviewer = "docs/gates/README.md: from G2 on, a named person who has not written the code"
 environment = [
   "host: the pinned Python reference that makes the frozen outputs",
   "emulator: as for G2",
@@ -162,6 +166,7 @@ issue = 105
 title = "Operable release"
 needs = [99, 100, 102, 106]
 evidence = "evidence/emulator/g6"
+independent_reviewer = "docs/gates/README.md: from G2 on, a named person who has not written the code"
 environment = [
   "emulator: QEMU with the power-cut disk harness, and a soak run of fixed length",
   "two separate machines for the reproducible build",
