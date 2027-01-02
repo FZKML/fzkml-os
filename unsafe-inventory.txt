@@ -48,8 +48,8 @@ fzkml-kernel	kernel/src/apic.rs	<impl Pic>::write	unsafe-block	69de47579e63
 fzkml-kernel	kernel/src/apic.rs	init	unsafe-block	467670cf16b3
 fzkml-kernel	kernel/src/apic.rs	init	unsafe-block	8ed354dd898f
 fzkml-kernel	kernel/src/apic.rs	init	unsafe-block	ea82eca14083
-fzkml-kernel	kernel/src/apic.rs	lapic_read	unsafe-block	b4daabbf3745
-fzkml-kernel	kernel/src/apic.rs	lapic_write	unsafe-block	3218f6b4e3ba
+fzkml-kernel	kernel/src/apic.rs	lapic_read	unsafe-block	9141b4c10c62
+fzkml-kernel	kernel/src/apic.rs	lapic_write	unsafe-block	d50379c5f347
 fzkml-kernel	kernel/src/apic.rs	mmio_read	unsafe-block	652a62e7423b
 fzkml-kernel	kernel/src/apic.rs	mmio_write	unsafe-block	e4c369e1c5a2
 fzkml-kernel	kernel/src/apic.rs	rdmsr	asm	f6ceda041be0

@@ -34,13 +34,20 @@ pub(crate) const TIMER_VECTOR: u8 = 0x40;
 pub(crate) const ERROR_VECTOR: u8 = 0xFE;
 pub(crate) const SPURIOUS_VECTOR: u8 = 0xFF;
 
-/// The local APIC registers the kernel uses, as xAPIC MMIO offsets. In x2APIC
+/// The local APIC registers the kernel reads, as xAPIC MMIO offsets. In x2APIC
 /// mode register `r` is MSR 0x800 + r / 16.
 #[derive(Clone, Copy, Debug)]
 #[repr(u32)]
-enum Reg {
+enum ReadReg {
     Id = 0x20,
     Version = 0x30,
+    TimerCurrent = 0x390,
+}
+
+/// The local APIC registers the kernel writes, as in [`ReadReg`].
+#[derive(Clone, Copy, Debug)]
+#[repr(u32)]
+enum WriteReg {
     Tpr = 0x80,
     Eoi = 0xB0,
     Spurious = 0xF0,
@@ -50,14 +57,30 @@ enum Reg {
     LvtLint1 = 0x360,
     LvtError = 0x370,
     TimerInitial = 0x380,
-    TimerCurrent = 0x390,
     TimerDivide = 0x3E0,
 }
 
-impl Reg {
-    const fn msr(self) -> u32 {
-        0x800 + self as u32 / 16
+impl WriteReg {
+    /// The bits the kernel may set. In x2APIC mode, setting a reserved one
+    /// faults, as does anything but 0 in the EOI and error status registers.
+    const fn allowed(self) -> u32 {
+        match self {
+            Self::Eoi | Self::Esr => 0,
+            Self::Tpr => 0xFF,
+            // Vector, and the APIC's enable bit.
+            Self::Spurious => 0x1FF,
+            // Vector and mask.
+            Self::LvtLint0 | Self::LvtLint1 | Self::LvtError => LVT_MASKED | 0xFF,
+            Self::LvtTimer => LVT_MASKED | LVT_PERIODIC | 0xFF,
+            Self::TimerInitial => u32::MAX,
+            Self::TimerDivide => 0b1011,
+        }
     }
+}
+
+/// The MSR of the register at xAPIC offset `reg`, in x2APIC mode.
+const fn x2apic_msr(reg: u32) -> u32 {
+    0x800 + reg / 16
 }
 
 const LVT_MASKED: u32 = 1 << 16;
@@ -134,22 +157,27 @@ fn mmio_write(addr: u64, value: u32) {
 }
 
 #[allow(unsafe_code)]
-fn lapic_read(reg: Reg) -> u32 {
+fn lapic_read(reg: ReadReg) -> u32 {
     if X2APIC.load(Relaxed) {
-        // SAFETY: x2APIC mode is on, so the CPU has these MSRs. Reading them
-        // has no side effects.
-        unsafe { rdmsr(reg.msr()) as u32 }
+        // SAFETY: x2APIC mode is on, so the CPU has these MSRs. All three can
+        // be read, without side effects.
+        unsafe { rdmsr(x2apic_msr(reg as u32)) as u32 }
     } else {
         mmio_read(LAPIC_VIRT.load(Relaxed) + reg as u64)
     }
 }
 
 #[allow(unsafe_code)]
-fn lapic_write(reg: Reg, value: u32) {
+fn lapic_write(reg: WriteReg, value: u32) {
+    assert!(
+        value & !reg.allowed() == 0,
+        "{value:#x} sets reserved bits of {reg:?}"
+    );
     if X2APIC.load(Relaxed) {
-        // SAFETY: x2APIC mode is on, so the CPU has these MSRs. Those in
-        // `Reg` change only which interrupts this CPU takes, and when.
-        unsafe { wrmsr(reg.msr(), u64::from(value)) };
+        // SAFETY: x2APIC mode is on, so the CPU has these MSRs. All of
+        // `WriteReg` can be written, and `value` sets no reserved bit (checked
+        // above). They change only which interrupts this CPU takes, and when.
+        unsafe { wrmsr(x2apic_msr(reg as u32), u64::from(value)) };
     } else {
         mmio_write(LAPIC_VIRT.load(Relaxed) + reg as u64, value);
     }
@@ -251,16 +279,16 @@ pub(crate) fn init(madt: &ApicInfo) -> Result<Summary, &'static str> {
     }
     X2APIC.store(x2, Relaxed);
 
-    lapic_write(Reg::Tpr, 0);
-    lapic_write(Reg::LvtTimer, LVT_MASKED | u32::from(TIMER_VECTOR));
-    lapic_write(Reg::LvtLint0, LVT_MASKED);
-    lapic_write(Reg::LvtLint1, LVT_MASKED);
-    lapic_write(Reg::LvtError, u32::from(ERROR_VECTOR));
+    lapic_write(WriteReg::Tpr, 0);
+    lapic_write(WriteReg::LvtTimer, LVT_MASKED | u32::from(TIMER_VECTOR));
+    lapic_write(WriteReg::LvtLint0, LVT_MASKED);
+    lapic_write(WriteReg::LvtLint1, LVT_MASKED);
+    lapic_write(WriteReg::LvtError, u32::from(ERROR_VECTOR));
     // Writing the ESR latches the current errors; this clears them.
-    lapic_write(Reg::Esr, 0);
-    lapic_write(Reg::Esr, 0);
-    lapic_write(Reg::Spurious, 0x100 | u32::from(SPURIOUS_VECTOR));
-    lapic_write(Reg::Eoi, 0);
+    lapic_write(WriteReg::Esr, 0);
+    lapic_write(WriteReg::Esr, 0);
+    lapic_write(WriteReg::Spurious, 0x100 | u32::from(SPURIOUS_VECTOR));
+    lapic_write(WriteReg::Eoi, 0);
 
     let mut pins = 0;
     for (i, a) in madt.io_apics().iter().enumerate() {
@@ -289,7 +317,7 @@ pub(crate) fn init(madt: &ApicInfo) -> Result<Summary, &'static str> {
     Ok(Summary {
         x2apic: x2,
         id: id(),
-        version: lapic_read(Reg::Version) & 0xFF,
+        version: lapic_read(ReadReg::Version) & 0xFF,
         io_apics: madt.io_apics().len() as u8,
         pins,
     })
@@ -302,13 +330,13 @@ pub(crate) fn ready() -> bool {
 
 /// This CPU's local APIC ID.
 pub(crate) fn id() -> u32 {
-    let raw = lapic_read(Reg::Id);
+    let raw = lapic_read(ReadReg::Id);
     if X2APIC.load(Relaxed) { raw } else { raw >> 24 }
 }
 
 /// Signal end of interrupt to the local APIC.
 pub(crate) fn eoi() {
-    lapic_write(Reg::Eoi, 0);
+    lapic_write(WriteReg::Eoi, 0);
 }
 
 /// The I/O APIC register window and pin for `gsi`.
@@ -352,25 +380,25 @@ pub(crate) fn mask_isa(irq: u8) {
 /// Start the timer counting down from `count` (divide by 16), masked: for
 /// calibration, read [`timer_current`] later.
 pub(crate) fn timer_start_masked(count: u32) {
-    lapic_write(Reg::TimerDivide, DIVIDE_16);
-    lapic_write(Reg::LvtTimer, LVT_MASKED | u32::from(TIMER_VECTOR));
-    lapic_write(Reg::TimerInitial, count);
+    lapic_write(WriteReg::TimerDivide, DIVIDE_16);
+    lapic_write(WriteReg::LvtTimer, LVT_MASKED | u32::from(TIMER_VECTOR));
+    lapic_write(WriteReg::TimerInitial, count);
 }
 
 /// The timer's current count.
 pub(crate) fn timer_current() -> u32 {
-    lapic_read(Reg::TimerCurrent)
+    lapic_read(ReadReg::TimerCurrent)
 }
 
 /// Fire [`TIMER_VECTOR`] every `count` timer ticks (divide by 16).
 pub(crate) fn timer_periodic(count: u32) {
-    lapic_write(Reg::TimerDivide, DIVIDE_16);
-    lapic_write(Reg::LvtTimer, LVT_PERIODIC | u32::from(TIMER_VECTOR));
-    lapic_write(Reg::TimerInitial, count);
+    lapic_write(WriteReg::TimerDivide, DIVIDE_16);
+    lapic_write(WriteReg::LvtTimer, LVT_PERIODIC | u32::from(TIMER_VECTOR));
+    lapic_write(WriteReg::TimerInitial, count);
 }
 
 /// Stop the timer and mask its LVT entry.
 pub(crate) fn timer_stop() {
-    lapic_write(Reg::LvtTimer, LVT_MASKED | u32::from(TIMER_VECTOR));
-    lapic_write(Reg::TimerInitial, 0);
+    lapic_write(WriteReg::LvtTimer, LVT_MASKED | u32::from(TIMER_VECTOR));
+    lapic_write(WriteReg::TimerInitial, 0);
 }
