@@ -1,0 +1,331 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/FZKML/fzkml-os/schemas/lab-power-cut-v1.json",
+  "title": "FZKML OS power-cut campaign record, version 1",
+  "description": "One fixed number of power cuts during commits on one lab machine (KOS-411, docs/hardware/power-cut.md), with every cycle in it. Physical results only; the simulated ones of KOS-410 are reported apart. Written and checked by tools/hardware/power_cuts.py against the logs beside it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "record",
+    "version",
+    "purpose",
+    "machine",
+    "firmware_path",
+    "source_revision",
+    "digests",
+    "authorization",
+    "plan",
+    "plan_comment",
+    "disk",
+    "fixture",
+    "operator",
+    "statement",
+    "deviations",
+    "cycles",
+    "acknowledged",
+    "violations"
+  ],
+  "properties": {
+    "record": {
+      "const": "power-cut"
+    },
+    "version": {
+      "const": 1
+    },
+    "purpose": {
+      "description": "control: the image has a known bug that must be caught. store: the image under test.",
+      "enum": [
+        "control",
+        "store"
+      ]
+    },
+    "machine": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "machine_id",
+        "revision",
+        "firmware_version",
+        "record_sha256"
+      ],
+      "properties": {
+        "machine_id": {
+          "description": "From docs/hardware/README.md.",
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "firmware_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "record_sha256": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "firmware_path": {
+      "enum": [
+        "uefi",
+        "legacy-bios"
+      ]
+    },
+    "source_revision": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "digests": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "sha256"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sha256": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        }
+      },
+      "minItems": 1
+    },
+    "authorization": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "by",
+        "comment"
+      ],
+      "properties": {
+        "by": {
+          "description": "The maintainer's public handle.",
+          "type": "string",
+          "minLength": 1
+        },
+        "comment": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^https://github\\.com/FZKML/fzkml-os/issues/[0-9]+#issuecomment-[0-9]+$"
+        }
+      }
+    },
+    "plan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sha256": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "plan_comment": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^https://github\\.com/FZKML/fzkml-os/issues/[0-9]+#issuecomment-[0-9]+$",
+      "description": "Where the plan's SHA-256 was published before the first cut."
+    },
+    "disk": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "write_cache",
+        "health_before",
+        "health_after"
+      ],
+      "properties": {
+        "name": {
+          "description": "As in the machine record.",
+          "type": "string",
+          "minLength": 1
+        },
+        "write_cache": {
+          "enum": [
+            "write back",
+            "write through"
+          ]
+        },
+        "health_before": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "required": [
+            "path",
+            "sha256"
+          ],
+          "properties": {
+            "path": {
+              "type": "string",
+              "minLength": 1
+            },
+            "sha256": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        },
+        "health_after": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "required": [
+            "path",
+            "sha256"
+          ],
+          "properties": {
+            "path": {
+              "type": "string",
+              "minLength": 1
+            },
+            "sha256": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        }
+      }
+    },
+    "fixture": {
+      "description": "Type and model of the switched outlet.",
+      "type": "string",
+      "minLength": 1
+    },
+    "operator": {
+      "type": "string",
+      "minLength": 1
+    },
+    "statement": {
+      "description": "What the operator saw, analysis of every violation included.",
+      "type": "string",
+      "minLength": 1
+    },
+    "deviations": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "cycles": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "log",
+          "started_utc",
+          "cut_ms",
+          "silent_ms",
+          "acknowledged",
+          "in_flight",
+          "point",
+          "violations"
+        ],
+        "properties": {
+          "log": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "path",
+              "sha256"
+            ],
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1
+              },
+              "sha256": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            }
+          },
+          "started_utc": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+          },
+          "cut_ms": {
+            "description": "From the ready line until the outlet was told to switch off; null for the last start, which is not cut.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "silent_ms": {
+            "description": "From then until the last byte arrived: at least how long the supply held up.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "acknowledged": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "in_flight": {
+            "description": "A commit had begun and was not acknowledged.",
+            "type": "boolean"
+          },
+          "point": {
+            "description": "The last fault point named for it.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1
+          },
+          "violations": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    },
+    "acknowledged": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "violations": {
+      "type": "integer",
+      "minimum": 0
+    }
+  }
+}
