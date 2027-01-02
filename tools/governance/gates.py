@@ -15,12 +15,19 @@ evidence, SHA-256 of the evidence there is, and the sign-off table's empty
 rows. It is a list of what is missing. It never says that a gate passed: a
 filled table still needs a person to check it.
 
-`roots` prints, for every open issue, the open issues at the root of what
-blocks it, from the "Prerequisites" section of each issue. A prerequisite that
-gates.toml marks `evidence_only` does not count: only its evidence is needed.
+`roots` prints, for every open issue, the unresolved issues at the root of
+what blocks it, from the "Prerequisites" section of each issue. A prerequisite
+closed as not planned is unresolved until the issue that needs it stops listing
+it. One that gates.toml marks `evidence_only` does not count once its evidence
+file exists.
+
+An export is checked first: every registered issue once, under its own ID, in a
+known state, and every prerequisite present. An incomplete one is refused,
+because an issue that is not there reads as one that blocks nothing.
 
 Exit codes: 0 ok (`status`: nothing missing), 1 violation (`status`: something
-is missing), 2 usage or unreadable input. Standard library only.
+is missing), 2 usage, or an export that is unreadable or incomplete. Standard
+library only.
 """
 
 import argparse
@@ -31,12 +38,20 @@ import sys
 import tomllib
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # -I leaves it out
+import kos_registry  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
 KINDS = {"host", "emulator", "physical"}
 GATE_KEYS = {"id", "kos", "issue", "title", "needs", "evidence", "environment", "negative",
              "artifacts", "limits", "command"}
 OPTIONAL = {"evidence_only", "independent_reviewer"}
 COMMAND_KEYS = {"kind", "path", "run", "expect"}
+STATES = {"open", "closed"}
+# docs/gates/README.md: the sign-off rows of every gate. The independent
+# reviewer's row is checked with the gate's `independent_reviewer`.
+ROLES = ("Second person, reproduction", "Maintainer, gate signature")
+NO_REVIEWER = {"G1"}  # ADR 0001, U1: needed at the latest at G2
 
 
 class Usage(Exception):
@@ -54,26 +69,35 @@ def load_gates(root):
     return data.get("gate", [])
 
 
-def load_issues(path):
-    """Issues by number. Anything that is not an export is an error, never an
-    empty list: a failed download must not read as "nothing is open"."""
+def load_issues(root, path):
+    """Issues by number, from an export that is complete. One that is not is
+    an error: a failed or cut-off download must not read as "nothing is open"."""
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError) as error:
-        raise Usage(f"{path}: {error}") from error
-    if isinstance(data, list) and data and all(isinstance(p, list) for p in data):
-        data = [item for page in data for item in page]
-    if not isinstance(data, list) or not data:
-        raise Usage(f"{path}: not an issue export")
+        listed = kos_registry.issues_from(kos_registry.load_json(path), str(path))
+        registry = kos_registry.load_json(root / "governance" / "kos-registry.json")
+    except kos_registry.Usage as error:
+        raise Usage(error) from error
+    errors = [f"registry: {e}" for e in kos_registry.check_registry(registry)]
     issues = {}
-    for item in data:
-        if not isinstance(item, dict) or not isinstance(item.get("number"), int) or "state" not in item:
-            raise Usage(f"{path}: an item is not an issue")
-        if item.get("pull_request") is None:
-            issues[item["number"]] = item
-    if not issues:
-        raise Usage(f"{path}: holds no issue")
+    for item in listed:
+        number = item["number"]
+        # The same issue twice is a page boundary that moved; two versions of
+        # it leave open which one is true.
+        if issues.setdefault(number, item) != item:
+            errors.append(f"issue #{number} is listed twice, with different content")
+        if item.get("state") not in STATES:
+            errors.append(f"issue #{number} has the state {item.get('state')!r}")
+    if not errors:
+        errors = kos_registry.check_issues(registry, list(issues.values()))
+        errors += [f"issue #{n} needs #{p}, which is not in the export"
+                   for n in sorted(issues) for p in prerequisites(issues[n]) if p not in issues]
+    if errors:
+        raise Usage(f"{path} cannot be used:\n  " + "\n  ".join(errors))
     return issues
+
+
+def resolved(issue):
+    return issue["state"] == "closed" and issue.get("state_reason") != "not_planned"
 
 
 def prerequisites(issue):
@@ -106,6 +130,9 @@ def check(root, gates, issues=None):
             errors.append(f"{name}: {g['kos']} is not issue #{g['issue']} in the registry")
         if not g["negative"] or not g["artifacts"] or not g["environment"]:
             errors.append(f"{name}: a gate needs negative tests, artifacts and an environment")
+        if name not in NO_REVIEWER and not g.get("independent_reviewer"):
+            errors.append(f"{name}: docs/gates/README.md asks for an independent reviewer from G2 on, "
+                          "and the gate declares none")
         for c in g["command"]:
             if set(c) != COMMAND_KEYS or c["kind"] not in KINDS:
                 errors.append(f"{name}: a command needs {sorted(COMMAND_KEYS)}, with a kind of {sorted(KINDS)}")
@@ -122,8 +149,8 @@ def check(root, gates, issues=None):
 
 
 def empty_signoffs(readme):
-    """Rows of the README's "Sign-off" table with an empty cell; None without
-    such a table."""
+    """Rows of the README's "Sign-off" table with an empty cell, and the roles
+    it has no row for; None without such a table."""
     if not readme.is_file():
         return None
     section = re.search(r"^## Sign-off\n(.*?)(?=^## |\Z)", readme.read_text(encoding="utf-8"), re.M | re.S)
@@ -133,7 +160,8 @@ def empty_signoffs(readme):
             for line in section[1].splitlines() if line.lstrip().startswith("|")]
     if len(rows) < 3:
         return None
-    return [r[0] for r in rows[2:] if not all(r)]
+    present = {r[0] for r in rows[2:]}
+    return [r[0] for r in rows[2:] if not all(r)] + [f"{role} (no such row)" for role in ROLES if role not in present]
 
 
 def status(root, gate, issues):
@@ -142,10 +170,12 @@ def status(root, gate, issues):
     for n in gate["needs"]:
         issue = issues.get(n)
         title = issue["title"] if issue else "not in the export"
-        done = bool(issue) and issue["state"] == "closed" and issue.get("state_reason") != "not_planned"
+        done = bool(issue) and resolved(issue)
         only = gate.get("evidence_only", {}).get(str(n))
         if only and not done:
-            items.append(((root / only).is_file(), f"prerequisite #{n}, by its emulator evidence only ({only}): {title}"))
+            found = (root / only).is_file()
+            items.append((found, f"prerequisite #{n}, unresolved, by its emulator evidence only "
+                                 f"({only}{'' if found else ', which is missing'}): {title}"))
         else:
             items.append((done, f"prerequisite #{n}: {title}"))
     for c in gate["command"]:
@@ -177,10 +207,11 @@ def status(root, gate, issues):
 
 
 def roots(issues, evidence_only=()):
-    """For each open issue, the open issues that block it and that nothing
-    open blocks; an issue nothing blocks is its own root. `evidence_only`
-    holds (issue, prerequisite) pairs that need the prerequisite's evidence
-    but not its closing."""
+    """For each open issue, the unresolved issues that block it and that
+    nothing unresolved blocks; an issue nothing blocks is its own root. An
+    issue closed as not planned is a root: nobody is working towards it.
+    `evidence_only` holds (issue, prerequisite) pairs that need the
+    prerequisite's evidence, which is there, but not its closing."""
     is_open = {n for n, i in issues.items() if i["state"] == "open"}
     memo = {}
 
@@ -188,7 +219,8 @@ def roots(issues, evidence_only=()):
         if n in path:
             raise Usage(f"the prerequisites form a cycle: {' -> '.join(f'#{p}' for p in (*path, n))}")
         if n not in memo:
-            blockers = [p for p in prerequisites(issues[n]) if p in is_open and (n, p) not in evidence_only]
+            blockers = [p for p in prerequisites(issues[n])
+                        if not resolved(issues[p]) and (n, p) not in evidence_only] if n in is_open else []
             memo[n] = frozenset().union(*(walk(p, (*path, n)) for p in blockers)) if blockers else frozenset({n})
         return memo[n]
 
@@ -203,12 +235,13 @@ def main(argv):
     parser.add_argument("--root", type=Path, default=ROOT)
     args = parser.parse_args(argv)
     try:
-        issues = load_issues(args.issues) if args.issues else None
+        issues = load_issues(args.root, args.issues) if args.issues else None
         if args.command != "check" and issues is None:
             raise Usage(f"{args.command} needs --issues")
         gates = load_gates(args.root)
         if args.command == "roots":
-            only = {(g["issue"], int(n)) for g in gates for n in g.get("evidence_only", {})}
+            only = {(g["issue"], int(n)) for g in gates for n, path in g.get("evidence_only", {}).items()
+                    if (args.root / path).is_file()}
             for n, blocked_by in roots(issues, only).items():
                 print(f"#{n}: " + ("nothing open blocks it" if blocked_by == [n]
                                    else " ".join(f"#{b}" for b in blocked_by)))
