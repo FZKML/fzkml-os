@@ -47,6 +47,26 @@ any of these.
   advisory, does not stop it from growing.
 - A corpus that exists but cannot be downloaded fails the run.
 
+## When `seeded-bugs` fails
+
+The bug was planted in a copy, so a failure here says nothing against a parser on
+`main`. The summary and `results.json` in `untrusted-fuzz-seeded` give each target
+one reason, with the exit status, the time, the tool versions and the run attempt.
+`tools/ci/fuzz-seeded.sh` lists all reasons. What to do:
+
+| Reason | Meaning | Do |
+|---|---|---|
+| `not-found` | The time was up | Look at the target: can it still reach the check? Do not raise the budget first |
+| `found-elsewhere` | The planted bug set off another panic | Plant it so that only the fuzzer's own check can see it |
+| `input-timeout`, `out-of-memory` | One input took too long or too much | Try the kept input on the real parser; if it does the same there, treat it as a crash |
+| `seeds-failed`, `no-seeds` | The valid inputs fail with the bug in place, or are gone | Plant another bug, or restore the seeds |
+| `build-failed`, `hung`, `other-stop`, `no-input-kept`, `no-result` | The run itself went wrong | Read `TARGET.log` |
+
+A second attempt that passes does not explain the first one. This happened on
+[#214](https://github.com/FZKML/fzkml-os/pull/214#issuecomment-8187012746): `config`
+ended as `found-elsewhere` in [attempt 1](https://github.com/FZKML/fzkml-os/actions/runs/52529412201/attempts/1)
+and passed in [attempt 2](https://github.com/FZKML/fzkml-os/actions/runs/52529412201/attempts/2).
+
 ## When a run finds a crash
 
 1. **Decide whether it is a vulnerability.** If the input can reach a real
