@@ -203,8 +203,11 @@ Commit the folder as `evidence/lab/ref-x86_64-01/r2/uefi-boots/`, beside
 - [ ] The session qualifies. If it does not, commit it as it is: a failed
       series is a result.
 
-- [ ] Records and logs read, then committed under
-      `evidence/physical/uefi-boot/`, failures included.
+- [ ] Session folder read for private data, then committed there, failures
+      included. **That folder is the evidence for the issue and for gate G1.**
+- [ ] The records that `--record` wrote, for the test matrix only, committed
+      under `evidence/physical/uefi-boot/` with the logs they name. They are
+      made from the same logs and prove nothing that the session does not.
 - [ ] Each difference from the QEMU boot filed as its own issue.
 - [ ] If any boot failed: the count goes in a comment on #28, which stays open.
 
