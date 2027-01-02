@@ -1,4 +1,4 @@
-FZKML/fzkml a4ca940b43bb65b9372339efb7be9790526d8235, fzkml-verifier, x86_64-unknown-none: 53 packages
+FZKML/fzkml feaae14921e275d8cae1ebf1bf3311a5953bfc5c, fzkml-verifier, x86_64-unknown-none: 53 packages
 package version | here | licence
 ahash 0.8.13 | 0.8.16 | MIT OR Apache-2.0
 allocator-api2 0.2.21 | 0.2.22 | MIT OR Apache-2.0
@@ -41,10 +41,9 @@ ppv-lite86 0.2.21 | - | MIT OR Apache-2.0
 rand 0.8.5 | - | MIT OR Apache-2.0
 rand_chacha 0.3.1 | - | MIT OR Apache-2.0
 rand_core 0.6.4 | - | MIT OR Apache-2.0
-ryu 1.0.23 | - | Apache-2.0 OR BSL-1.0
-serde 1.0.229 | 1.0.228 | MIT OR Apache-2.0
-serde_core 1.0.229 | 1.0.228 | MIT OR Apache-2.0
-serde_json 1.0.145 | 1.0.157 | MIT OR Apache-2.0
+serde 1.0.230 | 1.0.228 | MIT OR Apache-2.0
+serde_core 1.0.230 | 1.0.228 | MIT OR Apache-2.0
+serde_json 1.0.157 | 1.0.157 | MIT OR Apache-2.0
 sha2 0.10.8 | 0.10.9 | MIT OR Apache-2.0
 signature 2.2.0 | - | Apache-2.0 OR MIT
 subtle 2.6.1 | - | BSD-3-Clause
@@ -53,10 +52,10 @@ tracing-core 0.1.36 | 0.1.36 | MIT
 typenum 1.20.1 | 1.20.1 | MIT OR Apache-2.0
 zerocopy 0.8.64 | 0.8.66 | BSD-2-Clause OR Apache-2.0 OR MIT
 zeroize 1.9.2 | - | Apache-2.0 OR MIT
+zmij 1.0.23 | 1.0.23 | MIT
 
-exact pins that conflict: 3
-  serde: upstream 1.0.229, here 1.0.228
-  serde_json: upstream 1.0.145, here 1.0.157
+exact pins that conflict: 2
+  serde: upstream 1.0.230, here 1.0.228
   sha2: upstream 0.10.8, here 0.10.9
 
 other versions that differ; one lockfile takes ours: 6
@@ -64,7 +63,7 @@ other versions that differ; one lockfile takes ours: 6
   allocator-api2: upstream 0.2.21, here 0.2.22
   memchr: upstream 2.8.3, here 2.8.4
   pin-project-lite: upstream 0.2.18, here 0.2.19
-  serde_core: upstream 1.0.229, here 1.0.228
+  serde_core: upstream 1.0.230, here 1.0.228
   zerocopy: upstream 0.8.64, here 0.8.66
 
 both versions would be needed, which deny.toml refuses: 1

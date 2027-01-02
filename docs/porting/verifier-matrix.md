@@ -222,7 +222,7 @@ in the probe (`probe-build.txt`, `probe-tree.txt`, `probe-vectors.txt`).
 | B4 | `std::sync::OnceLock` in `Profile`, `Parameters::relation_id`, `registered_models` | Compute on each call, or a no_std once-cell. Results are constant either way | Proposed |
 | B5 | `rusqlite` (bundled C SQLite) | Stays out of the verifier graph. Receipt record types and checks move out of `durable.rs` into the portable crate; the ledger stays hosted | Proposed; the receipt verifier is the part with the most code to move |
 | B6 | SIMD backends on a soft-float target: `sha2`, `curve25519-dalek`, `memchr` | `sha2` `force-soft` and `curve25519_dalek_backend="serial"` (measured). For `memchr` there is no switch. Either `verifyd` is built for a user-space target with SSE enabled (which needs the kernel to save and restore SSE state per thread, decided with the user-space ABI), or `memchr` gains a portable-only option upstream | **Unknown**: the `memchr` resolution depends on the user-space target decision (KOS-301 and the ABI ADRs), and on a future Rust release |
-| B7 | `rand` 0.8.5 kept by `ark-std` 0.5 even without `std` | Reword KOS-314's "no `rand`" to "no OS randomness: no `getrandom`, no `OsRng`", which the probe meets. Or patch or upgrade arkworks (a protocol-affecting dependency change; needs upstream review) | Needs a decision in KOS-313 |
+| B7 | `rand` 0.8.5 kept by `ark-std` 0.5 even without `std` | Reword KOS-314's "no `rand`" to "no OS randomness: no `getrandom`, no `OsRng`", which the probe meets. Or patch or upgrade arkworks (a protocol-affecting dependency change; needs upstream review) | Decided: the first (see Provenance) |
 | B8 | Identities depend on `serde_json`'s exact output | Keep `serde_json` (alloc). Measured byte-identical on the vectors. A different encoder would need its own equivalence evidence | Resolved by measurement for the fields the vectors cover |
 | B9 | `verifyd` must keep the hosted exit and verdict convention (0, 2, 3; JSON verdict; 1 MiB read bound; 65,536-byte envelope bound) | A front end on this OS, tested against the same pilot-a1 vectors (G3) | Proposed (KOS-314 and later) |
 
@@ -264,13 +264,75 @@ register, so none of `memchr`'s SSE code is linked (B6). The compiler's
 future-incompatibility warning for B6 remains. That image was not run, and the
 draft is not merged or reviewed.
 
+## Provenance, and the state on 2027-01-02
+
+Three revisions, kept apart. A result for one says nothing about the others.
+
+| | Fixture pin | Candidate, for rehearsal only | Reviewed upstream `main` commit |
+|---|---|---|---|
+| Commit | `780e723eda17f0198998748f124d0825c4a1d0cd` | `feaae14921e275d8cae1ebf1bf3311a5953bfc5c`, the head of [FZKML/fzkml#409](https://github.com/FZKML/fzkml/pull/409), open and not merged | **None.** On `1269f75b13d8fc334c0a9a58fa834f9a7b84d101` there is no `crates/fzkml-verifier` |
+| SHA-256 of `Cargo.lock` | `6ad33a1c80c255afe8f9502421e60fc1300e60a7d410d9e587eacd179702e241` | `0c7326cdacf2aca018bffc3a33f1234f4af364e104395fb8725432437356357b` | Unknown |
+| Subject | `fzkml-core`, and the probe of this repository | `fzkml-verifier`, default features | Unknown |
+| Target | `x86_64-unknown-none`, and the host for the other graphs | `x86_64-unknown-none` | Unknown |
+| Toolchain | Graphs: 1.85.1, upstream's. Probe and bare-metal check: 1.100.1, ours | Graph: 1.85.1 | Unknown |
+| `std` or OS randomness in the graph | 33 crates with `std`; `getrandom` | `std` only in `semver`, for a build script. No `getrandom`. `rand` 0.8.5 through `ark-std` | Unknown |
+| Packages | 110 | 76, of which 53 come into an image. The others are proc-macros, build scripts and what those need | Unknown |
+| Output | The `tree-*`, `std-*`, `upstream-*`, `host-*` and `probe-*` files | `pins-pr409.txt` | Absent |
+
+**Replay at the pin.** `tools/porting/verifier-matrix.sh` was run again on a clean
+checkout. All ten files are byte-identical.
+
+**The candidate, since `a4ca940`** (the revision compared below):
+
+- `serde_json` is 1.0.157, as here. That conflict is gone.
+- `serde` is 1.0.230, which is not yanked. Here it is 1.0.228: a change to `Cargo.lock`.
+- `ryu` is gone and `zmij` 1.0.23 came, both through `serde_json`. `zmij` is here already.
+- `sha2` is still 0.10.8. `hashbrown` and the three BSD-3-Clause crates are as before.
+
+**Upstream `main` has moved to `sha2` 0.10.9 and `rand` 0.8.8**
+([FZKML/fzkml#477](https://github.com/FZKML/fzkml/pull/477)). Once the candidate
+follows, `sha2` is the same on both sides, and the proposal below to move this
+repository to 0.10.8 has no purpose. Until then it applies only to rehearsals with #409.
+
+**The candidate does not merge.** It conflicts with `1269f75` in six files. Two are
+sources it moves code out of: `aggregation/crypto.rs` and `aggregation/keys.rs`. In
+`crypto.rs`, `main` added only tests. In `keys.rs` it added `KeyKind::RecipientEncryption`
+(byte 4), so a key file with that byte is no longer refused as an unknown kind when its
+header is read. Whether the code of any refusal changes has not been checked. The
+extraction has to take this over, and its results have to be made again afterwards.
+
+### Blockers: decision, owner, evidence
+
+"Upstream" is the verifier's owner session (S01) and the maintainer.
+
+| # | Decision | Owner | Evidence | Open |
+|---|---|---|---|---|
+| B1 | A separate crate, accepted in [FZKML/fzkml#391](https://github.com/FZKML/fzkml/issues/391) | Upstream | #409 | Not merged |
+| B2 | Default features off, as in the probe | Upstream | `probe-build.txt`; the candidate's graph | Not merged |
+| B3 | Bytes in, `KeySource` for keys; accepted in #391 | Upstream | #409 | Not merged |
+| B4 | `once_cell` as a direct dependency; accepted in #391 | Upstream | The candidate's manifest | Not merged |
+| B5 | `rusqlite` stays out | Upstream | The candidate's graph has none | The receipt verifier: unknown |
+| B6 | `force-soft`; `curve25519_dalek_backend="serial"`; `memchr` links no SSE code | Here: KOS-315 | `probe-build.txt`; the image described above | The compiler's warning about `memchr`. To be checked again in the image that ships |
+| B7 | **Decided 2026-12-23 in #391, option (a):** no operating-system randomness, that is no `getrandom`, no `OsRng`, and no `rand` code in the linked image. `rand` may stay in the graph. This is the wording [#56](https://github.com/FZKML/fzkml-os/issues/56) asked for | Maintainer | The candidate's graph has no `getrandom` | To be checked in the image that ships |
+| B8 | Keep `serde_json` | Upstream | `probe-vectors.txt` | Only for the fields the vectors cover |
+| B9 | `verifyd` follows the hosted verdicts | Here: KOS-315, KOS-316 | None on `main` | The comparison for gate G3 |
+
+Three questions that a graph does not answer, kept apart:
+
+- **Target.** That a probe builds does not approve a dependency for the system.
+- **Licences.** `curve25519-dalek`, `ed25519-dalek` and `subtle` are under BSD-3-Clause. The maintainer has not decided (N4).
+- **What the service needs from the system** (heap, stack, no clock): measured in `verifyd`, under KOS-315, not here.
+
+The reviewer's list is in [`verifier-review-checklist.md`](verifier-review-checklist.md).
+
 ## The extracted crate, compared with this repository (2026-12-23)
 
 **Compared:** `crates/fzkml-verifier` in the draft
 [FZKML/fzkml#409](https://github.com/FZKML/fzkml/pull/409) at
 `a4ca940b43bb65b9372339efb7be9790526d8235`, not merged. The output is
-[`verifier-matrix/pins-pr409.txt`](verifier-matrix/pins-pr409.txt). It has to be
-made again for the revision this repository pins:
+[`verifier-matrix/pins-pr409.txt`](verifier-matrix/pins-pr409.txt), made again since at
+`feaae14` (the section above has the differences; the table here is that of `a4ca940`).
+It has to be made again for the revision this repository pins:
 
 ```
 tools/porting/verifier-pins.py /path/to/fzkml
