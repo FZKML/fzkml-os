@@ -4,8 +4,13 @@
 //! A function is `unsafe` if the call can change this process's memory map or
 //! where its threads run. The others can fail, but not break Rust's rules:
 //! the kernel checks every slot, address and number.
+//!
+//! Memory that this process refers to depends on capabilities in slots that
+//! safe code knows. So the safe calls neither move such a capability away, where
+//! it could be deleted, nor give anyone else the right to write that memory.
+//! See `movable` and `copyable`.
 
-use fzkml_abi::{EntropyState, Error, IDENTIFY_ORIGINAL, ObjectType, ProcessState, Syscall};
+use fzkml_abi::{EntropyState, Error, IDENTIFY_ORIGINAL, ObjectType, ProcessState, Right, Syscall};
 
 use crate::arch::syscall;
 
@@ -63,6 +68,45 @@ pub struct Status {
     pub exit: u64,
 }
 
+impl Identity {
+    /// Whether safe code may move it to another slot or process, which may then
+    /// delete it.
+    ///
+    /// Not a process, address space or thread: [`Running`] and others delete or
+    /// use what is in the slot they remember. Of memory, only what this process
+    /// never has references to: they are made only through originals
+    /// ([`Loan`]) and through capabilities without `WRITE` (the initramfs,
+    /// [`Memory::input`]).
+    ///
+    /// [`Running`]: crate::spawn::Running
+    /// [`Loan`]: crate::memory::Loan
+    /// [`Memory::input`]: crate::memory::Memory::input
+    pub(crate) fn movable(&self) -> bool {
+        match self.kind {
+            ObjectType::Endpoint
+            | ObjectType::Notification
+            | ObjectType::KernelLog
+            | ObjectType::Irq
+            | ObjectType::IoPortRange => true,
+            ObjectType::MemoryRegion => !self.original && self.rights & Right::Write.bit() != 0,
+            ObjectType::Process
+            | ObjectType::AddressSpace
+            | ObjectType::Thread
+            | ObjectType::MmioRegion => false,
+        }
+    }
+
+    /// Whether safe code may copy it with these rights. Not an original region
+    /// with `WRITE`: [`Loan::take_back`] relies on nobody else having that.
+    ///
+    /// [`Loan::take_back`]: crate::memory::Loan::take_back
+    pub(crate) fn copyable(&self, rights: u32) -> bool {
+        self.kind != ObjectType::MemoryRegion
+            || !self.original
+            || self.rights & rights & Right::Write.bit() == 0
+    }
+}
+
 fn args<const N: usize>(given: [u64; N]) -> [u64; 6] {
     const { assert!(N <= 6) };
     let mut all = [0; 6];
@@ -70,12 +114,29 @@ fn args<const N: usize>(given: [u64; N]) -> [u64; 6] {
     all
 }
 
-/// Copy a capability, with some or all of its rights.
+/// Copy a capability, with some or all of its rights. An original region is not
+/// copied with `WRITE`: that fails with `InsufficientRights`. To share memory,
+/// use [`Memory::loan`](crate::memory::Memory::loan).
 #[allow(unsafe_code)]
 pub fn cap_copy(from: Slot, to: Place, rights: u32) -> Result<(), Error> {
+    if !cap_identify(from)?.copyable(rights) {
+        return Err(Error::InsufficientRights);
+    }
+    // SAFETY: nobody gets to write what this process may refer to.
+    unsafe { cap_copy_any(from, to, rights) }
+}
+
+/// Copy any capability.
+///
+/// # Safety
+///
+/// If it is a region that this process has references to, nobody may write it
+/// through the copy while they exist.
+#[allow(unsafe_code)]
+pub(crate) unsafe fn cap_copy_any(from: Slot, to: Place, rights: u32) -> Result<(), Error> {
     let [process, slot] = to.args();
     let a = args([from.into(), process, slot, rights.into()]);
-    // SAFETY: changes capability tables only.
+    // SAFETY: changes capability tables only; the caller promises the rest.
     unsafe { syscall(Syscall::CapCopy, a) }.map(|_| ())
 }
 
@@ -84,11 +145,13 @@ pub fn cap_copy(from: Slot, to: Place, rights: u32) -> Result<(), Error> {
 pub fn cap_mint_badge(from: Slot, to: Place, rights: u32, badge: u64) -> Result<(), Error> {
     let [process, slot] = to.args();
     let a = [from.into(), process, slot, rights.into(), badge, 0];
-    // SAFETY: changes capability tables only.
+    // SAFETY: changes capability tables only. A region has no badge, so this is
+    // no way to copy one.
     unsafe { syscall(Syscall::CapMint, a) }.map(|_| ())
 }
 
-/// Copy a capability to part of a region or port range.
+/// Copy a capability to part of a region or port range. As with [`cap_copy`],
+/// not to an original region with `WRITE`.
 #[allow(unsafe_code)]
 pub fn cap_mint_window(
     from: Slot,
@@ -101,17 +164,28 @@ pub fn cap_mint_window(
         // The kernel would take the offset for a badge.
         return Err(Error::WindowNotSubset);
     }
+    if !cap_identify(from)?.copyable(rights) {
+        return Err(Error::InsufficientRights);
+    }
     let [process, slot] = to.args();
     let a = [from.into(), process, slot, rights.into(), offset, length];
-    // SAFETY: changes capability tables only.
+    // SAFETY: changes capability tables only, and nobody gets to write what this
+    // process may refer to.
     unsafe { syscall(Syscall::CapMint, a) }.map(|_| ())
 }
 
-/// Move a capability.
+/// Move a capability. This process may depend on where a process, address space
+/// or thread is, and on memory that is mapped through a region, so those stay:
+/// that fails with `WrongType`. Only a region that is not the original and has
+/// `WRITE` can go, as one that was lent.
 #[allow(unsafe_code)]
 pub fn cap_move(from: Slot, to: Place) -> Result<(), Error> {
+    if !cap_identify(from)?.movable() {
+        return Err(Error::WrongType);
+    }
     let [process, slot] = to.args();
-    // SAFETY: changes capability tables only.
+    // SAFETY: changes capability tables only, and nothing of this process
+    // depends on this capability.
     unsafe { syscall(Syscall::CapMove, args([from.into(), process, slot])) }.map(|_| ())
 }
 
@@ -425,4 +499,55 @@ pub fn entropy_get(into: &mut [u8]) -> Result<(), Error> {
     let a = args([into.as_mut_ptr() as u64, into.len() as u64]);
     // SAFETY: only writes `into`, which is borrowed for the call.
     unsafe { syscall(Syscall::EntropyGet, a) }.map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn held(kind: ObjectType, rights: u32, original: bool) -> Identity {
+        Identity {
+            kind,
+            rights,
+            original,
+            badge: 0,
+            window: 1,
+        }
+    }
+
+    const READ: u32 = Right::Read.bit();
+    const WRITE: u32 = Right::Write.bit();
+    const ALL: u32 = u32::MAX;
+
+    #[test]
+    fn what_this_process_depends_on_stays_where_it_is() {
+        for &kind in ObjectType::ALL {
+            let may = match kind {
+                ObjectType::Endpoint
+                | ObjectType::Notification
+                | ObjectType::KernelLog
+                | ObjectType::Irq
+                | ObjectType::IoPortRange => [true; 2],
+                // A lent one can go, its original cannot.
+                ObjectType::MemoryRegion => [true, false],
+                _ => [false; 2],
+            };
+            let got = [false, true].map(|original| held(kind, ALL, original).movable());
+            assert_eq!(got, may, "{kind:?}");
+        }
+        // The initramfs, and what a supervisor gives to read.
+        assert!(!held(ObjectType::MemoryRegion, ALL & !WRITE, false).movable());
+    }
+
+    #[test]
+    fn nobody_else_gets_to_write_an_original_region() {
+        for &kind in ObjectType::ALL {
+            let region = kind == ObjectType::MemoryRegion;
+            assert_eq!(held(kind, ALL, true).copyable(ALL), !region, "{kind:?}");
+            assert_eq!(held(kind, ALL, true).copyable(WRITE), !region, "{kind:?}");
+            assert!(held(kind, ALL, true).copyable(READ), "{kind:?}");
+            assert!(held(kind, ALL, false).copyable(ALL), "{kind:?}");
+        }
+        assert!(held(ObjectType::MemoryRegion, READ, true).copyable(ALL));
+    }
 }

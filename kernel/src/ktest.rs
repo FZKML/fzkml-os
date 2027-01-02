@@ -176,6 +176,12 @@ pub(crate) static TESTS: &[Test] = &[
         run: devmap_reuses_pages,
     },
     Test {
+        name: "platform.registers-are-not-in-ram",
+        expect: Expect::Pass,
+        suite: true,
+        run: registers_not_in_ram,
+    },
+    Test {
         name: "apic.serial-irq",
         expect: Expect::Pass,
         suite: true,
@@ -1142,6 +1148,20 @@ fn devmap_reuses_pages(_: &BootInfo<'_>) -> Result<(), &'static str> {
         devmap::pages_used() == before,
         "a mapped page was mapped again",
     )
+}
+
+/// What the check on register addresses from ACPI calls RAM: every byte of
+/// each RAM range of the memory map, and not the I/O APIC's usual page.
+fn registers_not_in_ram(info: &BootInfo<'_>) -> Result<(), &'static str> {
+    let ram = |phys, len| crate::platform::overlaps_ram(info, phys, len);
+    for e in info.memory_map() {
+        if e.memory_kind().is_some_and(|k| k.is_ram()) {
+            let start = e.phys_start.get();
+            check(ram(start, 1), "the first byte is not RAM")?;
+            check(ram(e.end() as u64 - 1, 4096), "the last byte is not RAM")?;
+        }
+    }
+    check(!ram(0xFEC0_0000, 4096), "the I/O APIC is RAM")
 }
 
 /// COM1's IRQ reaches the CPU through the I/O APIC: route ISA IRQ 4, ask
@@ -3153,7 +3173,11 @@ fn caps_revoked_while_in_use(info: &BootInfo<'_>) -> Result<(), &'static str> {
             .and_then(|_| caps::with(|c| c.grant(TEST_SLOT + 2, (id, 1), Right::Send.bit())))
             .map_err(|_| "no endpoint")?;
         let t = start_program(&p, 26)?;
-        sched::sleep_ns(50 * MS);
+        // As long as it takes: a busy host is many times slower than an idle one.
+        let deadline = clock::now_ns() + 5000 * MS;
+        while read_frame(info, data, 0) <= 1000 && clock::now_ns() < deadline {
+            sched::sleep_ns(MS);
+        }
         check(
             p.state() == fzkml_abi::ProcessState::Running,
             "lost it early",
