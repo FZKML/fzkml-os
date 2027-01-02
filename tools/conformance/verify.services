@@ -1,0 +1,28 @@
+fzkml-services 1
+# KOS-316: every vector through `verifyd`.
+endpoint envelopes
+region inputs etc/inputs.cpio
+region vectors etc/vectors.cpio
+
+service verifyd
+file bin/verifyd
+memory 8M
+slots 32
+restart never
+grant 1 process create
+grant 2 space control
+grant 4 log write
+grant 16 envelopes receive grant
+grant 17 inputs read
+
+service vectors
+file bin/vectors
+memory 1M
+slots 32
+restart never
+grant 2 space control
+grant 4 log write
+grant 16 envelopes send badge 1
+grant 17 vectors read
+
+main vectors

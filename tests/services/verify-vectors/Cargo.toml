@@ -1,0 +1,24 @@
+[package]
+name = "fzkml-test-verify-vectors"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Test service (KOS-316): hands in every file of an archive and logs the verdicts"
+
+[[bin]]
+name = "fzkml-test-verify-vectors"
+path = "src/main.rs"
+# Freestanding binary: never built as a host test or bench harness.
+test = false
+bench = false
+
+[dependencies]
+fzkml-cpio = { path = "../../../crates/fzkml-cpio" }
+fzkml-runtime = { path = "../../../crates/fzkml-runtime" }
+fzkml-verifyd = { path = "../../../crates/fzkml-verifyd" }
+
+[lints]
+workspace = true
