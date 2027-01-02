@@ -143,6 +143,11 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     # What a checkout writes: every file of every build.
     (".gitattributes", (FULL,)),
     ("*/.gitattributes", (FULL,)),
+    # Host models of proposed formats (KOS-702, KOS-705), used by no build:
+    # only their tests, in os-build, concern them.
+    ("tools/ci/*boot_manifest.py", ("build",)),
+    ("tools/ci/*tpm_eventlog.py", ("build",)),
+    ("tools/ci/testdata/tpm/*", ("build",)),
     ("rustfmt.toml", ("build",)),
     ("deny.toml", ("deps",)),
     # Lane scripts select their own lane.
